@@ -50,15 +50,26 @@ anant.ui.register("anant-setup", __("Anant Setup"), (page) => {
 				return `<div class="anant-item"><div class="anant-item-main">
 					<div class="anant-item-title">${anant.esc(w.name)} ${w.is_active ? `<span class="indicator-pill green">${__("In use")}</span>` : ""}
 					${m ? `<span class="indicator-pill ${m.status === "Active" ? "blue" : m.status === "Needs review" ? "orange" : "gray"}">${__("Map")}: ${__(m.status)}</span>` : ""}</div>
-					<div class="anant-item-meta">${w.name.startsWith("Anant ") ? __("Ready-made template") : __("Built in ERPNext")}</div></div>
-					<div class="anant-item-actions"><button class="btn btn-xs btn-default" data-map="${anant.esc(w.name)}">${__("Map stages")}</button>
+					<div class="anant-item-meta">${w.name.startsWith("Anant ") ? __("Ready-made template") : __("Built in ERPNext")}</div>
+					${w.broken.length ? `<div class="text-danger small">${__("{0} step(s) cannot run on this site, so saving tasks can fail.", [w.broken.length])}
+						<details><summary>${__("Details")}</summary><ul>${w.broken.map((b) => `<li>${anant.esc(b)}</li>`).join("")}</ul></details></div>` : ""}</div>
+					<div class="anant-item-actions">${w.broken.length ? `<button class="btn btn-xs btn-primary" data-copy="${anant.esc(w.name)}">${__("Make a working copy")}</button>` : ""}
+					<button class="btn btn-xs btn-default" data-map="${anant.esc(w.name)}">${__("Map stages")}</button>
 					<a class="btn btn-xs btn-default" href="/app/workflow/${encodeURIComponent(w.name)}">${__("Edit in ERPNext")}</a></div></div>`;
 			})
 			.join("");
 		$p.html(anant.ui.section(__("Task workflows"), rows || anant.ui.empty(__("No task workflows yet.")),
 			`<a class="btn btn-xs btn-default" href="/app/workflow/new?document_type=Task">${__("Create new workflow")}</a>`) +
 			`<div class="anant-map-host"></div>`);
-		$p.find("[data-map]").on("click", function () {
+		$p.find("[data-copy]").on("click", function () {
+			const wf = $(this).data("copy");
+			frappe.confirm(__("Make an inactive copy of {0} without the steps that cannot run here? The original is not changed.", [wf]),
+				() => anant.call("setup.make_working_copy", { workflow: wf }, this).then((name) => {
+					frappe.show_alert({ message: __("Created {0}. Map its stages and press 'Use this workflow'.", [name]), indicator: "green" }, 8);
+					render();
+				}));
+		});
+				$p.find("[data-map]").on("click", function () {
 			const wf = $(this).data("map");
 			const $host = $p.find(".anant-map-host").html(anant.ui.loading(3));
 			anant.get("setup.workflow_preview", { workflow: wf }).then((pv) => {

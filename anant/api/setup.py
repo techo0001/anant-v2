@@ -23,6 +23,7 @@ def state():
 	wfs = workflows.task_workflows()
 	for wf in wfs:
 		wf.maps = [m for m in maps if m.workflow == wf.name]
+		wf.broken = workflows.broken_conditions(frappe.get_cached_doc("Workflow", wf.name))
 	return {
 		"setup_complete": bool(settings.setup_complete),
 		"features": {k: {"label": v, "on": bool(settings.get(k))} for k, v in FEATURES.items()},
@@ -82,6 +83,13 @@ def lock_v1_records():
 	"""After the import is checked: make the v1 records read-only."""
 	_guard()
 	return v1_import.lock_v1_records()
+
+
+@frappe.whitelist(methods=["POST"])
+def make_working_copy(workflow: str):
+	"""Copy a Task workflow without the steps that cannot run on this site."""
+	_guard()
+	return workflows.working_copy(workflow)
 
 
 @frappe.whitelist(methods=["GET"])

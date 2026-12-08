@@ -189,7 +189,8 @@ def check_list(kind: str, everyone: int = 0):
 
 @frappe.whitelist(methods=["POST"])
 def open_check_now(doctype: str, name: str):
-	return checks.open_planned(_check_doctype(doctype), name).as_dict()
+	check = checks.open_planned(_check_doctype(doctype), name)
+	return {"name": check.name, "inspector": check.inspector, "inspector_name": full_name(check.inspector)}
 
 
 @frappe.whitelist(methods=["GET"])

@@ -90,6 +90,19 @@ def sync_shares(task):
 			unshare(task.name, user)
 
 
+def share_write(task_name: str, user: str):
+	"""Read and write access for a team member (adds to, or upgrades, any existing share)."""
+	if not user:
+		return
+	if frappe.db.exists(
+		"DocShare", {"share_doctype": "Task", "share_name": task_name, "user": user, "read": 1, "write": 1}
+	):
+		return
+	frappe.share.add_docshare(
+		"Task", task_name, user, read=1, write=1, flags={"ignore_share_permission": True}, notify=0
+	)
+
+
 def share_read(task_name: str, user: str):
 	"""Read access for a reviewer or inspector who is not on the team."""
 	if user and not frappe.db.exists(
@@ -171,3 +184,51 @@ def _row(task, user):
 		if row.user == user:
 			return row
 	return None
+
+
+def on_todo_change(todo, method=None):
+	"""ToDo hook: someone assigned to a Task joins its task team.
+
+	ERPNext writes Assigned To after the task is saved, so a task made first and assigned later
+	(the usual way) would otherwise have no team, and its people would not get the Task menu.
+	The first person becomes the owner. Removing an assignment does not remove anyone: leaving a
+	task goes through Leave this task.
+	"""
+	if todo.reference_type != "Task" or todo.status != "Open" or not todo.allocated_to:
+		return
+	if frappe.flags.in_import or frappe.flags.in_migrate or frappe.flags.in_install:
+		return
+	task = todo.reference_name
+	if not frappe.db.exists("Task", task):
+		return
+	members = frappe.get_all(
+		"Anant Task Member", filters={"parenttype": "Task", "parent": task}, pluck="user"
+	)
+	if todo.allocated_to in members:
+		return
+	row = frappe.get_doc(
+		{
+			"doctype": "Anant Task Member",
+			"parent": task,
+			"parenttype": "Task",
+			"parentfield": "anant_team",
+			"idx": len(members) + 1,
+			"user": todo.allocated_to,
+			"full_name": frappe.utils.get_fullname(todo.allocated_to),
+			"member_role": OWNER if not members else HELPER,
+			"share": 100 if not members else 0,
+			"joined_on": today(),
+			"joined_via": "Assigned",
+		}
+	)
+	row.db_insert()
+	share_write(task, todo.allocated_to)
+	from anant.services import activity
+
+	activity.log(
+		task,
+		"Team change",
+		_("{0} joined the task team as {1}").format(
+			row.full_name or row.user, _("owner") if row.member_role == OWNER else _("helper")
+		),
+	)

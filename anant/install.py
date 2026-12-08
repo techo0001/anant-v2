@@ -180,7 +180,7 @@ def _bring_in_tasks():
 	from anant.services import backfill
 
 	try:
-		backfill.enqueue()
+		backfill.enqueue(force=True)  # also repairs task shares; only changes what is missing
 	except Exception:
 		# no background workers (e.g. during a fresh install): Anant Setup has a button for it
 		frappe.log_error(title="Anant: could not queue bringing in existing tasks")

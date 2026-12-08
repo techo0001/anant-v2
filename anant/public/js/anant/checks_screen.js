@@ -4,10 +4,11 @@ frappe.provide("anant.checks");
 anant.checks.screen = (page, kind) => {
 	const safety = kind === "Safety";
 	const doctype = safety ? "Anant Safety Check" : "Anant Quality Check";
-	let everyone = 0;
+	// project managers see every open check by default; inspectors see their own
+	let everyone = anant.has_duty("DECIDE") ? 1 : 0;
 	if (anant.has_duty("DECIDE")) {
 		page.add_field({
-			fieldtype: "Check", fieldname: "everyone", label: __("Show everyone's checks"),
+			fieldtype: "Check", fieldname: "everyone", label: __("Show everyone's checks"), default: 1,
 			change() { everyone = this.get_value() ? 1 : 0; render(); },
 		});
 	}
@@ -26,7 +27,7 @@ anant.checks.screen = (page, kind) => {
 				].concat(anant.has_duty("DECIDE") ? [{ label: __("Planned"), value: d.planned.length }] : []).concat(safety ? [{ label: __("Tasks stopped"), value: d.stopped.length, tone: d.stopped.length ? "late" : "" }] : []))}
 				<div class="anant-grid-2"><div>
 					${anant.ui.section(__("Due today"), list(due_today, __("Nothing due today.")))}
-					${anant.ui.section(__("Coming up"), list(later, __("No other checks assigned to you.")))}
+					${anant.ui.section(__("Coming up"), list(later, everyone ? __("No other open checks.") : __("No other checks assigned to you.")))}
 					${anant.ui.section(__("Recent results"), recent(d.recent))}
 				</div><div>
 					${anant.has_duty("DECIDE") ? anant.ui.section(__("Planned"), planned(d.planned)) : ""}
@@ -40,7 +41,15 @@ anant.checks.screen = (page, kind) => {
 				if (act === "record") return anant.dialogs.record_check(doctype, name).then(render);
 				if (act === "stop") return anant.dialogs.stop_work(name).then(render);
 				if (act === "open")
-					return anant.call("task.open_check_now", { doctype, name }, $b).then(render);
+					return anant.call("task.open_check_now", { doctype, name }, $b).then((r) => {
+						frappe.show_alert({
+							message: r.inspector
+								? __("Check opened and given to {0}.", [r.inspector_name])
+								: __("Check opened, but no one is free to carry it out. Pick someone on the check."),
+							indicator: r.inspector ? "green" : "orange",
+						}, 7);
+						render();
+					});
 				if (act === "recheck") return anant.call("task.recheck", { doctype, name }, $b).then(render);
 				if (act === "action")
 					return anant.call("task.corrective_action", { doctype, name }, $b).then((r) => frappe.set_route("Form", "Quality Action", r.name));
@@ -54,7 +63,8 @@ anant.checks.screen = (page, kind) => {
 					<div class="anant-item-title">${anant.esc(c.template)} ${c.recheck_of ? `<span class="indicator-pill orange">${__("Re-check")}</span>` : ""}
 					${c.stop_work ? `<span class="indicator-pill red">${__("Work stopped")}</span>` : ""}</div>
 					<div class="anant-item-meta">${anant.ui.task_link(c.task, c.task_subject)} · ${anant.esc(c.project || "")}
-					${c.due_date ? ` · <span class="${c.overdue ? "text-danger" : ""}">${__("Due {0}", [anant.ui.date(c.due_date)])}</span>` : ""}</div></div>
+					${c.due_date ? ` · <span class="${c.overdue ? "text-danger" : ""}">${__("Due {0}", [anant.ui.date(c.due_date)])}</span>` : ""}
+					${everyone && c.inspector !== frappe.session.user ? ` · ${c.inspector ? anant.esc(frappe.user.full_name(c.inspector)) : `<span class="text-warning">${__("No inspector yet")}</span>`}` : ""}</div></div>
 					<div class="anant-item-actions">
 						${c.inspector === frappe.session.user ? `<button class="btn btn-xs btn-primary" data-act="record" data-name="${c.name}">${safety ? __("Answer") : __("Record readings")}</button>` : ""}
 						${safety && !c.stop_work && anant.has_duty("SAFETY") ? `<button class="btn btn-xs btn-danger" data-act="stop" data-name="${c.name}">${__("Stop work")}</button>` : ""}
