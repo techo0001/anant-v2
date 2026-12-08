@@ -81,7 +81,33 @@ def run() -> dict:
 			if t.name not in has_team and _add_team(t):
 				teams += 1
 		frappe.db.commit()  # nosemgrep: commit per batch so a large site is not one long transaction
-	return {"stages": stages, "teams": teams}
+	return {"stages": stages, "teams": teams, "shares": ensure_shares()}
+
+
+def ensure_shares() -> int:
+	"""Every task team member can open and edit the task (teams written straight to the database,
+	by this job or the v1 import, skip the share that a normal task save adds)."""
+	from anant.services.team import share_write
+
+	members = frappe.get_all(
+		"Anant Task Member", filters={"parenttype": "Task"}, fields=["parent", "user"], limit=0
+	)
+	shared = {
+		(r.share_name, r.user)
+		for r in frappe.get_all(
+			"DocShare",
+			filters={"share_doctype": "Task", "read": 1, "write": 1},
+			fields=["share_name", "user"],
+			limit=0,
+		)
+	}
+	added = 0
+	for m in members:
+		if m.user and (m.parent, m.user) not in shared:
+			share_write(m.parent, m.user)
+			added += 1
+	frappe.db.commit()  # nosemgrep
+	return added
 
 
 def _add_team(task) -> bool:

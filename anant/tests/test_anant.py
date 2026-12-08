@@ -516,3 +516,132 @@ class TestPlannedChecksNoWorkflow(TestNoWorkflow):
 		frappe.db.set_value(
 			"Anant Quality Check", check.name, "status", "Cancelled"
 		)  # keep inspector load even
+
+
+class TestOldWorkflowCopy(AnantTestCase):
+	"""A workflow built for v1: some conditions read records that are gone from the site."""
+
+	OLD = "Anant test v1-style workflow"
+
+	def make_old_workflow(self):
+		if frappe.db.exists("Workflow", self.OLD):
+			return frappe.get_doc("Workflow", self.OLD)
+		for state in (
+			"Open",
+			"Working",
+			"Submitted for Review",
+			"Approved",
+			"Amendment Required",
+			"Completed",
+			"Cancelled",
+			"Pending Project Engineer Review",
+		):
+			if not frappe.db.exists("Workflow State", state):
+				frappe.get_doc({"doctype": "Workflow State", "workflow_state_name": state}).insert()
+		for action in (
+			"Start Work",
+			"Submit for Review",
+			"Approve",
+			"Request Amendment",
+			"Resubmit for Review",
+			"Complete Task",
+			"Cancel Task",
+			"Recommend Approval",
+		):
+			if not frappe.db.exists("Workflow Action Master", action):
+				frappe.get_doc({"doctype": "Workflow Action Master", "workflow_action_name": action}).insert()
+		gone = 'frappe.db.get_value("Old Review Round That Is Gone", {"task": doc.name}, "name")'
+		states = [
+			("Open", "Open"),
+			("Working", "Working"),
+			("Submitted for Review", "Pending Review"),
+			("Approved", "Pending Review"),
+			("Amendment Required", "Working"),
+			("Completed", "Completed"),
+			("Cancelled", "Cancelled"),
+			("Pending Project Engineer Review", "Pending Review"),
+		]
+		steps = [
+			("Open", "Start Work", "Working", None),
+			("Working", "Submit for Review", "Submitted for Review", f"not ({gone})"),
+			("Submitted for Review", "Approve", "Approved", None),
+			("Submitted for Review", "Request Amendment", "Amendment Required", f"not ({gone})"),
+			("Amendment Required", "Resubmit for Review", "Submitted for Review", None),
+			("Approved", "Complete Task", "Completed", None),
+			("Working", "Cancel Task", "Cancelled", None),
+			("Working", "Submit for Review", "Pending Project Engineer Review", gone),
+			("Pending Project Engineer Review", "Recommend Approval", "Submitted for Review", gone),
+		]
+		return frappe.get_doc(
+			{
+				"doctype": "Workflow",
+				"workflow_name": self.OLD,
+				"document_type": "Task",
+				"is_active": 0,
+				"workflow_state_field": "workflow_state",
+				"states": [
+					{
+						"state": s,
+						"doc_status": "0",
+						"allow_edit": "Desk User",
+						"update_field": "status",
+						"update_value": v,
+					}
+					for s, v in states
+				],
+				"transitions": [
+					{"state": a, "action": b, "next_state": c, "allowed": "Desk User", "condition": d}
+					for a, b, c, d in steps
+				],
+			}
+		).insert()
+
+	def test_broken_steps_found_and_copy_works(self):
+		old = self.make_old_workflow()
+		problems = workflows.broken_conditions(old)
+		self.assertEqual(len(problems), 4)
+
+		name = workflows.working_copy(old.name)
+		copy = frappe.get_doc("Workflow", name)
+		self.assertFalse(workflows.broken_conditions(copy))
+		steps = {(t.state, t.action, t.next_state) for t in copy.transitions}
+		self.assertIn(("Working", "Submit for Review", "Submitted for Review"), steps)
+		self.assertIn(("Submitted for Review", "Request Amendment", "Amendment Required"), steps)
+		self.assertFalse([t for t in copy.transitions if t.next_state == "Pending Project Engineer Review"])
+		self.assertIn(
+			("Pending Project Engineer Review", "Recommend Approval", "Submitted for Review"), steps
+		)
+
+		rows = workflows.suggested_rows(name)
+		try:
+			_map, problems = workflows.save_map(name, rows, None, activate=True)
+			self.assertFalse(problems)
+			self.assertEqual(workflows.active_workflow(), name)
+			task = self.make_task()
+			task = self.act("owner", task, "Start Work")
+			self.assertEqual(task.anant_stage, "In progress")
+			task = self.act("owner", task, "Submit for Review", notes="done")
+			self.assertEqual(task.anant_stage, "In review")
+			self.assertTrue(reviews.open_round(task.name))
+		finally:
+			workflows.set_workflow_active(WF)
+			workflows.save_map(WF, workflows.suggested_rows(WF), None, activate=True)
+
+
+class TestTeamFromAssignment(AnantTestCase):
+	def test_assigning_someone_puts_them_on_the_team(self):
+		from frappe.desk.form.assign_to import add
+
+		task = frappe.get_doc({"doctype": "Task", "subject": "Assigned later"}).insert()
+		self.assertFalse(task.anant_team)
+		add({"doctype": "Task", "name": task.name, "assign_to": [u("owner")]})
+		add({"doctype": "Task", "name": task.name, "assign_to": [u("helper")]})
+		task.reload()
+		self.assertEqual(
+			[(m.user, m.member_role) for m in task.anant_team],
+			[(u("owner"), "Owner"), (u("helper"), "Helper")],
+		)
+		frappe.set_user(u("owner"))
+		from anant.api.task import panel
+
+		self.assertTrue(panel(task.name)["is_member"])

@@ -144,7 +144,7 @@ _PATTERNS = [
 	(STAGE_DONE, r"done|complete|approved|closed|finish|accept"),
 	(STAGE_IN_REVIEW, r"review|submit|pending|inspect|check|verif|qc|await"),
 	(STAGE_IN_PROGRESS, r"progress|working|start|ongoing|active|doing"),
-	(STAGE_NOT_STARTED, r"open|draft|new|assign|not started|to do|todo|backlog|planned"),
+	(STAGE_NOT_STARTED, r"open|draft|new|assign|not started|to do|todo|backlog|planned|template"),
 ]
 
 
@@ -223,13 +223,131 @@ def check_map(wf_map) -> list[str]:
 	gate_states = review_states | check_states
 	if gate_states:
 		for t in wf.transitions:
-			if t.next_state in done_states and t.state not in gate_states:
+			if t.next_state in done_states and t.state not in gate_states | done_states:
 				problems.append(
 					_("'{0}' can go straight to '{1}' without passing a review or check.").format(
 						t.state, t.next_state
 					)
 				)
+	problems.extend(broken_conditions(wf))
 	return problems
+
+
+# ---------------------------------------------------------------- broken transition conditions
+
+_DOCTYPE_IN_CONDITION = re.compile(
+	r"frappe\.(?:db\.)?(?:get_value|get_all|get_list|exists|count|get_doc|get_cached_value)\(\s*['\"]([^'\"]+)['\"]"
+)
+_DOC_FIELD = re.compile(r"\bdoc\.([a-z_][a-z0-9_]*)")
+
+
+def condition_problem(condition: str | None) -> str | None:
+	"""Why a transition condition cannot run on this site (a doctype or Task field it reads is
+	missing), or None. ERPNext evaluates every condition of the current state on each save, so
+	one broken condition breaks saving tasks in that state."""
+	if not condition:
+		return None
+	for doctype in _DOCTYPE_IN_CONDITION.findall(condition):
+		if not frappe.db.exists("DocType", doctype) or not frappe.db.table_exists(doctype):
+			return _("it reads '{0}', which is not on this site").format(doctype)
+
+	meta = frappe.get_meta("Task")
+	standard = {"name", "doctype", "owner", "creation", "modified", "docstatus", "idx", "modified_by"}
+	for field in _DOC_FIELD.findall(condition):
+		if (
+			field not in standard
+			and not meta.has_field(field)
+			and not hasattr(frappe.model.document.Document, field)
+		):
+			return _("it reads the Task field '{0}', which is not on this site").format(field)
+	return None
+
+
+def broken_conditions(wf) -> list[str]:
+	out = []
+	for t in wf.transitions:
+		why = condition_problem(t.condition)
+		if why:
+			out.append(
+				_("The step '{0}' from '{1}' to '{2}' cannot run: {3}. Use 'Make a working copy'.").format(
+					t.action, t.state, t.next_state, why
+				)
+			)
+	return out
+
+
+def working_copy(workflow: str) -> str:
+	"""Copy a Task workflow without the steps whose conditions cannot run here (for example
+	conditions that read Anant v1 records). The copy is inactive; the original is not changed.
+
+	- A broken condition that starts with "not" guards the normal path: keep the step, drop the
+	  condition.
+	- Any other broken condition guards a step that needs the missing records: drop the step.
+	- A state that loses every way out keeps its old steps out (without conditions) for tasks
+	  already in it, and no step leads into it any more. Every state is kept, so no task is left
+	  in a state the copy does not know.
+	"""
+	src = frappe.get_doc("Workflow", workflow)
+	if src.document_type != "Task":
+		frappe.throw(_("Workflow {0} is not for Tasks.").format(workflow))
+	transitions = []
+	for t in src.transitions:
+		row = t.as_dict()
+		if condition_problem(t.condition):
+			if t.condition.strip().lower().startswith("not"):
+				row["condition"] = None
+			else:
+				continue
+		transitions.append(row)
+	# States that only the dropped steps led out of: tasks already there keep a way out (the old
+	# steps without their conditions), but no step leads into them any more.
+	had_exit = {t.state for t in src.transitions}
+	dead = had_exit - {t["state"] for t in transitions}
+	transitions = [t for t in transitions if t["next_state"] not in dead]
+	for t in src.transitions:
+		if t.state in dead and t.next_state not in dead:
+			row = t.as_dict()
+			row["condition"] = None
+			transitions.append(row)
+	seen = set()
+	unique = []
+	for t in transitions:
+		key = (t["state"], t["action"], t["allowed"], t.get("condition") or "")
+		if key not in seen:
+			seen.add(key)
+			unique.append(t)
+	name = f"{workflow} (working copy)"
+	n = 2
+	while frappe.db.exists("Workflow", name):
+		name = f"{workflow} (working copy {n})"
+		n += 1
+	keep = (
+		"doctype",
+		"name",
+		"parent",
+		"parentfield",
+		"parenttype",
+		"idx",
+		"creation",
+		"modified",
+		"owner",
+		"modified_by",
+	)
+	copy = frappe.get_doc(
+		{
+			"doctype": "Workflow",
+			"workflow_name": name,
+			"document_type": "Task",
+			"is_active": 0,
+			"override_status": src.override_status,
+			"send_email_alert": 0,
+			"workflow_state_field": src.workflow_state_field,
+			"states": [{k: v for k, v in s.as_dict().items() if k not in keep} for s in src.states],
+			"transitions": [{k: v for k, v in t.items() if k not in keep} for t in unique],
+		}
+	)
+	copy.insert(ignore_permissions=True)
+	return copy.name
 
 
 def save_map(workflow: str, rows: list[dict], company: str | None = None, activate: bool = False):

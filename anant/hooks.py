@@ -70,6 +70,10 @@ doc_events = {
 		"on_update": "anant.events.task.on_update",
 		"on_trash": "anant.events.task.on_trash",
 	},
+	"ToDo": {
+		"after_insert": "anant.services.team.on_todo_change",
+		"on_update": "anant.services.team.on_todo_change",
+	},
 	"Workflow": {
 		"on_update": "anant.services.workflows.on_workflow_update",
 	},
