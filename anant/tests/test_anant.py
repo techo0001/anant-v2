@@ -461,3 +461,26 @@ class TestNoWorkflow(AnantTestCase):
 		task.status = "Completed"
 		task.save()
 		self.assertEqual(task.anant_stage, "Done")
+
+
+class TestBulkLoad(AnantTestCase):
+	"""Other apps' fixtures can load Tasks during migrate, with links this site does not have."""
+
+	def test_fixture_task_with_unknown_company(self):
+		task = frappe.get_doc({"doctype": "Task", "subject": "Fixture task", "company": "No Such Company"})
+		task.flags.ignore_links = True
+		frappe.flags.in_import = True
+		try:
+			task.insert()
+		finally:
+			frappe.flags.in_import = False
+		self.assertEqual(task.anant_stage, "Not started")
+		self.assertFalse(frappe.db.exists("Anant Activity", {"task": task.name}))
+
+	def test_log_ignores_broken_links(self):
+		from anant.services import activity
+
+		task = self.make_task()
+		frappe.db.set_value("Task", task.name, "company", "No Such Company", update_modified=False)
+		activity.log(task.name, "Stage change", "still logged")
+		self.assertTrue(frappe.db.exists("Anant Activity", {"task": task.name, "summary": "still logged"}))

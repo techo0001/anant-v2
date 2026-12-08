@@ -39,6 +39,9 @@ def log(
 			"summary": summary,
 		}
 	)
+	# a log line must never block the task save: the task itself may carry links that no longer
+	# resolve (for example a Company in another app's fixtures that this site does not have)
+	doc.flags.ignore_links = True
 	doc.insert(ignore_permissions=True)
 	wanted = task.company if task else None
 	if doc.company != wanted:  # Frappe fills an empty Company link from the user's default
