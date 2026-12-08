@@ -182,8 +182,14 @@ def check_list(kind: str, everyone: int = 0):
 
 	duty = DUTY_QUALITY if kind == "Quality" else DUTY_SAFETY
 	require_duty(duty, DUTY_DECIDE)
-	include_all = bool(int(everyone)) and has_duty(DUTY_DECIDE)
-	return checks.inspector_list(kind, include_all=include_all)
+	decider = has_duty(DUTY_DECIDE)
+	include_all = bool(int(everyone)) and decider
+	return checks.inspector_list(kind, include_all=include_all, include_planned=decider)
+
+
+@frappe.whitelist(methods=["POST"])
+def open_check_now(doctype: str, name: str):
+	return checks.open_planned(_check_doctype(doctype), name).as_dict()
 
 
 @frappe.whitelist(methods=["GET"])
