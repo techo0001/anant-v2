@@ -628,6 +628,22 @@ class TestOldWorkflowCopy(AnantTestCase):
 			workflows.save_map(WF, workflows.suggested_rows(WF), None, activate=True)
 
 
+	def test_move_on_broken_workflow_says_what_to_do(self):
+		from anant.api.task import move
+
+		old = self.make_old_workflow()
+		task = self.make_task()
+		try:
+			workflows.set_workflow_active(old.name)
+			frappe.set_user(u("owner"))
+			with self.assertRaisesRegex(frappe.ValidationError, "Make a working copy"):
+				move(task.name, "Start Work")
+		finally:
+			frappe.set_user("Administrator")
+			workflows.set_workflow_active(WF)
+			workflows.save_map(WF, workflows.suggested_rows(WF), None, activate=True)
+
+
 class TestTeamFromAssignment(AnantTestCase):
 	def test_assigning_someone_puts_them_on_the_team(self):
 		from frappe.desk.form.assign_to import add

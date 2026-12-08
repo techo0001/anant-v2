@@ -47,6 +47,13 @@ anant.task_form.menu = (frm, p) => {
 	const me = p.team.find((m) => m.user === frappe.session.user);
 	const open = !["Done", "Cancelled"].includes(p.stage);
 
+	const f = p.features;
+	if (p.is_member && open && !f.enable_collaboration && !f.enable_extensions && !f.enable_handover) {
+		frm.dashboard.set_headline(
+			__("Ask for help, Ask for more time, Hand over and Leave this task are switched off. An Anant administrator can turn them on in Anant Setup > Features or with the Setup Wizard."),
+			"yellow"
+		);
+	}
 	if (p.is_member && open) {
 		if (p.features.enable_collaboration)
 			frm.add_custom_button(__("Ask for help"), () => anant.dialogs.ask_for_help(task, me && me.share).then(done), group);

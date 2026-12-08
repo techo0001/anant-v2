@@ -134,6 +134,18 @@ def move(task: str, action: str, notes: str | None = None):
 	from frappe.model.workflow import apply_workflow
 
 	doc = get_task(task, "write")
+	wf_name = frappe.get_all(
+		"Workflow", filters={"document_type": "Task", "is_active": 1}, pluck="name", limit=1
+	)
+	if wf_name and workflows.broken_conditions(frappe.get_cached_doc("Workflow", wf_name[0])):
+		frappe.throw(
+			_(
+				"The active task workflow '{0}' has steps that read old records which are no longer on "
+				"this site, so tasks cannot move. An Anant administrator can fix this in Anant Setup > "
+				"Workflows: press 'Make a working copy', map its stages and use it."
+			).format(wf_name[0]),
+			title=_("Workflow needs a working copy"),
+		)
 	if notes:
 		frappe.flags.anant_submission_notes = notes
 	apply_workflow({"doctype": "Task", "name": doc.name}, action)
