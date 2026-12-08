@@ -18,7 +18,16 @@ anant.checks.screen = (page, kind) => {
 		anant.ui.load(page, "task.check_list", { kind, everyone }, (d) => {
 			const due_today = d.open.filter((c) => c.due_today || c.overdue);
 			const later = d.open.filter((c) => !(c.due_today || c.overdue));
+			const how = d.templates
+				? ""
+				: `<div class="anant-banner" role="note">
+					<p><b>${safety ? __("No safety check templates yet.") : __("No quality check templates yet.")}</b>
+					${__("Checks are made from templates. Add a template with its check points, then a project manager adds it to a task (Task form, Reviews and checks), or a template rule adds it on its own. The check opens when the task reaches a workflow step that needs checks, and the inspector records it here.")}</p>
+					<button class="btn btn-default btn-sm" data-act="new-template">${__("Add a template")}</button>
+					${anant.has_duty("SETUP") ? `<button class="btn btn-default btn-sm" data-act="samples">${__("Load sample templates")}</button>` : ""}
+				</div>`;
 			page.$body.html(`
+				${how}
 				${safety && d.stopped.length ? `<div class="anant-banner is-red" role="alert">${__("Work is stopped on {0} task(s).", [d.stopped.length])}</div>` : ""}
 				${anant.ui.cards([
 					{ label: __("Due today or late"), value: due_today.length, tone: due_today.some((c) => c.overdue) ? "late" : "" },
@@ -38,6 +47,12 @@ anant.checks.screen = (page, kind) => {
 				const $b = $(this);
 				const name = $b.data("name");
 				const act = $b.data("act");
+				if (act === "new-template") return frappe.new_doc("Anant Check Template", { check_type: kind });
+				if (act === "samples")
+					return anant.call("setup.load_sample_templates", {}, $b).then((made) => {
+						frappe.show_alert({ message: __("{0} sample templates added.", [made.length]), indicator: "green" });
+						render();
+					});
 				if (act === "record") return anant.dialogs.record_check(doctype, name).then(render);
 				if (act === "stop") return anant.dialogs.stop_work(name).then(render);
 				if (act === "open")

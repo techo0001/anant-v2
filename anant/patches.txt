@@ -3,3 +3,4 @@
 
 [post_model_sync]
 # Patches added in this folder will be executed after doctypes are migrated
+anant.patches.v2_0.out_of_box_defaults

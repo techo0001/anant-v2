@@ -57,6 +57,47 @@ def task_state(task) -> str | None:
 	return task.get(field) if field else None
 
 
+def adopt_workflow() -> dict:
+	"""Make Anant work with the site's own Task workflow with no manual setup (runs on install and
+	migrate).
+
+	- If the active workflow has steps whose conditions cannot run on this site (for example rules
+	  that read Anant v1 records), make a working copy without them and use the copy instead. The
+	  original is kept, inactive, so nothing is lost.
+	- If the workflow in use has no Anant map yet, map its states with the suggested stages.
+	Maps an administrator already made are left alone.
+	"""
+	active = active_workflow()
+	if not active:
+		return {"workflow": None}
+	target = active
+	copied = False
+	if broken_conditions(frappe.get_doc("Workflow", active)):
+		earlier = f"{active} (working copy)"
+		if frappe.db.exists("Workflow", earlier) and not broken_conditions(frappe.get_doc("Workflow", earlier)):
+			target = earlier
+		else:
+			target = working_copy(active)
+			copied = True
+	elif frappe.db.exists(
+		"Anant Workflow Map", {"workflow": active, "status": ["in", ["Active", "Needs review"]]}
+	):
+		return {"workflow": active}
+	name = frappe.db.get_value("Anant Workflow Map", {"workflow": target, "company": ["is", "not set"]}, "name")
+	rows = (
+		[r.as_dict() for r in frappe.get_doc("Anant Workflow Map", name).states]
+		if name
+		else suggested_rows(target)
+	)
+	_map, problems = save_map(target, rows, None, activate=True)
+	if problems:
+		frappe.log_error(
+			title="Anant could not start using a workflow on its own",
+			message=f"{target}:\n" + "\n".join(problems),
+		)
+	return {"workflow": target, "replaced": active if target != active else None, "copied": copied, "problems": problems}
+
+
 def get_map(company: str | None, workflow: str | None = None):
 	"""The Active (or Needs review) map for this workflow and company, else the all-companies map."""
 	workflow = workflow or active_workflow()

@@ -122,9 +122,12 @@ def on_update(doc, method=None):
 	if row and row.checks_must_pass:
 		checks.on_enter_checks_state(doc)
 	elif (
-		not workflows.task_state(doc) and doc.anant_stage == STAGE_IN_REVIEW and old_stage != STAGE_IN_REVIEW
+		doc.anant_stage == STAGE_IN_REVIEW
+		and old_stage != STAGE_IN_REVIEW
+		and not (wf_map and any(r.checks_must_pass for r in wf_map.states))
 	):
-		# no workflow: planned checks open when the work is put up for review
+		# no workflow, or a workflow with no checks step: planned checks open when the work is
+		# put up for review (and still have to pass before the task is done)
 		checks.on_enter_checks_state(doc)
 	if row and row.start_timer and not doc.get("act_start_date"):
 		frappe.db.set_value("Task", doc.name, "act_start_date", today(), update_modified=False)

@@ -644,6 +644,34 @@ class TestOldWorkflowCopy(AnantTestCase):
 			workflows.save_map(WF, workflows.suggested_rows(WF), None, activate=True)
 
 
+	def test_install_adopts_a_broken_active_workflow(self):
+		old = self.make_old_workflow()
+		try:
+			workflows.set_workflow_active(old.name)
+			result = workflows.adopt_workflow()
+			self.assertEqual(result["replaced"], old.name)
+			active = workflows.active_workflow()
+			self.assertNotEqual(active, old.name)
+			self.assertFalse(workflows.broken_conditions(frappe.get_doc("Workflow", active)))
+			self.assertTrue(workflows.get_map(None, active))
+			# running again (next migrate) reuses the same copy
+			self.assertEqual(workflows.adopt_workflow()["workflow"], active)
+		finally:
+			workflows.set_workflow_active(WF)
+			workflows.save_map(WF, workflows.suggested_rows(WF), None, activate=True)
+
+
+class TestOutOfTheBox(AnantTestCase):
+	def test_erpnext_project_roles_get_duties(self):
+		from anant.patches.v2_0 import out_of_box_defaults
+		from anant.services.duties import get_duty_roles
+
+		out_of_box_defaults.execute()
+		roles = get_duty_roles()
+		self.assertIn("Projects User", roles["Work on tasks"])
+		self.assertIn("Projects Manager", roles["Decide on reviews and approve requests"])
+
+
 class TestTeamFromAssignment(AnantTestCase):
 	def test_assigning_someone_puts_them_on_the_team(self):
 		from frappe.desk.form.assign_to import add

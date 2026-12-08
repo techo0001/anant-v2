@@ -196,7 +196,9 @@ def check_list(kind: str, everyone: int = 0):
 	require_duty(duty, DUTY_DECIDE)
 	decider = has_duty(DUTY_DECIDE)
 	include_all = bool(int(everyone)) and decider
-	return checks.inspector_list(kind, include_all=include_all, include_planned=decider)
+	out = checks.inspector_list(kind, include_all=include_all, include_planned=decider)
+	out["templates"] = frappe.db.count("Anant Check Template", {"check_type": kind, "enabled": 1})
+	return out
 
 
 @frappe.whitelist(methods=["POST"])
