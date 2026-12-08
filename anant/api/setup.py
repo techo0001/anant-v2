@@ -5,7 +5,7 @@ from frappe import _
 from frappe.utils import add_days, cint, now_datetime, today
 
 from anant.constants import DUTIES, DUTY_SETUP, FEATURES, STAGES
-from anant.services import workflows
+from anant.services import backfill, workflows
 from anant.services.duties import require_duty
 
 
@@ -51,12 +51,21 @@ def state():
 			order_by="check_type asc, name asc",
 		),
 		"demo_project": settings.demo_project,
+		"existing_tasks": backfill.pending_counts(),
 		"erpnext_ready": {
 			"company": bool(frappe.db.count("Company")),
 			"projects": "Projects"
 			in (frappe.get_all("Module Def", filters={"app_name": "erpnext"}, pluck="name")),
 		},
 	}
+
+
+@frappe.whitelist(methods=["POST"])
+def bring_in_tasks():
+	"""Give existing ERPNext tasks a stage and a team (from Assigned To), in the background."""
+	_guard()
+	backfill.enqueue(force=True)
+	return backfill.pending_counts()
 
 
 @frappe.whitelist(methods=["GET"])
@@ -227,6 +236,7 @@ def apply_wizard(payload: str | dict):
 	from anant.services import activity
 
 	activity.log(None, "Setup", _("Setup Wizard finished by {0}").format(frappe.session.user))
+	backfill.enqueue()
 	result["home"] = "anant-setup"
 	return result
 

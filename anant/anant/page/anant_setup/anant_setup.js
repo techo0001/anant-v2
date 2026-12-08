@@ -8,6 +8,7 @@ anant.ui.register("anant-setup", __("Anant Setup"), (page) => {
 		["features", __("Features")],
 		["checks", __("Check templates")],
 		["companies", __("Companies")],
+		["existing", __("Existing tasks")],
 		["data", __("Sample data")],
 	];
 
@@ -19,16 +20,26 @@ anant.ui.register("anant-setup", __("Anant Setup"), (page) => {
 				: "";
 			const setup_note = s.setup_complete ? "" : `<div class="anant-banner">${__("Setup is not finished yet.")}
 				<a href="/app/anant-setup-wizard">${__("Open the setup wizard")}</a></div>`;
-			page.$body.html(`${setup_note}${banner}
+			const pending = s.existing_tasks.no_stage + s.existing_tasks.no_team;
+			const tasks_note = pending && tab !== "existing"
+				? `<div class="anant-banner" role="status">${__("Some ERPNext tasks are not in Anant yet.")}
+					<a href="#" data-goto-existing>${__("Bring them in")}</a></div>`
+				: "";
+			page.$body.html(`${setup_note}${banner}${tasks_note}
 				<div class="anant-tabs" role="tablist">${TABS.map(([k, l]) =>
 					`<button class="anant-tab ${k === tab ? "active" : ""}" role="tab" aria-selected="${k === tab}" data-tab="${k}">${l}</button>`).join("")}</div>
 				<div class="anant-tab-panel" role="tabpanel"></div>`);
+			page.$body.find("[data-goto-existing]").on("click", (e) => {
+				e.preventDefault();
+				tab = "existing";
+				render();
+			});
 			page.$body.find(".anant-tab").on("click", function () {
 				tab = $(this).data("tab");
 				render();
 			});
 			const $panel = page.$body.find(".anant-tab-panel");
-			({ workflows, duties, features, checks, companies, data })[tab]($panel, s);
+			({ workflows, duties, features, checks, companies, existing, data })[tab]($panel, s);
 		});
 
 	const workflows = ($p, s) => {
@@ -115,6 +126,24 @@ anant.ui.register("anant-setup", __("Anant Setup"), (page) => {
 		$p.find("[data-save]").on("click", function () {
 			const list = $p.find("[data-c]:checked").map(function () { return $(this).data("c"); }).get();
 			anant.call("setup.save_companies", { companies: list }, this).then(render);
+		});
+	};
+
+	const existing = ($p, s) => {
+		const c = s.existing_tasks;
+		const body = c.no_stage || c.no_team
+			? `<p>${__("Anant lists tasks by stage and by task team. Tasks made before Anant was installed have neither yet.")}</p>
+				<ul>${c.no_stage ? `<li>${__("{0} tasks have no stage", [c.no_stage])}</li>` : ""}
+				${c.no_team ? `<li>${__("{0} tasks have people in Assigned To but no task team", [c.no_team])}</li>` : ""}</ul>
+				<p class="text-muted">${__("Anant works out each stage from the task's workflow state or status, and makes the first assigned person the owner. Nothing else on the task changes.")}</p>`
+			: `<p>${__("Every task is in Anant.")}</p>`;
+		$p.html(anant.ui.section(__("Existing tasks"), body,
+			`<button class="btn btn-xs btn-primary" data-bring>${__("Bring in existing tasks")}</button>`));
+		$p.find("[data-bring]").on("click", function () {
+			anant.call("setup.bring_in_tasks", {}, this).then(() => {
+				frappe.show_alert({ message: __("Bringing tasks in. This runs in the background."), indicator: "blue" });
+				setTimeout(render, 3000);
+			});
 		});
 	};
 

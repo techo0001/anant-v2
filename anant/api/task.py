@@ -95,7 +95,7 @@ def panel(task: str):
 	wf_map = workflows.get_map(doc.company)
 	return {
 		"stage": doc.anant_stage,
-		"workflow_state": doc.get("workflow_state"),
+		"workflow_state": workflows.task_state(doc),
 		"has_map": bool(wf_map),
 		"transitions": workflows.transitions_for(doc),
 		"team": team,

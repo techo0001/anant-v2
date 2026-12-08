@@ -1,7 +1,7 @@
 {
  "app": "anant",
  "charts": [],
- "content": "[{\"id\": \"anhdr0001\", \"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h4\\\"><b>Anant</b></span>\", \"col\": 12}}, {\"id\": \"ansc00000\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"My Work\", \"col\": 3}}, {\"id\": \"ansc00001\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Team Board\", \"col\": 3}}, {\"id\": \"ansc00002\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Approvals\", \"col\": 3}}, {\"id\": \"ansc00003\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Review Queue\", \"col\": 3}}, {\"id\": \"ansc00004\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Quality checks\", \"col\": 3}}, {\"id\": \"ansc00005\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Safety checks\", \"col\": 3}}, {\"id\": \"ansc00006\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Reports\", \"col\": 3}}, {\"id\": \"ansc00007\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Anant Setup\", \"col\": 3}}, {\"id\": \"ansc00008\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Tasks\", \"col\": 3}}, {\"id\": \"ancard001\", \"type\": \"card\", \"data\": {\"card_name\": \"Records\", \"col\": 6}}, {\"id\": \"ancard002\", \"type\": \"card\", \"data\": {\"card_name\": \"Setup\", \"col\": 6}}]",
+ "content": "[{\"id\": \"anhdr0001\", \"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h4\\\"><b>Anant</b></span>\", \"col\": 12}}, {\"id\": \"ansc00000\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"My Work\", \"col\": 3}}, {\"id\": \"ansc00001\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Team Board\", \"col\": 3}}, {\"id\": \"ansc00009\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Stage board\", \"col\": 3}}, {\"id\": \"ansc00002\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Approvals\", \"col\": 3}}, {\"id\": \"ansc00003\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Review Queue\", \"col\": 3}}, {\"id\": \"ansc00004\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Quality checks\", \"col\": 3}}, {\"id\": \"ansc00005\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Safety checks\", \"col\": 3}}, {\"id\": \"ansc00006\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Reports\", \"col\": 3}}, {\"id\": \"ansc00007\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Anant Setup\", \"col\": 3}}, {\"id\": \"ansc00008\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Tasks\", \"col\": 3}}, {\"id\": \"ancard001\", \"type\": \"card\", \"data\": {\"card_name\": \"Records\", \"col\": 6}}, {\"id\": \"ancard002\", \"type\": \"card\", \"data\": {\"card_name\": \"Setup\", \"col\": 6}}]",
  "creation": "2026-12-08 09:00:00.000000",
  "custom_blocks": [],
  "docstatus": 0,
@@ -140,7 +140,7 @@
    "type": "Link"
   }
  ],
- "modified": "2026-12-08 09:00:00.000000",
+ "modified": "2026-12-08 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Anant",
  "name": "Anant",
@@ -166,6 +166,14 @@
    "label": "Team Board",
    "link_to": "anant-team-board",
    "type": "Page"
+  },
+  {
+   "color": "Grey",
+   "doc_view": "Kanban",
+   "kanban_board": "Anant Stages",
+   "label": "Stage board",
+   "link_to": "Task",
+   "type": "DocType"
   },
   {
    "color": "Grey",

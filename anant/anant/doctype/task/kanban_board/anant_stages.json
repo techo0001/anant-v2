@@ -1,0 +1,199 @@
+{
+ "card_fields": [
+  {
+   "docstatus": 0,
+   "doctype": "Kanban Board Field",
+   "fieldname": "project",
+   "icon": "folder",
+   "idx": 1,
+   "parent": "Anant Stages",
+   "parentfield": "card_fields",
+   "parenttype": "Kanban Board"
+  },
+  {
+   "docstatus": 0,
+   "doctype": "Kanban Board Field",
+   "fieldname": "exp_end_date",
+   "icon": "calendar",
+   "idx": 2,
+   "parent": "Anant Stages",
+   "parentfield": "card_fields",
+   "parenttype": "Kanban Board"
+  },
+  {
+   "docstatus": 0,
+   "doctype": "Kanban Board Field",
+   "fieldname": "priority",
+   "icon": "flag",
+   "idx": 3,
+   "parent": "Anant Stages",
+   "parentfield": "card_fields",
+   "parenttype": "Kanban Board"
+  }
+ ],
+ "columns": [
+  {
+   "column_name": "Not started",
+   "docstatus": 0,
+   "doctype": "Kanban Board Column",
+   "idx": 1,
+   "indicator": "Gray",
+   "parent": "Anant Stages",
+   "parentfield": "columns",
+   "parenttype": "Kanban Board",
+   "status": "Active"
+  },
+  {
+   "column_name": "In progress",
+   "docstatus": 0,
+   "doctype": "Kanban Board Column",
+   "idx": 2,
+   "indicator": "Blue",
+   "parent": "Anant Stages",
+   "parentfield": "columns",
+   "parenttype": "Kanban Board",
+   "status": "Active"
+  },
+  {
+   "column_name": "In review",
+   "docstatus": 0,
+   "doctype": "Kanban Board Column",
+   "idx": 3,
+   "indicator": "Purple",
+   "parent": "Anant Stages",
+   "parentfield": "columns",
+   "parenttype": "Kanban Board",
+   "status": "Active"
+  },
+  {
+   "column_name": "Changes needed",
+   "docstatus": 0,
+   "doctype": "Kanban Board Column",
+   "idx": 4,
+   "indicator": "Orange",
+   "parent": "Anant Stages",
+   "parentfield": "columns",
+   "parenttype": "Kanban Board",
+   "status": "Active"
+  },
+  {
+   "column_name": "Done",
+   "docstatus": 0,
+   "doctype": "Kanban Board Column",
+   "idx": 5,
+   "indicator": "Green",
+   "parent": "Anant Stages",
+   "parentfield": "columns",
+   "parenttype": "Kanban Board",
+   "status": "Active"
+  },
+  {
+   "column_name": "Cancelled",
+   "docstatus": 0,
+   "doctype": "Kanban Board Column",
+   "idx": 6,
+   "indicator": "Gray",
+   "parent": "Anant Stages",
+   "parentfield": "columns",
+   "parenttype": "Kanban Board",
+   "status": "Archived"
+  }
+ ],
+ "creation": "2026-12-08 08:00:00.000000",
+ "docstatus": 0,
+ "doctype": "Kanban Board",
+ "field_name": "anant_stage",
+ "filters": "[[\"Task\", \"is_template\", \"=\", 0]]",
+ "footer_date_field": "Modified",
+ "group_by_fields": [
+  {
+   "docstatus": 0,
+   "doctype": "Kanban Board Group Field",
+   "fieldname": "project",
+   "idx": 1,
+   "parent": "Anant Stages",
+   "parentfield": "group_by_fields",
+   "parenttype": "Kanban Board"
+  },
+  {
+   "docstatus": 0,
+   "doctype": "Kanban Board Group Field",
+   "fieldname": "priority",
+   "idx": 2,
+   "parent": "Anant Stages",
+   "parentfield": "group_by_fields",
+   "parenttype": "Kanban Board"
+  },
+  {
+   "docstatus": 0,
+   "doctype": "Kanban Board Group Field",
+   "fieldname": "type",
+   "idx": 3,
+   "parent": "Anant Stages",
+   "parentfield": "group_by_fields",
+   "parenttype": "Kanban Board"
+  }
+ ],
+ "idx": 0,
+ "is_standard": "Yes",
+ "kanban_board_name": "Anant Stages",
+ "modified": "2026-12-08 08:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Anant",
+ "name": "Anant Stages",
+ "owner": "Administrator",
+ "preview_fields": [
+  {
+   "docstatus": 0,
+   "doctype": "Kanban Board Field",
+   "fieldname": "project",
+   "idx": 1,
+   "parent": "Anant Stages",
+   "parentfield": "preview_fields",
+   "parenttype": "Kanban Board"
+  },
+  {
+   "docstatus": 0,
+   "doctype": "Kanban Board Field",
+   "fieldname": "status",
+   "idx": 2,
+   "parent": "Anant Stages",
+   "parentfield": "preview_fields",
+   "parenttype": "Kanban Board"
+  },
+  {
+   "docstatus": 0,
+   "doctype": "Kanban Board Field",
+   "fieldname": "exp_start_date",
+   "idx": 3,
+   "parent": "Anant Stages",
+   "parentfield": "preview_fields",
+   "parenttype": "Kanban Board"
+  },
+  {
+   "docstatus": 0,
+   "doctype": "Kanban Board Field",
+   "fieldname": "exp_end_date",
+   "idx": 4,
+   "parent": "Anant Stages",
+   "parentfield": "preview_fields",
+   "parenttype": "Kanban Board"
+  },
+  {
+   "docstatus": 0,
+   "doctype": "Kanban Board Field",
+   "fieldname": "progress",
+   "idx": 5,
+   "parent": "Anant Stages",
+   "parentfield": "preview_fields",
+   "parenttype": "Kanban Board"
+  }
+ ],
+ "private": 0,
+ "reference_doctype": "Task",
+ "show_assigned_to": 1,
+ "show_labels": 0,
+ "show_tags_on_card": 0,
+ "title_field": "subject",
+ "use_kanban_v2": 1
+}

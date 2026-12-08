@@ -364,3 +364,100 @@ class TestProjectAccess(AnantTestCase):
 		task.save()
 		task = self.act("owner", task, "Start")
 		self.assertEqual(task.anant_stage, "In progress")
+
+
+class TestStageBoard(AnantTestCase):
+	"""The native Kanban board sets the Stage field; Anant turns that into a real move."""
+
+	def test_board_is_installed(self):
+		board = frappe.get_doc("Kanban Board", "Anant Stages")
+		self.assertEqual(board.field_name, "anant_stage")
+		self.assertEqual(board.is_standard, "Yes")
+
+	def test_drag_uses_a_workflow_step(self):
+		from frappe.client import set_value
+
+		task = self.make_task()
+		frappe.set_user(u("owner"))
+		set_value("Task", task.name, "anant_stage", "In progress")  # what the board sends on a drop
+		frappe.set_user("Administrator")
+		task.reload()
+		self.assertEqual(task.anant_stage, "In progress")
+		self.assertEqual(task.workflow_state, "Working")
+
+	def test_drag_without_a_step_is_refused(self):
+		task = self.make_task()
+		frappe.set_user(u("owner"))
+		task = frappe.get_doc("Task", task.name)
+		task.anant_stage = "Done"
+		self.assertRaises(frappe.ValidationError, task.save)
+
+
+class TestNoWorkflow(AnantTestCase):
+	"""A site with no active Task workflow (the state column may not even exist) uses Task status."""
+
+	def setUp(self):
+		frappe.db.set_value("Workflow", WF, "is_active", 0)
+		frappe.clear_cache(doctype="Task")
+		frappe.clear_document_cache("Workflow", WF)
+
+	def tearDown(self):
+		super().tearDown()
+		frappe.db.set_value("Workflow", WF, "is_active", 1)
+		frappe.clear_cache(doctype="Task")
+		frappe.clear_document_cache("Workflow", WF)
+
+	def test_no_state_field(self):
+		self.assertIsNone(workflows.active_workflow())
+		self.assertIsNone(workflows.state_field())
+
+	def test_screens_load_and_show_old_tasks(self):
+		from anant.api import home
+		from anant.services import backfill
+
+		task = self.make_task()
+		# a task made before Anant: no stage and no team, only ERPNext's Assigned To
+		old = frappe.get_doc(
+			{"doctype": "Task", "subject": "Made before Anant", "status": "Working"}
+		).insert()
+		frappe.db.set_value(
+			"Task", old.name, {"anant_stage": None, "_assign": f'["{u("helper")}"]'}, update_modified=False
+		)
+		frappe.db.delete("Anant Task Member", {"parent": old.name})
+
+		frappe.set_user(u("pm"))
+		board = home.team_board()
+		names = [t.name for tasks in board["by_stage"].values() for t in tasks]
+		self.assertIn(task.name, names)
+		self.assertIn(old.name, board["by_stage"]["In progress"] and names)
+		frappe.set_user(u("owner"))
+		home.my_work()
+
+		frappe.set_user("Administrator")
+		backfill.run()
+		self.assertEqual(frappe.db.get_value("Task", old.name, "anant_stage"), "In progress")
+		self.assertEqual(
+			frappe.db.get_value("Anant Task Member", {"parent": old.name}, ["user", "member_role"]),
+			(u("helper"), "Owner"),
+		)
+		frappe.set_user(u("helper"))
+		mine = home.my_work()
+		self.assertIn(old.name, [t.name for t in mine["by_stage"]["In progress"]])
+
+	def test_drag_sets_task_status(self):
+		task = self.make_task()
+		frappe.set_user(u("owner"))
+		task = frappe.get_doc("Task", task.name)
+		task.anant_stage = "In progress"
+		task.save()
+		self.assertEqual(task.status, "Working")
+		task.anant_stage = "In review"
+		task.save()
+		self.assertEqual(task.status, "Pending Review")
+		self.assertEqual(task.anant_stage, "In review")
+
+	def test_status_change_moves_stage(self):
+		task = self.make_task()
+		task.status = "Completed"
+		task.save()
+		self.assertEqual(task.anant_stage, "Done")

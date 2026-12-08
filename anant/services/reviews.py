@@ -70,10 +70,12 @@ def on_enter_review_state(task):
 
 def validate_stage_move(task, old_stage: str, new_stage: str, old_row):
 	"""Run in Task.validate: block approving your own work, and decisions without the duty."""
-	if not feature_on("enable_reviews") or not old_row or not old_row.open_review:
+	was_review = old_row.open_review if old_row else old_stage == STAGE_IN_REVIEW
+	if not feature_on("enable_reviews") or not was_review:
 		return
 	new_row = workflows.state_row(task)
-	if (new_row and new_row.open_review) or new_stage == STAGE_CANCELLED or not open_round(task.name):
+	stays_review = new_row.open_review if new_row else new_stage == STAGE_IN_REVIEW
+	if stays_review or new_stage == STAGE_CANCELLED or not open_round(task.name):
 		return
 	if frappe.flags.get("anant_decision_in_progress"):
 		return
@@ -182,6 +184,8 @@ def _set_decision(rnd, decision, notes):
 
 def _move_forward(task) -> bool:
 	"""Approve: prefer a Done state, else the next state that is not a step back."""
+	if not workflows.task_state(task):
+		return workflows.apply_to_stage(task, STAGE_DONE, required=False)
 	options = workflows.transitions_for(task)
 	for preferred in (STAGE_DONE,):
 		for t in options:
