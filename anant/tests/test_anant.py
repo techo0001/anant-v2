@@ -498,7 +498,9 @@ class TestPlannedChecks(AnantTestCase):
 		opened = checks_service.open_planned("Anant Quality Check", check.name)
 		self.assertEqual(opened.status, "Open")
 		frappe.set_user("Administrator")
-		frappe.db.set_value("Anant Quality Check", check.name, "status", "Cancelled")  # keep inspector load even
+		frappe.db.set_value(
+			"Anant Quality Check", check.name, "status", "Cancelled"
+		)  # keep inspector load even
 
 
 class TestPlannedChecksNoWorkflow(TestNoWorkflow):
@@ -511,4 +513,6 @@ class TestPlannedChecksNoWorkflow(TestNoWorkflow):
 		task.status = "Pending Review"
 		task.save()
 		self.assertEqual(frappe.db.get_value("Anant Quality Check", check.name, "status"), "Open")
-		frappe.db.set_value("Anant Quality Check", check.name, "status", "Cancelled")  # keep inspector load even
+		frappe.db.set_value(
+			"Anant Quality Check", check.name, "status", "Cancelled"
+		)  # keep inspector load even
