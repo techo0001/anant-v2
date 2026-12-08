@@ -23,12 +23,13 @@ anant.checks.screen = (page, kind) => {
 					{ label: __("Due today or late"), value: due_today.length, tone: due_today.some((c) => c.overdue) ? "late" : "" },
 					{ label: __("Coming up"), value: later.length },
 					{ label: safety ? __("Open safety actions") : __("Open quality actions"), value: d.actions.length },
-				].concat(safety ? [{ label: __("Tasks stopped"), value: d.stopped.length, tone: d.stopped.length ? "late" : "" }] : []))}
+				].concat(anant.has_duty("DECIDE") ? [{ label: __("Planned"), value: d.planned.length }] : []).concat(safety ? [{ label: __("Tasks stopped"), value: d.stopped.length, tone: d.stopped.length ? "late" : "" }] : []))}
 				<div class="anant-grid-2"><div>
 					${anant.ui.section(__("Due today"), list(due_today, __("Nothing due today.")))}
 					${anant.ui.section(__("Coming up"), list(later, __("No other checks assigned to you.")))}
 					${anant.ui.section(__("Recent results"), recent(d.recent))}
 				</div><div>
+					${anant.has_duty("DECIDE") ? anant.ui.section(__("Planned"), planned(d.planned)) : ""}
 					${safety ? anant.ui.section(__("Stopped tasks"), stopped(d.stopped)) : ""}
 					${anant.ui.section(safety ? __("Open safety actions") : __("Open quality actions"), actions(d.actions))}
 				</div></div>`);
@@ -38,6 +39,8 @@ anant.checks.screen = (page, kind) => {
 				const act = $b.data("act");
 				if (act === "record") return anant.dialogs.record_check(doctype, name).then(render);
 				if (act === "stop") return anant.dialogs.stop_work(name).then(render);
+				if (act === "open")
+					return anant.call("task.open_check_now", { doctype, name }, $b).then(render);
 				if (act === "recheck") return anant.call("task.recheck", { doctype, name }, $b).then(render);
 				if (act === "action")
 					return anant.call("task.corrective_action", { doctype, name }, $b).then((r) => frappe.set_route("Form", "Quality Action", r.name));
@@ -58,6 +61,15 @@ anant.checks.screen = (page, kind) => {
 					</div></div>`)
 					.join("")
 			: anant.ui.empty(empty);
+
+	const planned = (rows) =>
+		rows.length
+			? `<p class="text-muted small">${__("These open by themselves when the task reaches its check step (or is put up for review when no workflow is used). Open one now if it can't wait.")}</p>` +
+				rows.map((c) => `<div class="anant-item"><div class="anant-item-main">
+					<div class="anant-item-title">${anant.esc(c.template)}</div>
+					<div class="anant-item-meta">${anant.ui.task_link(c.task, c.task_subject)} · ${anant.esc(c.project || "")}</div></div>
+					<div class="anant-item-actions"><button class="btn btn-xs btn-default" data-act="open" data-name="${c.name}">${__("Open now")}</button></div></div>`).join("")
+			: anant.ui.empty(__("No planned checks."));
 
 	const recent = (rows) =>
 		rows.length

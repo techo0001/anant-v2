@@ -484,3 +484,31 @@ class TestBulkLoad(AnantTestCase):
 		frappe.db.set_value("Task", task.name, "company", "No Such Company", update_modified=False)
 		activity.log(task.name, "Stage change", "still logged")
 		self.assertTrue(frappe.db.exists("Anant Activity", {"task": task.name, "summary": "still logged"}))
+
+
+class TestPlannedChecks(AnantTestCase):
+	def test_planned_checks_listed_and_opened(self):
+		from anant.services import checks as checks_service
+
+		task = self.make_task()
+		check = checks_service.plan_check(task, "Test panel check")
+		frappe.set_user(u("pm"))
+		data = checks_service.inspector_list("Quality", include_planned=True)
+		self.assertIn(check.name, [c.name for c in data["planned"]])
+		opened = checks_service.open_planned("Anant Quality Check", check.name)
+		self.assertEqual(opened.status, "Open")
+		frappe.set_user("Administrator")
+		frappe.db.set_value("Anant Quality Check", check.name, "status", "Cancelled")  # keep inspector load even
+
+
+class TestPlannedChecksNoWorkflow(TestNoWorkflow):
+	def test_review_opens_planned_checks(self):
+		from anant.services import checks as checks_service
+
+		task = self.make_task()
+		check = checks_service.plan_check(task, "Test panel check")
+		task = frappe.get_doc("Task", task.name)
+		task.status = "Pending Review"
+		task.save()
+		self.assertEqual(frappe.db.get_value("Anant Quality Check", check.name, "status"), "Open")
+		frappe.db.set_value("Anant Quality Check", check.name, "status", "Cancelled")  # keep inspector load even

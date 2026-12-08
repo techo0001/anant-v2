@@ -121,6 +121,11 @@ def on_update(doc, method=None):
 		reviews.on_enter_review_state(doc)
 	if row and row.checks_must_pass:
 		checks.on_enter_checks_state(doc)
+	elif (
+		not workflows.task_state(doc) and doc.anant_stage == STAGE_IN_REVIEW and old_stage != STAGE_IN_REVIEW
+	):
+		# no workflow: planned checks open when the work is put up for review
+		checks.on_enter_checks_state(doc)
 	if row and row.start_timer and not doc.get("act_start_date"):
 		frappe.db.set_value("Task", doc.name, "act_start_date", today(), update_modified=False)
 	if (row and row.notify_manager) or (not row and get_settings().notify_manager_on_stage_change):

@@ -492,7 +492,9 @@ def on_check_validate(doc, method=None):
 			frappe.throw(_("Template {0} is a {1} template.").format(doc.template, _(tpl_kind)))
 
 
-def inspector_list(kind: str, user: str | None = None, include_all: bool = False) -> dict:
+def inspector_list(
+	kind: str, user: str | None = None, include_all: bool = False, include_planned: bool = False
+) -> dict:
 	"""Data for the Quality checks / Safety checks screens."""
 	user = user or frappe.session.user
 	doctype = CHECK_DOCTYPES[kind]
@@ -541,4 +543,24 @@ def inspector_list(kind: str, user: str | None = None, include_all: bool = False
 	for row in open_checks:
 		row.overdue = bool(row.due_date and str(row.due_date) < today())
 		row.due_today = str(row.due_date) == today()
-	return {"open": open_checks, "recent": recent, "actions": actions, "stopped": stopped}
+	planned = (
+		frappe.get_list(
+			doctype,
+			filters={"status": "Planned"},
+			fields=["name", "task", "task_subject", "project", "template", "inspector"],
+			order_by="creation asc",
+			limit=200,
+		)
+		if include_planned
+		else []
+	)
+	return {"open": open_checks, "recent": recent, "actions": actions, "stopped": stopped, "planned": planned}
+
+
+def open_planned(doctype: str, name: str):
+	"""Project manager opens a planned check now, without waiting for the task's check step."""
+	require_duty(DUTY_DECIDE)
+	check = frappe.get_doc(doctype, name)
+	if check.status != "Planned":
+		frappe.throw(_("Only a planned check can be opened."))
+	return open_check(check)
