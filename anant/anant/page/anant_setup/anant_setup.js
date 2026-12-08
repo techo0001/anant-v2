@@ -9,6 +9,7 @@ anant.ui.register("anant-setup", __("Anant Setup"), (page) => {
 		["checks", __("Check templates")],
 		["companies", __("Companies")],
 		["existing", __("Existing tasks")],
+		["v1", __("Import from v1")],
 		["data", __("Sample data")],
 	];
 
@@ -39,7 +40,7 @@ anant.ui.register("anant-setup", __("Anant Setup"), (page) => {
 				render();
 			});
 			const $panel = page.$body.find(".anant-tab-panel");
-			({ workflows, duties, features, checks, companies, existing, data })[tab]($panel, s);
+			({ workflows, duties, features, checks, companies, existing, v1, data })[tab]($panel, s);
 		});
 
 	const workflows = ($p, s) => {
@@ -144,6 +145,46 @@ anant.ui.register("anant-setup", __("Anant Setup"), (page) => {
 				frappe.show_alert({ message: __("Bringing tasks in. This runs in the background."), indicator: "blue" });
 				setTimeout(render, 3000);
 			});
+		});
+	};
+
+	const v1 = ($p, s) => {
+		const r = s.v1.report;
+		const intro = s.v1.found
+			? `<p>${__("This site has records from Anant v1. Run a dry run first: it reads everything and writes nothing, then shows what would come in.")}</p>`
+			: `<p class="text-muted">${__("No Anant v1 records were found on this site.")}</p>`;
+		const rows = r && r.sections
+			? `<table class="table table-sm"><thead><tr><th>${__("Records")}</th><th>${__("Found in v1")}</th>
+				<th>${r.dry_run ? __("Would come in") : __("Came in")}</th><th>${__("Already in")}</th><th>${__("Skipped")}</th><th>${__("Still open")}</th></tr></thead>
+				<tbody>${Object.values(r.sections).map((x) => `<tr><td>${anant.esc(__(x.label))}</td><td>${x.found}</td><td>${x.new}</td>
+				<td>${x.already}</td><td>${x.skipped}</td><td>${x.open}</td></tr>`).join("")}</tbody></table>`
+			: "";
+		const notes = r
+			? [...(r.attention || []), ...Object.values(r.sections || {}).flatMap((x) => x.notes)]
+			: [];
+		const report = r
+			? `<h6>${r.dry_run ? __("Last dry run") : __("Last import")}: ${anant.esc(frappe.datetime.str_to_user(r.finished || r.started))}</h6>
+				${r.message ? `<p>${anant.esc(r.message)}</p>` : ""}${rows}
+				${notes.length ? `<details><summary>${__("{0} things to look at", [notes.length])}</summary><ul>${notes.map((n) => `<li>${anant.esc(n)}</li>`).join("")}</ul></details>` : ""}`
+			: "";
+		const ready = r && r.dry_run;
+		$p.html(anant.ui.section(__("Import from Anant v1"), intro + report,
+			s.v1.found ? `<button class="btn btn-xs btn-default" data-dry>${__("Dry run")}</button>
+				<button class="btn btn-xs btn-primary" data-run ${ready || (r && !r.dry_run) ? "" : "disabled"}>${__("Import")}</button>
+				${r && !r.dry_run ? `<button class="btn btn-xs btn-default" data-lock>${__("Make v1 records read-only")}</button>` : ""}` : ""));
+		const go = (dry_run, btn) => anant.call("setup.run_v1_import", { dry_run }, btn).then(() => {
+			frappe.show_alert({ message: __("Running in the background. The report shows here when it is done."), indicator: "blue" });
+			setTimeout(render, 5000);
+		});
+		$p.find("[data-dry]").on("click", function () { go(1, this); });
+		$p.find("[data-run]").on("click", function () {
+			frappe.confirm(__("Bring the v1 records into Anant now? v1 records are not changed."), () => go(0, this));
+		});
+		$p.find("[data-lock]").on("click", function () {
+			frappe.confirm(__("Make the v1 records read-only? People can still open and report on them."),
+				() => anant.call("setup.lock_v1_records", {}, this).then((r) => {
+					frappe.show_alert({ message: __("{0} v1 record types are read-only now.", [r.length]), indicator: "green" });
+				}));
 		});
 	};
 

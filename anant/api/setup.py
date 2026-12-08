@@ -5,7 +5,7 @@ from frappe import _
 from frappe.utils import add_days, cint, now_datetime, today
 
 from anant.constants import DUTIES, DUTY_SETUP, FEATURES, STAGES
-from anant.services import backfill, workflows
+from anant.services import backfill, v1_import, workflows
 from anant.services.duties import require_duty
 
 
@@ -52,6 +52,7 @@ def state():
 		),
 		"demo_project": settings.demo_project,
 		"existing_tasks": backfill.pending_counts(),
+		"v1": {"found": v1_import.has_v1_data(), "report": v1_import.last_report()},
 		"erpnext_ready": {
 			"company": bool(frappe.db.count("Company")),
 			"projects": "Projects"
@@ -66,6 +67,21 @@ def bring_in_tasks():
 	_guard()
 	backfill.enqueue(force=True)
 	return backfill.pending_counts()
+
+
+@frappe.whitelist(methods=["POST"])
+def run_v1_import(dry_run: int = 1):
+	"""Bring Anant v1 records in, in the background. A dry run only writes a report."""
+	_guard()
+	v1_import.enqueue(dry_run=bool(cint(dry_run)))
+	return {"queued": True}
+
+
+@frappe.whitelist(methods=["POST"])
+def lock_v1_records():
+	"""After the import is checked: make the v1 records read-only."""
+	_guard()
+	return v1_import.lock_v1_records()
 
 
 @frappe.whitelist(methods=["GET"])
