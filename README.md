@@ -29,7 +29,7 @@ There are no steps after install. The first time an Anant administrator (or a Sy
 
 | What | Where it comes from |
 | --- | --- |
-| 19 Anant doctypes | `anant/anant/doctype/` (standard doctype files, nothing kept only in the database) |
+| 20 Anant doctypes | `anant/anant/doctype/` (standard doctype files, nothing kept only in the database) |
 | 7 roles, 6 role profiles | `anant/fixtures/` |
 | 5 data fields on Task (`anant_stage`, `anant_team`, `anant_task_size`, `anant_checks_required`, `anant_review_round`) plus two tabs and a panel | `anant/install.py` (`create_custom_fields`) |
 | 3 fields on Quality Action (`anant_task`, `anant_check_doctype`, `anant_check`) | `anant/install.py` |
@@ -68,6 +68,32 @@ Uninstall removes the Task and Quality Action fields, Anant's Custom DocPerm row
   the Task status (no workflow) or a workflow step the user is allowed to take, and refuses the move
   otherwise, with the same review and check rules as every other move.
 - **No site names in code.** Features switch on and off in Anant Settings.
+
+## Moving from Anant v1
+
+**Anant Setup > Import from v1** brings records from the old Anant app into v2. It reads the v1
+tables directly, so it works after the v1 code is gone. Press **Dry run** first: it writes nothing
+and shows what would come in, what is skipped and what needs a look. Then press **Import**.
+
+| v1 | v2 |
+| --- | --- |
+| Task users (Task Owner, Co-Owner) | Task team (Owner, Helper) |
+| Safety inspection templates, quality inspection templates in use | Check templates |
+| Task review rounds | Review rounds |
+| Task quality and safety inspections (a current Safety Hold keeps work stopped) | Quality and safety checks |
+| EPS timeline extensions (not drafts) | Deadline extensions |
+| Task exit requests | Leave this task requests |
+| Task collaboration requests | Help requests |
+| Task events and exit events | Activity log |
+
+Open v1 items arrive open, and finished ones arrive with their final result as history. v1 records
+are never changed. Each imported record is noted in **Anant Import Record**, so running the import
+again only adds what is new. Once the result is checked, **Make v1 records read-only** removes write,
+create and delete from the v1 doctypes. From the command line:
+
+```bash
+bench --site <site> execute anant.services.v1_import.run --kwargs "{'dry_run': 1}"
+```
 
 ## Screens
 
