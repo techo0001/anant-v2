@@ -51,6 +51,16 @@ TASK_STATUS_STAGE = {
 	"Cancelled": STAGE_CANCELLED,
 }
 
+# Task status Anant sets when a task moves to a stage and no workflow is active.
+STAGE_TASK_STATUS = {
+	STAGE_NOT_STARTED: "Open",
+	STAGE_IN_PROGRESS: "Working",
+	STAGE_IN_REVIEW: "Pending Review",
+	STAGE_CHANGES: "Working",
+	STAGE_DONE: "Completed",
+	STAGE_CANCELLED: "Cancelled",
+}
+
 # Feature switches in Anant Settings, with the screen wording.
 FEATURES = {
 	"enable_reviews": "Reviews",

@@ -23,17 +23,27 @@ def validate(doc, method=None):
 	team.validate(doc)
 
 	wf_map = workflows.get_map(doc.company)
-	new_stage = workflows.stage_for(doc, wf_map)
 	before = None if doc.is_new() else doc.get_doc_before_save()
 	old_stage = before.get("anant_stage") if before else None
+	old_state = workflows.task_state(before)
+	if (
+		before is not None
+		and doc.get("anant_stage")
+		and doc.anant_stage != old_stage
+		and workflows.task_state(doc) == old_state
+		and doc.status == before.status
+	):
+		# the Stage was set directly, e.g. a card dragged on the Kanban board
+		workflows.apply_requested_stage(doc, before, doc.anant_stage)
+	new_stage = workflows.stage_for(doc, wf_map)
 	moved = before is not None and (
-		before.get("workflow_state") != doc.get("workflow_state") or before.get("status") != doc.get("status")
+		old_state != workflows.task_state(doc) or before.get("status") != doc.get("status")
 	)
 	if moved and not doc.flags.get("anant_internal"):
 		_gate(doc, before, old_stage, new_stage, wf_map)
 	doc.anant_stage = new_stage
 	doc.flags.anant_old_stage = old_stage
-	doc.flags.anant_old_state = before.get("workflow_state") if before else None
+	doc.flags.anant_old_state = old_state
 
 
 def _gate(doc, before, old_stage, new_stage, wf_map):
@@ -63,7 +73,7 @@ def after_insert(doc, method=None):
 		"Stage change",
 		_("Task created"),
 		to_stage=doc.anant_stage,
-		workflow_state=doc.get("workflow_state"),
+		workflow_state=workflows.task_state(doc),
 	)
 
 
@@ -74,7 +84,7 @@ def on_update(doc, method=None):
 	before = doc.get_doc_before_save()
 	if before is None:
 		return  # new task: after_insert handled it
-	if old_stage == doc.anant_stage and old_state == doc.get("workflow_state"):
+	if old_stage == doc.anant_stage and old_state == workflows.task_state(doc):
 		return
 	wf_map = workflows.get_map(doc.company)
 	row = workflows.state_row(doc, wf_map)
@@ -84,11 +94,11 @@ def on_update(doc, method=None):
 		doc,
 		"Stage change",
 		_("{0} moved the task to {1}").format(
-			full_name(frappe.session.user), doc.get("workflow_state") or _(doc.anant_stage)
+			full_name(frappe.session.user), workflows.task_state(doc) or _(doc.anant_stage)
 		),
 		from_stage=old_stage,
 		to_stage=doc.anant_stage,
-		workflow_state=doc.get("workflow_state"),
+		workflow_state=workflows.task_state(doc),
 	)
 
 	opens_review = row.open_review if row else doc.anant_stage == STAGE_IN_REVIEW

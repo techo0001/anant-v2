@@ -10,6 +10,7 @@ anant.ui.register("anant-team-board", __("Team Board"), (page) => {
 		change: () => { filters.person = person.get_value() || null; render(); },
 	});
 	page.set_primary_action(__("New task"), () => frappe.new_doc("Task", filters.project ? { project: filters.project } : {}), "add");
+	page.add_inner_button(__("Open as Kanban"), () => frappe.set_route("List", "Task", "Kanban", "Anant Stages"));
 
 	const render = () =>
 		anant.ui.load(page, "home.team_board", filters, (d) => {

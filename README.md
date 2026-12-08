@@ -36,6 +36,7 @@ There are no steps after install. The first time an Anant administrator (or a Sy
 | Create and write on Quality Action for the inspector roles; select and read on Project for every role that holds a duty | Custom DocPerm rows, visible in Role Permission Manager |
 | 3 ready-made Task workflows (Simple, With Review, With Review and Checks), all inactive | `anant/install.py`, created only if missing |
 | Default duties table in Anant Settings, every optional feature off | `anant/install.py` |
+| "Anant Stages" Kanban board on Task (standard ERPNext Kanban, one column per stage) | `anant/anant/doctype/task/kanban_board/` |
 | Workspace, sidebar and 10 desk pages | `anant/anant/workspace/`, `anant/anant/sidebar/`, `anant/anant/page/` |
 
 Uninstall removes the Task and Quality Action fields, Anant's Custom DocPerm rows and the workflow maps.
@@ -56,6 +57,16 @@ Uninstall removes the Task and Quality Action fields, Anant's Custom DocPerm row
   work without code changes. Screens follow duties too.
 - **Quality Action is reused** for corrective actions from failed quality and safety checks.
   ERPNext's stock Quality Inspection is not used, because it cannot point at a Task.
+- **No workflow needed to start.** With no active Task workflow, stages follow ERPNext's Task status
+  (Open, Working, Pending Review, Completed, Cancelled). Anant reads the state field each workflow
+  names for itself, so it never assumes a `workflow_state` column exists.
+- **Existing tasks come in automatically.** After install, after `bench migrate`, after the wizard
+  and whenever a workflow map goes live, a background job gives older tasks their stage and builds
+  their task team from ERPNext's Assigned To (first person owns the task). **Anant Setup > Existing
+  tasks** shows what is left and has a button to run it again.
+- **The stage board is ERPNext's own Kanban.** Dragging a card sets the Stage; Anant turns that into
+  the Task status (no workflow) or a workflow step the user is allowed to take, and refuses the move
+  otherwise, with the same review and check rules as every other move.
 - **No site names in code.** Features switch on and off in Anant Settings.
 
 ## Screens
@@ -64,6 +75,7 @@ Uninstall removes the Task and Quality Action fields, Anant's Custom DocPerm row
 | --- | --- |
 | My Work | Work on tasks |
 | Team Board, Approvals | Decide on reviews and approve requests |
+| Stage board (Kanban on Task) | Everyone who can see tasks |
 | Review Queue | Review submitted work, Decide |
 | Quality checks | Carry out quality checks, Decide |
 | Safety checks | Carry out safety checks, Decide |

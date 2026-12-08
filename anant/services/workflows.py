@@ -20,6 +20,7 @@ from anant.constants import (
 	STAGE_IN_PROGRESS,
 	STAGE_IN_REVIEW,
 	STAGE_NOT_STARTED,
+	STAGE_TASK_STATUS,
 	STAGES,
 	TASK_STATUS_STAGE,
 )
@@ -31,6 +32,29 @@ def active_workflow() -> str | None:
 	from frappe.model.workflow import get_workflow_name
 
 	return get_workflow_name("Task") or None
+
+
+def state_field() -> str | None:
+	"""The Task field the active workflow keeps its state in, if that field exists.
+
+	ERPNext lets each workflow name its own state field, and a site with no active workflow
+	may have no state column on Task at all, so never assume "workflow_state".
+	"""
+	workflow = active_workflow()
+	if not workflow:
+		return None
+	field = frappe.get_cached_value("Workflow", workflow, "workflow_state_field") or "workflow_state"
+	if not frappe.get_meta("Task").has_field(field) or not frappe.db.has_column("Task", field):
+		return None
+	return field
+
+
+def task_state(task) -> str | None:
+	"""The task's current workflow state, or None when no workflow is active."""
+	if not task:
+		return None
+	field = state_field()
+	return task.get(field) if field else None
 
 
 def get_map(company: str | None, workflow: str | None = None):
@@ -56,7 +80,7 @@ def get_map(company: str | None, workflow: str | None = None):
 def state_row(task, wf_map=None):
 	"""The map row for the task's current workflow state, or None."""
 	wf_map = wf_map if wf_map is not None else get_map(task.get("company"))
-	state = task.get("workflow_state")
+	state = task_state(task)
 	if not wf_map or not state:
 		return None
 	for row in wf_map.states:
@@ -69,10 +93,47 @@ def stage_for(task, wf_map=None) -> str:
 	row = state_row(task, wf_map)
 	if row:
 		return row.stage
-	if task.get("workflow_state") and (wf_map or get_map(task.get("company"))):
+	if task_state(task) and (wf_map or get_map(task.get("company"))):
 		# a state added to the workflow after it was mapped
 		return STAGE_IN_PROGRESS
-	return TASK_STATUS_STAGE.get(task.get("status") or "Open", STAGE_NOT_STARTED)
+	stage = TASK_STATUS_STAGE.get(task.get("status") or "Open", STAGE_NOT_STARTED)
+	if stage == STAGE_IN_PROGRESS and task.get("anant_stage") == STAGE_CHANGES:
+		# ERPNext has no "changes needed" status: keep it while the task is still being worked on
+		return STAGE_CHANGES
+	return stage
+
+
+def apply_requested_stage(doc, before, stage: str):
+	"""Someone set the Stage field directly (the Kanban board does this when a card is dragged).
+
+	Turn it into a real move: with no workflow, set the matching Task status; with a workflow,
+	use a transition this user is allowed to take to a state mapped to that stage.
+	"""
+	if stage not in STAGES:
+		frappe.throw(_("Unknown stage {0}.").format(stage))
+	field = state_field()
+	if not field:
+		doc.status = STAGE_TASK_STATUS[stage]
+		return
+	for t in transitions_for(before):
+		if t["stage"] == stage:
+			doc.set(field, t["next_state"])
+			_apply_state_update(doc, t["next_state"])
+			return
+	frappe.throw(
+		_("The task workflow has no step from '{0}' to '{1}' that you can use.").format(
+			task_state(before), _(stage)
+		),
+		title=_("Cannot move task"),
+	)
+
+
+def _apply_state_update(doc, state):
+	from frappe.model.workflow import get_workflow
+
+	for row in get_workflow("Task").states:
+		if row.state == state and row.update_field:
+			doc.set(row.update_field, row.update_value)
 
 
 # ---------------------------------------------------------------- building a map
@@ -208,6 +269,10 @@ def save_map(workflow: str, rows: list[dict], company: str | None = None, activa
 	wf_map.save(ignore_permissions=True)
 	if activate and not problems:
 		set_workflow_active(workflow)
+	if wf_map.status == "Active":
+		from anant.services import backfill
+
+		backfill.enqueue(force=True)  # existing tasks take their stage from the new map
 	return wf_map, problems
 
 
@@ -217,6 +282,8 @@ def set_workflow_active(workflow: str):
 	if not wf.is_active:
 		wf.is_active = 1
 		wf.save(ignore_permissions=True)
+	else:
+		wf.create_custom_field_for_workflow_state()  # the state column can be missing on old sites
 	# other maps for this company set stay in Draft so they can be switched back later
 	for other in frappe.get_all(
 		"Anant Workflow Map", filters={"workflow": ["!=", workflow], "status": "Active"}, pluck="name"
@@ -244,7 +311,7 @@ def transitions_for(task) -> list[dict]:
 	"""Workflow actions the signed-in user can take now, with the Anant stage they lead to."""
 	from frappe.model.workflow import get_transitions
 
-	if not active_workflow() or not task.get("workflow_state"):
+	if not task_state(task):
 		return []
 	wf_map = get_map(task.company)
 	rows = {r.workflow_state: r for r in (wf_map.states if wf_map else [])}
@@ -268,9 +335,17 @@ def transitions_for(task) -> list[dict]:
 
 
 def apply_to_stage(task, stage: str, required: bool = True) -> bool:
-	"""Apply the first workflow action the user may take that leads to `stage`."""
+	"""Move the task to `stage`: with a workflow, apply the first action the user may take that
+	leads there; with no workflow, set the matching ERPNext Task status."""
 	from frappe.model.workflow import apply_workflow
 
+	if not task_state(task):
+		if stage not in STAGE_TASK_STATUS:
+			return False
+		if task.anant_stage != stage:
+			task.anant_stage = stage  # validate turns this into the matching Task status
+			task.save()
+		return True
 	for t in transitions_for(task):
 		if t["stage"] == stage:
 			apply_workflow({"doctype": "Task", "name": task.name}, t["action"])
@@ -278,7 +353,7 @@ def apply_to_stage(task, stage: str, required: bool = True) -> bool:
 	if required:
 		frappe.throw(
 			_("The task workflow has no step from '{0}' to a '{1}' state that you can use.").format(
-				task.workflow_state, _(stage)
+				task_state(task), _(stage)
 			)
 		)
 	return False

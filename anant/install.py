@@ -168,10 +168,22 @@ def check_versions():
 
 def after_install():
 	setup()
+	_bring_in_tasks()
 
 
 def after_migrate():
 	setup()
+	_bring_in_tasks()
+
+
+def _bring_in_tasks():
+	from anant.services import backfill
+
+	try:
+		backfill.enqueue()
+	except Exception:
+		# no background workers (e.g. during a fresh install): Anant Setup has a button for it
+		frappe.log_error(title="Anant: could not queue bringing in existing tasks")
 
 
 def setup():
@@ -246,6 +258,8 @@ def setup_workflow_templates():
 			)
 	for name, spec in workflow_templates().items():
 		if frappe.db.exists("Workflow", name):
+			# a reinstall finds the templates already there; make sure their state column is too
+			frappe.get_doc("Workflow", name).create_custom_field_for_workflow_state()
 			continue
 		wf = frappe.get_doc(
 			{

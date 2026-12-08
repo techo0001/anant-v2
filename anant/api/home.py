@@ -13,23 +13,42 @@ from anant.constants import (
 	DUTY_WORK,
 	FEATURES,
 	STAGES,
+	TASK_STATUS_STAGE,
 )
 from anant.services import requests as req_service
+from anant.services import workflows
 from anant.services.common import full_name
 from anant.services.duties import get_user_duties, home_page, require_duty, user_can_access_project
 
-TASK_FIELDS = [
+BASE_TASK_FIELDS = [
 	"name",
 	"subject",
 	"project",
 	"status",
 	"anant_stage",
-	"workflow_state",
 	"exp_end_date",
 	"priority",
 	"progress",
 	"modified",
 ]
+
+
+def _task_fields() -> list[str]:
+	"""Task columns to read. The workflow state column only exists when a workflow made it."""
+	fields = list(BASE_TASK_FIELDS)
+	state = workflows.state_field()
+	if state:
+		fields.append(f"{state} as workflow_state")
+	return fields
+
+
+def _with_stage(tasks):
+	"""Tasks made before Anant was installed have no stage yet: work it out from their status."""
+	for t in tasks:
+		if not t.anant_stage:
+			t.anant_stage = TASK_STATUS_STAGE.get(t.status or "Open", STAGES[0])
+		t.setdefault("workflow_state", None)
+	return tasks
 
 
 def can_open_anant() -> bool:
@@ -75,10 +94,11 @@ def _my_tasks(user):
 	tasks = frappe.get_all(
 		"Task",
 		filters={"name": ["in", list(role_of)]},
-		fields=TASK_FIELDS,
+		fields=_task_fields(),
 		order_by="exp_end_date asc",
 		limit=500,
 	)
+	_with_stage(tasks)
 	for t in tasks:
 		t.my_role = role_of[t.name].member_role
 		t.my_share = role_of[t.name].share
@@ -170,7 +190,7 @@ def _visible_projects(user):
 
 def _team_tasks(project=None, person=None):
 	user = frappe.session.user
-	filters = {"anant_stage": ["not in", ["Cancelled"]], "is_template": 0}
+	filters = {"status": ["!=", "Cancelled"], "is_template": 0}
 	projects = _visible_projects(user)
 	if project:
 		if projects is not None and project not in projects:
@@ -184,8 +204,9 @@ def _team_tasks(project=None, person=None):
 		)
 		filters["name"] = ["in", names or [""]]
 	tasks = frappe.get_all(
-		"Task", filters=filters, fields=TASK_FIELDS, order_by="exp_end_date asc", limit=1000
+		"Task", filters=filters, fields=_task_fields(), order_by="exp_end_date asc", limit=1000
 	)
+	tasks = [t for t in _with_stage(tasks) if t.anant_stage != "Cancelled"]
 	members = frappe.get_all(
 		"Anant Task Member",
 		filters={"parenttype": "Task", "parent": ["in", [t.name for t in tasks] or [""]]},
