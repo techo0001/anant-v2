@@ -1,0 +1,266 @@
+{
+ "actions": [],
+ "autoname": "naming_series:",
+ "creation": "2026-12-08 09:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "naming_series",
+  "task",
+  "task_subject",
+  "project",
+  "company",
+  "template",
+  "cb1",
+  "status",
+  "inspector",
+  "due_date",
+  "recheck_of",
+  "checked_on",
+  "stop_section",
+  "stop_work",
+  "stop_work_reason",
+  "cb_stop",
+  "stopped_by",
+  "stopped_on",
+  "readings_section",
+  "readings",
+  "result_section",
+  "notes",
+  "cb2",
+  "quality_action"
+ ],
+ "fields": [
+  {
+   "default": "SC-.YYYY.-.#####",
+   "fieldname": "naming_series",
+   "fieldtype": "Select",
+   "hidden": 1,
+   "label": "Series",
+   "options": "SC-.YYYY.-.#####",
+   "reqd": 1,
+   "set_only_once": 1
+  },
+  {
+   "fieldname": "task",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Task",
+   "options": "Task",
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fetch_from": "task.subject",
+   "fieldname": "task_subject",
+   "fieldtype": "Data",
+   "label": "Task name",
+   "read_only": 1
+  },
+  {
+   "fetch_from": "task.project",
+   "fieldname": "project",
+   "fieldtype": "Link",
+   "in_standard_filter": 1,
+   "label": "Project",
+   "options": "Project",
+   "read_only": 1
+  },
+  {
+   "fetch_from": "task.company",
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company",
+   "options": "Company",
+   "read_only": 1
+  },
+  {
+   "fieldname": "template",
+   "fieldtype": "Link",
+   "label": "Template",
+   "link_filters": "[[\"Anant Check Template\", \"check_type\", \"=\", \"Safety\"]]",
+   "options": "Anant Check Template",
+   "reqd": 1
+  },
+  {
+   "fieldname": "cb1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "Planned",
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Status",
+   "options": "Planned\nOpen\nPassed\nFailed\nRe-checked\nCancelled",
+   "read_only": 1
+  },
+  {
+   "fieldname": "inspector",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Safety officer",
+   "options": "User"
+  },
+  {
+   "fieldname": "due_date",
+   "fieldtype": "Date",
+   "in_list_view": 1,
+   "label": "Due"
+  },
+  {
+   "fieldname": "recheck_of",
+   "fieldtype": "Link",
+   "label": "Re-check of",
+   "options": "Anant Safety Check",
+   "read_only": 1
+  },
+  {
+   "fieldname": "checked_on",
+   "fieldtype": "Datetime",
+   "label": "Checked on",
+   "read_only": 1
+  },
+  {
+   "fieldname": "stop_section",
+   "fieldtype": "Section Break",
+   "label": "Stop work"
+  },
+  {
+   "fieldname": "stop_work",
+   "fieldtype": "Check",
+   "label": "Work stopped",
+   "read_only": 1
+  },
+  {
+   "depends_on": "stop_work",
+   "fieldname": "stop_work_reason",
+   "fieldtype": "Small Text",
+   "label": "Why work was stopped",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cb_stop",
+   "fieldtype": "Column Break"
+  },
+  {
+   "depends_on": "stop_work",
+   "fieldname": "stopped_by",
+   "fieldtype": "Link",
+   "label": "Stopped by",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "depends_on": "stop_work",
+   "fieldname": "stopped_on",
+   "fieldtype": "Datetime",
+   "label": "Stopped on",
+   "read_only": 1
+  },
+  {
+   "fieldname": "readings_section",
+   "fieldtype": "Section Break",
+   "label": "Answers"
+  },
+  {
+   "fieldname": "readings",
+   "fieldtype": "Table",
+   "label": "Readings",
+   "options": "Anant Check Reading"
+  },
+  {
+   "fieldname": "result_section",
+   "fieldtype": "Section Break",
+   "label": "Result"
+  },
+  {
+   "fieldname": "notes",
+   "fieldtype": "Small Text",
+   "label": "Notes"
+  },
+  {
+   "fieldname": "cb2",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "quality_action",
+   "fieldtype": "Link",
+   "label": "Corrective action",
+   "options": "Quality Action",
+   "read_only": 1
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-08 09:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Anant",
+ "name": "Anant Safety Check",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Anant Administrator",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Anant Project Manager",
+   "write": 1
+  },
+  {
+   "create": 1,
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Anant Safety Officer",
+   "write": 1
+  },
+  {
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Anant Team Member"
+  },
+  {
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Anant Viewer"
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "task_subject",
+ "track_changes": 1
+}

@@ -1,0 +1,78 @@
+// My Work: home for team members.
+anant.ui.register("anant-my-work", __("My Work"), (page) => {
+	const render = () =>
+		anant.ui.load(page, "home.my_work", {}, (d) => {
+			const hour = new Date().getHours();
+			const greet = hour < 12 ? __("Good morning") : hour < 17 ? __("Good afternoon") : __("Good evening");
+			page.$body.html(`
+				<div><h2 class="anant-greeting">${greet}${d.first_name ? ", " + anant.esc(d.first_name) : ""}.</h2>
+				<p class="anant-sub">${__("Here is what needs you today.")}</p></div>
+				${anant.ui.cards([
+					{ label: __("Open tasks"), value: d.counts.open },
+					{ label: __("Late"), value: d.counts.overdue, tone: d.counts.overdue ? "late" : "" },
+					{ label: __("Due this week"), value: d.counts.due_this_week },
+					{ label: __("In review"), value: d.counts.in_review },
+				])}
+				<div class="anant-grid-2">
+					<div class="anant-col-main">${anant.ui.section(__("My tasks"), '<div class="anant-stage-tabs"></div>')}</div>
+					<div class="anant-col-side">
+						${anant.ui.section(__("Waiting on you"), waiting(d.waiting))}
+						${anant.ui.section(__("My requests"), mine(d.mine))}
+						<div class="anant-placeholder"><strong>${__("Performance points")}</strong><br>
+						${__("Coming later. This space is kept for points once the scoring design is ready.")}</div>
+					</div>
+				</div>`);
+			anant.ui.stage_tabs(page.$body.find(".anant-stage-tabs"), d.by_stage, (rows) =>
+				anant.ui.task_rows(rows, { share: true })
+			);
+			page.$body.find("[data-answer]").on("click", function () {
+				const $b = $(this);
+				const method = $b.data("answer") === "help" ? "task.answer_help" : "task.answer_handover";
+				const title = $b.data("answer") === "help" ? __("Answer help request") : __("Take over this task?");
+				anant.dialogs.answer(method, $b.data("name"), title).then(render);
+			});
+			page.$body.find("[data-withdraw]").on("click", function () {
+				const $b = $(this);
+				frappe.confirm(__("Withdraw this request?"), () =>
+					anant.call("task.withdraw", { doctype: $b.data("withdraw"), name: $b.data("name") }, $b).then(render)
+				);
+			});
+		});
+
+	const waiting = (rows) => {
+		if (!rows.length) return anant.ui.empty(__("Nothing is waiting on you."));
+		return rows
+			.map(
+				(r) => `<div class="anant-item"><div class="anant-item-main">
+				<div class="anant-item-title">${anant.esc(r.title)}</div>
+				<div class="anant-item-meta">${r.from_name ? __("From {0}", [anant.esc(r.from_name)]) : anant.ui.task_link(r.task, r.task_subject)}
+				${r.share_offered ? " · " + __("{0}% share offered", [r.share_offered]) : ""}</div>
+				${r.reason ? `<div class="anant-quote">${anant.esc(r.reason)}</div>` : ""}</div>
+				<div class="anant-item-actions">${
+					r.kind === "help" || r.kind === "handover"
+						? `<button class="btn btn-xs btn-primary" data-answer="${r.kind}" data-name="${r.name}">${__("Answer")}</button>`
+						: `<a class="btn btn-xs btn-default" href="/app/task/${encodeURIComponent(r.task)}">${__("Open task")}</a>`
+				}</div></div>`
+			)
+			.join("");
+	};
+
+	const mine = (m) => {
+		const rows = []
+			.concat(m.extensions.map((e) => ({ dt: "Anant Deadline Extension", name: e.name, title: __("More time for {0}", [e.task_subject]),
+				meta: __("{0} more days, waiting on step {1}", [e.extra_days || 0, e.current_step]) })))
+			.concat(m.handovers.map((h) => ({ dt: "Anant Handover", name: h.name, title: `${__(h.handover_type)}: ${h.task_subject}`,
+				meta: h.to_name ? __("{0}: {1}", [__(h.status), h.to_name]) : __(h.status) })))
+			.concat(m.help.map((h) => ({ dt: "Anant Collaboration Request", name: h.name, title: __("Help on {0}", [h.task_subject]),
+				meta: __("Waiting on {0}", [h.to_name]) })));
+		if (!rows.length) return anant.ui.empty(__("You have no open requests."));
+		return rows
+			.map(
+				(r) => `<div class="anant-item"><div class="anant-item-main"><div class="anant-item-title">${anant.esc(r.title)}</div>
+				<div class="anant-item-meta">${anant.esc(r.meta)}</div></div>
+				<div class="anant-item-actions"><button class="btn btn-xs btn-default" data-withdraw="${r.dt}" data-name="${r.name}">${__("Withdraw")}</button></div></div>`
+			)
+			.join("");
+	};
+	return render;
+});

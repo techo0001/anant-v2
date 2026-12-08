@@ -1,0 +1,87 @@
+app_name = "anant"
+app_title = "Anant"
+app_publisher = "Techo ERP"
+app_description = "Task teams, reviews, quality and safety checks, deadline extensions, hand overs and help requests on top of ERPNext Projects"
+app_email = "info@techo.net.in"
+app_license = "mit"
+
+# Anant depends only on standard Frappe and ERPNext.
+required_apps = ["erpnext"]
+
+add_to_apps_screen = [
+	{
+		"name": "anant",
+		"logo": "/assets/anant/images/anant-logo.svg",
+		"title": "Anant",
+		"route": "/app/anant",
+		"has_permission": "anant.api.home.can_open_anant",
+	}
+]
+
+# Assets ------------------------------------------------------------------
+app_include_js = "anant.bundle.js"
+app_include_css = "anant.bundle.css"
+
+# Extends ERPNext's own Task form (no form override).
+doctype_js = {"Task": "public/js/task.js", "Quality Action": "public/js/quality_action.js"}
+doctype_list_js = {"Task": "public/js/task_list.js"}
+
+# Install ------------------------------------------------------------------
+before_install = "anant.install.before_install"
+after_install = "anant.install.after_install"
+after_migrate = "anant.install.after_migrate"
+before_uninstall = "anant.install.before_uninstall"
+
+boot_session = "anant.api.home.boot_session"
+
+# Roles and role profiles ship as fixtures. Everything else Anant needs is a doctype file or is
+# created idempotently by anant.install.setup().
+fixtures = [
+	{
+		"dt": "Role",
+		"filters": [
+			[
+				"name",
+				"in",
+				[
+					"Anant Administrator",
+					"Anant Project Manager",
+					"Anant Reviewer",
+					"Anant Quality Inspector",
+					"Anant Safety Officer",
+					"Anant Team Member",
+					"Anant Viewer",
+				],
+			]
+		],
+	},
+	{
+		"dt": "Role Profile",
+		"filters": [["name", "like", "Anant %"]],
+	},
+]
+
+# Document events ----------------------------------------------------------
+# One handler module per doctype. anant.events.task calls the feature modules in a fixed order.
+doc_events = {
+	"Task": {
+		"validate": "anant.events.task.validate",
+		"after_insert": "anant.events.task.after_insert",
+		"on_update": "anant.events.task.on_update",
+		"on_trash": "anant.events.task.on_trash",
+	},
+	"Workflow": {
+		"on_update": "anant.services.workflows.on_workflow_update",
+	},
+	"Anant Quality Check": {
+		"validate": "anant.services.checks.on_check_validate",
+	},
+	"Anant Safety Check": {
+		"validate": "anant.services.checks.on_check_validate",
+	},
+}
+
+# The activity log never blocks deleting a task (on_trash removes it).
+ignore_links_on_delete = ["Anant Activity"]
+
+# Performance points (EPS) will plug in later by reading the Anant Activity log.

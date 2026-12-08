@@ -1,0 +1,65 @@
+[
+ {
+  "doctype": "Role",
+  "name": "Anant Administrator",
+  "role_name": "Anant Administrator",
+  "desk_access": 1,
+  "two_factor_auth": 0,
+  "disabled": 0,
+  "is_custom": 0
+ },
+ {
+  "doctype": "Role",
+  "name": "Anant Project Manager",
+  "role_name": "Anant Project Manager",
+  "desk_access": 1,
+  "two_factor_auth": 0,
+  "disabled": 0,
+  "is_custom": 0
+ },
+ {
+  "doctype": "Role",
+  "name": "Anant Reviewer",
+  "role_name": "Anant Reviewer",
+  "desk_access": 1,
+  "two_factor_auth": 0,
+  "disabled": 0,
+  "is_custom": 0
+ },
+ {
+  "doctype": "Role",
+  "name": "Anant Quality Inspector",
+  "role_name": "Anant Quality Inspector",
+  "desk_access": 1,
+  "two_factor_auth": 0,
+  "disabled": 0,
+  "is_custom": 0
+ },
+ {
+  "doctype": "Role",
+  "name": "Anant Safety Officer",
+  "role_name": "Anant Safety Officer",
+  "desk_access": 1,
+  "two_factor_auth": 0,
+  "disabled": 0,
+  "is_custom": 0
+ },
+ {
+  "doctype": "Role",
+  "name": "Anant Team Member",
+  "role_name": "Anant Team Member",
+  "desk_access": 1,
+  "two_factor_auth": 0,
+  "disabled": 0,
+  "is_custom": 0
+ },
+ {
+  "doctype": "Role",
+  "name": "Anant Viewer",
+  "role_name": "Anant Viewer",
+  "desk_access": 1,
+  "two_factor_auth": 0,
+  "disabled": 0,
+  "is_custom": 0
+ }
+]

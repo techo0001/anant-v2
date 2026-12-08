@@ -1,0 +1,32 @@
+[project]
+name = "anant"
+authors = [
+    { name = "Techo ERP", email = "info@techo.net.in" }
+]
+description = "Task teams, reviews, quality and safety checks, deadline extensions, hand overs and help requests on top of ERPNext Projects"
+requires-python = ">=3.14,<3.15"
+readme = "README.md"
+dynamic = ["version"]
+# Anant needs nothing beyond Frappe and ERPNext. Add Python packages here; bench installs them.
+dependencies = []
+
+[build-system]
+requires = ["flit_core >=3.4,<4"]
+build-backend = "flit_core.buildapi"
+
+[tool.bench.frappe-dependencies]
+frappe = ">=16.0.0,<17.0.0"
+erpnext = ">=16.0.0,<17.0.0"
+
+[tool.ruff]
+line-length = 110
+target-version = "py314"
+
+[tool.ruff.lint]
+select = ["F", "E", "W", "I", "UP", "B"]
+ignore = ["E501", "W191", "E101", "B017"]
+typing-modules = ["frappe.types.DF"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "tab"

@@ -1,0 +1,220 @@
+{
+ "actions": [],
+ "creation": "2026-12-08 09:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "features_tab",
+  "setup_complete",
+  "setup_completed_on",
+  "cb_setup",
+  "demo_project",
+  "modules_section",
+  "enable_reviews",
+  "enable_quality_checks",
+  "enable_safety_checks",
+  "cb_modules",
+  "enable_extensions",
+  "enable_handover",
+  "enable_collaboration",
+  "defaults_section",
+  "default_task_size",
+  "notify_manager_on_stage_change",
+  "cb_defaults",
+  "exit_checklist",
+  "duties_tab",
+  "duties_help",
+  "duties"
+ ],
+ "fields": [
+  {
+   "fieldname": "features_tab",
+   "fieldtype": "Tab Break",
+   "label": "Features"
+  },
+  {
+   "fieldname": "setup_complete",
+   "fieldtype": "Check",
+   "label": "Setup complete",
+   "read_only": 1
+  },
+  {
+   "depends_on": "setup_complete",
+   "fieldname": "setup_completed_on",
+   "fieldtype": "Datetime",
+   "label": "Setup completed on",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cb_setup",
+   "fieldtype": "Column Break"
+  },
+  {
+   "description": "Created by 'Try with sample data'. Delete it from Anant Setup.",
+   "fieldname": "demo_project",
+   "fieldtype": "Link",
+   "label": "Sample data project",
+   "options": "Project",
+   "read_only": 1
+  },
+  {
+   "description": "Switch each part of Anant on or off. Task teams, My Work and the Team Board are always on.",
+   "fieldname": "modules_section",
+   "fieldtype": "Section Break",
+   "label": "Features"
+  },
+  {
+   "fieldname": "enable_reviews",
+   "fieldtype": "Check",
+   "label": "Reviews"
+  },
+  {
+   "fieldname": "enable_quality_checks",
+   "fieldtype": "Check",
+   "label": "Quality checks"
+  },
+  {
+   "fieldname": "enable_safety_checks",
+   "fieldtype": "Check",
+   "label": "Safety checks"
+  },
+  {
+   "fieldname": "cb_modules",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "enable_extensions",
+   "fieldtype": "Check",
+   "label": "Deadline extensions"
+  },
+  {
+   "fieldname": "enable_handover",
+   "fieldtype": "Check",
+   "label": "Hand over and leave a task"
+  },
+  {
+   "fieldname": "enable_collaboration",
+   "fieldtype": "Check",
+   "label": "Ask for help"
+  },
+  {
+   "fieldname": "defaults_section",
+   "fieldtype": "Section Break",
+   "label": "Defaults"
+  },
+  {
+   "default": "Standard",
+   "fieldname": "default_task_size",
+   "fieldtype": "Select",
+   "label": "Default task size",
+   "options": "Small\nStandard\nLarge"
+  },
+  {
+   "default": "1",
+   "fieldname": "notify_manager_on_stage_change",
+   "fieldtype": "Check",
+   "label": "Tell the project manager when a task changes stage"
+  },
+  {
+   "fieldname": "cb_defaults",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "Work so far is saved on the task\nOpen questions are written in the task notes\nFiles and drawings are attached\nThe new owner has been briefed",
+   "description": "One item per line. Shown to anyone leaving a task.",
+   "fieldname": "exit_checklist",
+   "fieldtype": "Small Text",
+   "label": "Leave-task checklist"
+  },
+  {
+   "fieldname": "duties_tab",
+   "fieldtype": "Tab Break",
+   "label": "Duties and roles"
+  },
+  {
+   "fieldname": "duties_help",
+   "fieldtype": "HTML",
+   "options": "<p class='text-muted'>Anant never checks role names. Each duty below is held by the roles listed against it. Add your own roles here (for example Site Head) and they get the screens and actions of that duty.</p>"
+  },
+  {
+   "fieldname": "duties",
+   "fieldtype": "Table",
+   "label": "Duties",
+   "options": "Anant Duty Role"
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "issingle": 1,
+ "links": [],
+ "modified": "2026-12-08 09:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Anant",
+ "name": "Anant Settings",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Anant Administrator",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Anant Project Manager"
+  },
+  {
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Anant Team Member"
+  },
+  {
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Anant Reviewer"
+  },
+  {
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Anant Quality Inspector"
+  },
+  {
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Anant Safety Officer"
+  },
+  {
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Anant Viewer"
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

@@ -1,0 +1,83 @@
+{
+ "actions": [],
+ "creation": "2026-12-08 09:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "workflow_state",
+  "stage",
+  "start_timer",
+  "open_review",
+  "checks_must_pass",
+  "freeze_points",
+  "notify_manager"
+ ],
+ "fields": [
+  {
+   "columns": 2,
+   "fieldname": "workflow_state",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Workflow state",
+   "options": "Workflow State",
+   "reqd": 1
+  },
+  {
+   "columns": 2,
+   "fieldname": "stage",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Anant stage",
+   "options": "Not started\nIn progress\nIn review\nChanges needed\nDone\nCancelled",
+   "reqd": 1
+  },
+  {
+   "columns": 1,
+   "fieldname": "start_timer",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Start the clock"
+  },
+  {
+   "columns": 1,
+   "fieldname": "open_review",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Open a review round"
+  },
+  {
+   "columns": 1,
+   "fieldname": "checks_must_pass",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Checks must pass"
+  },
+  {
+   "columns": 1,
+   "description": "Kept for the points module, which comes later.",
+   "fieldname": "freeze_points",
+   "fieldtype": "Check",
+   "label": "Freeze points"
+  },
+  {
+   "columns": 1,
+   "fieldname": "notify_manager",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Tell the manager"
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "istable": 1,
+ "links": [],
+ "modified": "2026-12-08 09:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Anant",
+ "name": "Anant Workflow Map State",
+ "owner": "Administrator",
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

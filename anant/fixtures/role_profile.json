@@ -1,0 +1,86 @@
+[
+ {
+  "doctype": "Role Profile",
+  "name": "Anant Team Member",
+  "role_profile": "Anant Team Member",
+  "roles": [
+   {
+    "doctype": "Has Role",
+    "role": "Anant Team Member",
+    "parentfield": "roles",
+    "parenttype": "Role Profile"
+   }
+  ]
+ },
+ {
+  "doctype": "Role Profile",
+  "name": "Anant Project Manager",
+  "role_profile": "Anant Project Manager",
+  "roles": [
+   {
+    "doctype": "Has Role",
+    "role": "Anant Project Manager",
+    "parentfield": "roles",
+    "parenttype": "Role Profile"
+   },
+   {
+    "doctype": "Has Role",
+    "role": "Projects User",
+    "parentfield": "roles",
+    "parenttype": "Role Profile"
+   }
+  ]
+ },
+ {
+  "doctype": "Role Profile",
+  "name": "Anant Reviewer",
+  "role_profile": "Anant Reviewer",
+  "roles": [
+   {
+    "doctype": "Has Role",
+    "role": "Anant Reviewer",
+    "parentfield": "roles",
+    "parenttype": "Role Profile"
+   }
+  ]
+ },
+ {
+  "doctype": "Role Profile",
+  "name": "Anant Quality Inspector",
+  "role_profile": "Anant Quality Inspector",
+  "roles": [
+   {
+    "doctype": "Has Role",
+    "role": "Anant Quality Inspector",
+    "parentfield": "roles",
+    "parenttype": "Role Profile"
+   }
+  ]
+ },
+ {
+  "doctype": "Role Profile",
+  "name": "Anant Safety Officer",
+  "role_profile": "Anant Safety Officer",
+  "roles": [
+   {
+    "doctype": "Has Role",
+    "role": "Anant Safety Officer",
+    "parentfield": "roles",
+    "parenttype": "Role Profile"
+   }
+  ]
+ },
+ {
+  "doctype": "Role Profile",
+  "name": "Anant Viewer",
+  "role_profile": "Anant Viewer",
+  "roles": [
+   {
+    "doctype": "Has Role",
+    "role": "Anant Viewer",
+    "parentfield": "roles",
+    "parenttype": "Role Profile"
+   }
+  ]
+ }
+]

@@ -1,0 +1,119 @@
+"""The single entry point for Task document events.
+
+hooks.py points every Task event here. Each handler calls the Anant modules in a fixed order:
+team, workflow stage, reviews, checks, then the activity log. Modules that are switched off in
+Anant Settings skip themselves.
+"""
+
+import frappe
+from frappe import _
+from frappe.utils import today
+
+from anant.constants import STAGE_CANCELLED, STAGE_DONE, STAGE_IN_REVIEW
+from anant.services import activity, checks, reviews, team, workflows
+from anant.services.common import deciders_for, full_name
+from anant.services.settings import get_settings
+
+
+def validate(doc, method=None):
+	if doc.is_new():
+		team.fill_from_assignments(doc)
+		if not doc.get("anant_task_size"):
+			doc.anant_task_size = get_settings().default_task_size or "Standard"
+	team.validate(doc)
+
+	wf_map = workflows.get_map(doc.company)
+	new_stage = workflows.stage_for(doc, wf_map)
+	before = None if doc.is_new() else doc.get_doc_before_save()
+	old_stage = before.get("anant_stage") if before else None
+	moved = before is not None and (
+		before.get("workflow_state") != doc.get("workflow_state") or before.get("status") != doc.get("status")
+	)
+	if moved and not doc.flags.get("anant_internal"):
+		_gate(doc, before, old_stage, new_stage, wf_map)
+	doc.anant_stage = new_stage
+	doc.flags.anant_old_stage = old_stage
+	doc.flags.anant_old_state = before.get("workflow_state") if before else None
+
+
+def _gate(doc, before, old_stage, new_stage, wf_map):
+	stopper = checks.stopping_check(doc.name)
+	if stopper and new_stage != STAGE_CANCELLED:
+		frappe.throw(
+			_(
+				"Work on this task is stopped by safety check {0}. A safety re-check has to pass first."
+			).format(stopper),
+			title=_("Work stopped"),
+		)
+	if new_stage == STAGE_DONE and old_stage != STAGE_DONE:
+		blocking = checks.blocking_checks(doc.name)
+		if blocking:
+			frappe.throw(
+				_("These checks have to pass before the task is done: {0}").format(", ".join(blocking)),
+				title=_("Checks not passed"),
+			)
+	old_row = workflows.state_row(before, wf_map)
+	reviews.validate_stage_move(doc, old_stage, new_stage, old_row)
+
+
+def after_insert(doc, method=None):
+	checks.plan_from_rules(doc)
+	activity.log(
+		doc,
+		"Stage change",
+		_("Task created"),
+		to_stage=doc.anant_stage,
+		workflow_state=doc.get("workflow_state"),
+	)
+
+
+def on_update(doc, method=None):
+	team.sync_shares(doc)
+	old_stage = doc.flags.get("anant_old_stage")
+	old_state = doc.flags.get("anant_old_state")
+	before = doc.get_doc_before_save()
+	if before is None:
+		return  # new task: after_insert handled it
+	if old_stage == doc.anant_stage and old_state == doc.get("workflow_state"):
+		return
+	wf_map = workflows.get_map(doc.company)
+	row = workflows.state_row(doc, wf_map)
+	old_row = workflows.state_row(before, wf_map)
+
+	activity.log(
+		doc,
+		"Stage change",
+		_("{0} moved the task to {1}").format(
+			full_name(frappe.session.user), doc.get("workflow_state") or _(doc.anant_stage)
+		),
+		from_stage=old_stage,
+		to_stage=doc.anant_stage,
+		workflow_state=doc.get("workflow_state"),
+	)
+
+	opens_review = row.open_review if row else doc.anant_stage == STAGE_IN_REVIEW
+	was_review = old_row.open_review if old_row else old_stage == STAGE_IN_REVIEW
+	if was_review and not opens_review:
+		reviews.on_leave_review_state(doc, doc.anant_stage)
+	if opens_review and not was_review:
+		reviews.on_enter_review_state(doc)
+	if row and row.checks_must_pass:
+		checks.on_enter_checks_state(doc)
+	if row and row.start_timer and not doc.get("act_start_date"):
+		frappe.db.set_value("Task", doc.name, "act_start_date", today(), update_modified=False)
+	if (row and row.notify_manager) or (not row and get_settings().notify_manager_on_stage_change):
+		activity.notify(
+			deciders_for(doc, team.team_users(doc)),
+			_("{0} is now {1}").format(doc.subject, _(doc.anant_stage)),
+			doc=doc,
+		)
+
+
+def on_trash(doc, method=None):
+	"""Remove Anant's own log and unused planned checks so the task can be deleted."""
+	frappe.db.delete("Anant Activity", {"task": doc.name})
+	for doctype in ("Anant Quality Check", "Anant Safety Check"):
+		for name in frappe.get_all(
+			doctype, filters={"task": doc.name, "status": ["in", ["Planned", "Cancelled"]]}, pluck="name"
+		):
+			frappe.delete_doc(doctype, name, ignore_permissions=True, force=True)

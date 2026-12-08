@@ -1,0 +1,223 @@
+{
+ "app": "anant",
+ "charts": [],
+ "content": "[{\"id\": \"anhdr0001\", \"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h4\\\"><b>Anant</b></span>\", \"col\": 12}}, {\"id\": \"ansc00000\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"My Work\", \"col\": 3}}, {\"id\": \"ansc00001\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Team Board\", \"col\": 3}}, {\"id\": \"ansc00002\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Approvals\", \"col\": 3}}, {\"id\": \"ansc00003\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Review Queue\", \"col\": 3}}, {\"id\": \"ansc00004\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Quality checks\", \"col\": 3}}, {\"id\": \"ansc00005\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Safety checks\", \"col\": 3}}, {\"id\": \"ansc00006\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Reports\", \"col\": 3}}, {\"id\": \"ansc00007\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Anant Setup\", \"col\": 3}}, {\"id\": \"ansc00008\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Tasks\", \"col\": 3}}, {\"id\": \"ancard001\", \"type\": \"card\", \"data\": {\"card_name\": \"Records\", \"col\": 6}}, {\"id\": \"ancard002\", \"type\": \"card\", \"data\": {\"card_name\": \"Setup\", \"col\": 6}}]",
+ "creation": "2026-12-08 09:00:00.000000",
+ "custom_blocks": [],
+ "docstatus": 0,
+ "doctype": "Workspace",
+ "for_user": "",
+ "hide_custom": 0,
+ "icon": "infinity",
+ "idx": 0,
+ "is_hidden": 0,
+ "label": "Anant",
+ "links": [
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Records",
+   "link_count": 7,
+   "onboard": 0,
+   "type": "Card Break"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Review Round",
+   "link_count": 0,
+   "link_to": "Anant Review Round",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Quality Check",
+   "link_count": 0,
+   "link_to": "Anant Quality Check",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Safety Check",
+   "link_count": 0,
+   "link_to": "Anant Safety Check",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Deadline Extension",
+   "link_count": 0,
+   "link_to": "Anant Deadline Extension",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Handover",
+   "link_count": 0,
+   "link_to": "Anant Handover",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Collaboration Request",
+   "link_count": 0,
+   "link_to": "Anant Collaboration Request",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Activity",
+   "link_count": 0,
+   "link_to": "Anant Activity",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Setup",
+   "link_count": 4,
+   "onboard": 0,
+   "type": "Card Break"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Anant Settings",
+   "link_count": 0,
+   "link_to": "Anant Settings",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Company Settings",
+   "link_count": 0,
+   "link_to": "Anant Company Settings",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Workflow Map",
+   "link_count": 0,
+   "link_to": "Anant Workflow Map",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Check Template",
+   "link_count": 0,
+   "link_to": "Anant Check Template",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  }
+ ],
+ "modified": "2026-12-08 09:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Anant",
+ "name": "Anant",
+ "number_cards": [],
+ "owner": "Administrator",
+ "parent_page": "",
+ "public": 1,
+ "quick_lists": [],
+ "restrict_to_domain": "",
+ "roles": [],
+ "sequence_id": 30.0,
+ "shortcuts": [
+  {
+   "color": "Grey",
+   "doc_view": "",
+   "label": "My Work",
+   "link_to": "anant-my-work",
+   "type": "Page"
+  },
+  {
+   "color": "Grey",
+   "doc_view": "",
+   "label": "Team Board",
+   "link_to": "anant-team-board",
+   "type": "Page"
+  },
+  {
+   "color": "Grey",
+   "doc_view": "",
+   "label": "Approvals",
+   "link_to": "anant-approvals",
+   "type": "Page"
+  },
+  {
+   "color": "Grey",
+   "doc_view": "",
+   "label": "Review Queue",
+   "link_to": "anant-review-queue",
+   "type": "Page"
+  },
+  {
+   "color": "Grey",
+   "doc_view": "",
+   "label": "Quality checks",
+   "link_to": "anant-quality-checks",
+   "type": "Page"
+  },
+  {
+   "color": "Grey",
+   "doc_view": "",
+   "label": "Safety checks",
+   "link_to": "anant-safety-checks",
+   "type": "Page"
+  },
+  {
+   "color": "Grey",
+   "doc_view": "",
+   "label": "Reports",
+   "link_to": "anant-reports",
+   "type": "Page"
+  },
+  {
+   "color": "Grey",
+   "doc_view": "",
+   "label": "Anant Setup",
+   "link_to": "anant-setup",
+   "type": "Page"
+  },
+  {
+   "color": "Grey",
+   "doc_view": "List",
+   "label": "Tasks",
+   "link_to": "Task",
+   "type": "DocType"
+  }
+ ],
+ "standard": 1,
+ "title": "Anant",
+ "type": "Workspace"
+}

@@ -1,0 +1,249 @@
+"""Reviews: the owner submits, a reviewer recommends, the project manager decides.
+
+A round opens when the task enters a workflow state ticked "Open a review round". The manager's
+decision moves the task on through the workflow. If someone uses ERPNext's own workflow buttons
+instead, the open round is closed with the same decision, so both paths stay in step.
+"""
+
+import frappe
+from frappe import _
+from frappe.utils import cint, now_datetime
+
+from anant.constants import (
+	DUTY_DECIDE,
+	DUTY_REVIEW,
+	STAGE_CANCELLED,
+	STAGE_CHANGES,
+	STAGE_DONE,
+	STAGE_IN_PROGRESS,
+	STAGE_IN_REVIEW,
+	STAGE_NOT_STARTED,
+)
+from anant.services import activity, workflows
+from anant.services.common import deciders_for, full_name, not_on_own_task, people_with_duty_on
+from anant.services.duties import has_duty, require_duty
+from anant.services.settings import feature_on
+from anant.services.team import team_users
+
+OPEN = ("Waiting for review", "Recommended")
+
+
+def open_round(task_name: str) -> str | None:
+	return frappe.db.get_value(
+		"Anant Review Round", {"task": task_name, "status": ["in", OPEN]}, "name", order_by="round_no desc"
+	)
+
+
+def on_enter_review_state(task):
+	"""Called from the Task dispatcher when the task enters a state with open_review ticked."""
+	if not feature_on("enable_reviews") or open_round(task.name):
+		return None
+	round_no = cint(frappe.db.get_value("Task", task.name, "anant_review_round")) + 1
+	rnd = frappe.get_doc(
+		{
+			"doctype": "Anant Review Round",
+			"task": task.name,
+			"round_no": round_no,
+			"status": "Waiting for review",
+			"submitted_by": frappe.session.user,
+			"submitted_on": now_datetime(),
+			"submission_notes": frappe.flags.get("anant_submission_notes"),
+		}
+	)
+	rnd.insert(ignore_permissions=True)
+	frappe.db.set_value("Task", task.name, "anant_review_round", round_no, update_modified=False)
+	task.anant_review_round = round_no
+	activity.log(task, "Review", _("Review round {0} opened").format(round_no), reference=rnd)
+	exclude = team_users(task)
+	reviewers = people_with_duty_on(task, DUTY_REVIEW, exclude)
+	from anant.services.team import share_read
+
+	for user in reviewers:
+		share_read(task.name, user)  # so "Open task" works from the Review Queue
+	activity.notify(
+		reviewers,
+		_("{0} is ready for review").format(task.subject),
+		doc=task,
+	)
+	return rnd
+
+
+def validate_stage_move(task, old_stage: str, new_stage: str, old_row):
+	"""Run in Task.validate: block approving your own work, and decisions without the duty."""
+	if not feature_on("enable_reviews") or not old_row or not old_row.open_review:
+		return
+	new_row = workflows.state_row(task)
+	if (new_row and new_row.open_review) or new_stage == STAGE_CANCELLED or not open_round(task.name):
+		return
+	if frappe.flags.get("anant_decision_in_progress"):
+		return
+	if not has_duty(DUTY_DECIDE):
+		frappe.throw(_("Only a project manager can decide on a submitted task."), frappe.PermissionError)
+	not_on_own_task(task, "decide on")
+
+
+def on_leave_review_state(task, new_stage: str):
+	"""Close the open round to match a move made with ERPNext's own workflow buttons."""
+	if frappe.flags.get("anant_decision_in_progress"):
+		return
+	name = open_round(task.name)
+	if not name:
+		return
+	rnd = frappe.get_doc("Anant Review Round", name)
+	if new_stage == STAGE_CANCELLED:
+		rnd.status = "Withdrawn"
+		rnd.save(ignore_permissions=True)
+	elif new_stage in (STAGE_CHANGES, STAGE_IN_PROGRESS, STAGE_NOT_STARTED):
+		_set_decision(rnd, "Sent back", _("Sent back from the workflow"))
+	else:
+		_set_decision(rnd, "Approved", _("Approved from the workflow"))
+
+
+def recommend(round_name: str, recommendation: str, notes: str | None = None):
+	require_duty(DUTY_REVIEW, DUTY_DECIDE)
+	if recommendation not in ("Approve", "Changes needed"):
+		frappe.throw(_("Pick Approve or Changes needed."))
+	rnd = frappe.get_doc("Anant Review Round", round_name)
+	if rnd.status not in OPEN:
+		frappe.throw(_("This review round is already closed."))
+	task = frappe.get_doc("Task", rnd.task)
+	not_on_own_task(task, "review")
+	if recommendation == "Changes needed" and not (notes or "").strip():
+		frappe.throw(_("Say what needs to change."))
+	rnd.reviewer = frappe.session.user
+	rnd.recommendation = recommendation
+	rnd.reviewer_notes = notes
+	rnd.recommended_on = now_datetime()
+	rnd.status = "Recommended"
+	rnd.save(ignore_permissions=True)
+	activity.log(
+		task,
+		"Review",
+		_("{0} recommended: {1}").format(full_name(frappe.session.user), _(recommendation)),
+		reference=rnd,
+	)
+	activity.notify(
+		deciders_for(task, team_users(task)),
+		_("Review recommendation on {0}: {1}").format(task.subject, _(recommendation)),
+		doc=rnd,
+	)
+	return rnd
+
+
+def decide(round_name: str, decision: str, notes: str | None = None):
+	"""The project manager's decision. Moves the task through the workflow."""
+	require_duty(DUTY_DECIDE)
+	if decision not in ("Approved", "Sent back"):
+		frappe.throw(_("Pick Approve or Send back."))
+	rnd = frappe.get_doc("Anant Review Round", round_name)
+	if rnd.status not in OPEN:
+		frappe.throw(_("This review round is already closed."))
+	task = frappe.get_doc("Task", rnd.task)
+	not_on_own_task(task, "decide on")
+	if decision == "Sent back" and not (notes or "").strip():
+		frappe.throw(_("Add notes so the team knows what to change."))
+	_set_decision(rnd, decision, notes)
+	frappe.flags.anant_decision_in_progress = True
+	try:
+		if decision == "Approved":
+			moved = _move_forward(task)
+		else:
+			moved = workflows.apply_to_stage(task, STAGE_CHANGES, required=False)
+	finally:
+		frappe.flags.anant_decision_in_progress = False
+	if not moved and workflows.active_workflow():
+		frappe.msgprint(
+			_("Decision saved. The workflow has no step you can use from here, so move the task by hand."),
+			alert=True,
+		)
+	activity.notify(
+		team_users(task),
+		_("{0}: {1}").format(task.subject, _("approved") if decision == "Approved" else _("changes needed")),
+		doc=rnd,
+		message=notes,
+	)
+	return rnd
+
+
+def _set_decision(rnd, decision, notes):
+	rnd.decision = decision
+	rnd.decision_notes = notes
+	rnd.decided_by = frappe.session.user
+	rnd.decided_on = now_datetime()
+	rnd.status = decision
+	rnd.save(ignore_permissions=True)
+	activity.log(
+		rnd.task,
+		"Review",
+		_("Round {0}: {1} by {2}").format(rnd.round_no, _(decision), full_name(frappe.session.user)),
+		reference=rnd,
+	)
+
+
+def _move_forward(task) -> bool:
+	"""Approve: prefer a Done state, else the next state that is not a step back."""
+	options = workflows.transitions_for(task)
+	for preferred in (STAGE_DONE,):
+		for t in options:
+			if t["stage"] == preferred:
+				return _apply(task, t["action"])
+	for t in options:
+		if t["stage"] not in (STAGE_CHANGES, STAGE_CANCELLED) and not t["open_review"]:
+			return _apply(task, t["action"])
+	return False
+
+
+def _apply(task, action):
+	from frappe.model.workflow import apply_workflow
+
+	apply_workflow({"doctype": "Task", "name": task.name}, action)
+	return True
+
+
+def queue(user: str | None = None) -> list[dict]:
+	"""Open rounds the user can act on: not their own tasks, and projects they may see."""
+	from anant.services.duties import user_can_access_project
+
+	user = user or frappe.session.user
+	rounds = frappe.get_all(
+		"Anant Review Round",
+		filters={"status": ["in", OPEN]},
+		fields=[
+			"name",
+			"task",
+			"task_subject",
+			"project",
+			"round_no",
+			"status",
+			"submitted_by",
+			"submitted_on",
+			"submission_notes",
+			"reviewer",
+			"recommendation",
+			"reviewer_notes",
+		],
+		order_by="submitted_on asc",
+		limit=200,
+	)
+	out = []
+	for r in rounds:
+		if not user_can_access_project(user, r.project):
+			continue
+		team = frappe.get_all(
+			"Anant Task Member", filters={"parenttype": "Task", "parent": r.task}, pluck="user"
+		)
+		if user in team:
+			continue
+		r.submitted_by_name = full_name(r.submitted_by)
+		r.reviewer_name = full_name(r.reviewer)
+		r.earlier = frappe.get_all(
+			"Anant Review Round",
+			filters={"task": r.task, "round_no": ["<", r.round_no]},
+			fields=["round_no", "decision", "decision_notes", "reviewer_notes", "decided_on"],
+			order_by="round_no desc",
+		)
+		out.append(r)
+	return out
+
+
+STAGE_REVIEW = STAGE_IN_REVIEW  # re-exported for the dispatcher

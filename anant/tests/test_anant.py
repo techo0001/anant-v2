@@ -1,0 +1,366 @@
+"""End-to-end tests of Anant's rules, run against a real site with ERPNext installed.
+
+bench --site <test-site> run-tests --app anant
+"""
+
+import frappe
+from frappe.tests import IntegrationTestCase
+from frappe.utils import add_days, getdate, today
+
+from anant.constants import DUTY_DECIDE
+from anant.install import sync_page_roles
+from anant.services import checks, requests, reviews, workflows
+from anant.services.duties import clear_cache, has_duty
+
+PW = "Anant-test-1!"
+USERS = {
+	"owner": ("anant.owner@example.com", ["Anant Team Member"]),
+	"helper": ("anant.helper@example.com", ["Anant Team Member"]),
+	"pm": ("anant.pm@example.com", ["Anant Project Manager", "Projects User"]),
+	"reviewer": ("anant.reviewer@example.com", ["Anant Reviewer"]),
+	"qi": ("anant.qi@example.com", ["Anant Quality Inspector"]),
+	"so": ("anant.so@example.com", ["Anant Safety Officer"]),
+	"sitehead": ("anant.sitehead@example.com", ["Anant Site Head (test)"]),
+}
+WF = "Anant With Review and Checks"
+
+
+def u(key):
+	return USERS[key][0]
+
+
+class AnantTestCase(IntegrationTestCase):
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		frappe.set_user("Administrator")
+		if not frappe.db.exists("Role", "Anant Site Head (test)"):
+			frappe.get_doc(
+				{"doctype": "Role", "role_name": "Anant Site Head (test)", "desk_access": 1}
+			).insert()
+		for email, roles in USERS.values():
+			if not frappe.db.exists("User", email):
+				user = frappe.get_doc(
+					{
+						"doctype": "User",
+						"email": email,
+						"first_name": email.split("@")[0].split(".")[1].title(),
+						"send_welcome_email": 0,
+						"user_type": "System User",
+					}
+				).insert()
+				user.add_roles(*roles)
+		settings = frappe.get_doc("Anant Settings")
+		for key in (
+			"enable_reviews",
+			"enable_quality_checks",
+			"enable_safety_checks",
+			"enable_extensions",
+			"enable_handover",
+			"enable_collaboration",
+		):
+			settings.set(key, 1)
+		settings.save()
+		rows = workflows.suggested_rows(WF)
+		_map, problems = workflows.save_map(WF, rows, None, activate=True)
+		assert not problems, problems
+		frappe.clear_cache()
+		for tpl in ("Test panel check", "Test height check"):
+			if not frappe.db.exists("Anant Check Template", tpl):
+				safety = "height" in tpl
+				frappe.get_doc(
+					{
+						"doctype": "Anant Check Template",
+						"template_name": tpl,
+						"check_type": "Safety" if safety else "Quality",
+						"items": [
+							{
+								"check_point": "Harness worn" if safety else "Earth continuity",
+								"answer_type": "Safe or not safe" if safety else "Reading",
+								"max_value": 0 if safety else 1,
+								"required": 1,
+							},
+						],
+					}
+				).insert()
+
+	def tearDown(self):
+		frappe.set_user("Administrator")
+		frappe.flags.anant_submission_notes = None
+
+	def make_task(self, owner="owner", helpers=()):
+		frappe.set_user("Administrator")
+		team = [{"user": u(owner), "member_role": "Owner", "share": 100}]
+		for h in helpers:
+			team.append({"user": u(h), "member_role": "Helper", "share": 0})
+		return frappe.get_doc(
+			{
+				"doctype": "Task",
+				"subject": f"Anant test {frappe.generate_hash(length=6)}",
+				"anant_team": team,
+				"exp_end_date": add_days(today(), 5),
+			}
+		).insert()
+
+	def act(self, user_key, task, action, notes=None):
+		frappe.set_user(u(user_key))
+		if notes:
+			frappe.flags.anant_submission_notes = notes
+		from frappe.model.workflow import apply_workflow
+
+		apply_workflow({"doctype": "Task", "name": task.name}, action)
+		frappe.set_user("Administrator")
+		task.reload()
+		return task
+
+
+class TestInstall(AnantTestCase):
+	def test_everything_installed(self):
+		for role in ("Anant Administrator", "Anant Project Manager", "Anant Safety Officer", "Anant Viewer"):
+			self.assertTrue(frappe.db.exists("Role", role))
+		for field in (
+			"anant_stage",
+			"anant_team",
+			"anant_task_size",
+			"anant_checks_required",
+			"anant_review_round",
+		):
+			self.assertTrue(frappe.get_meta("Task").has_field(field), field)
+		for field in ("anant_task", "anant_check_doctype", "anant_check"):
+			self.assertTrue(frappe.get_meta("Quality Action").has_field(field), field)
+		self.assertTrue(frappe.db.exists("Workflow", "Anant Simple"))
+		self.assertTrue(
+			frappe.db.exists(
+				"Custom DocPerm", {"parent": "Quality Action", "role": "Anant Safety Officer", "create": 1}
+			)
+		)
+		self.assertTrue(frappe.get_doc("Anant Settings").duties)
+
+	def test_no_site_name_in_code(self):
+		"""v1 hard-coded a site name in 88 files. v2 must not check the site name anywhere."""
+		import os
+
+		root = frappe.get_app_path("anant")
+		for folder, _dirs, files in os.walk(root):
+			for name in files:
+				if name.endswith((".py", ".js")) and name != "test_anant.py":
+					text = open(os.path.join(folder, name)).read()
+					self.assertNotIn("techoerp.in", text, name)
+					self.assertNotIn("frappe.local.site ==", text, name)
+
+
+class TestDuties(AnantTestCase):
+	def test_custom_role_gets_duty_and_screens(self):
+		self.assertFalse(has_duty(DUTY_DECIDE, u("sitehead")))
+		settings = frappe.get_doc("Anant Settings")
+		settings.append("duties", {"duty": DUTY_DECIDE, "role": "Anant Site Head (test)"})
+		settings.save()
+		self.assertTrue(has_duty(DUTY_DECIDE, u("sitehead")))
+		roles = frappe.get_all(
+			"Has Role", filters={"parenttype": "Page", "parent": "anant-team-board"}, pluck="role"
+		)
+		self.assertIn("Anant Site Head (test)", roles)
+		settings.set("duties", [d for d in settings.duties if d.role != "Anant Site Head (test)"])
+		settings.save()
+		clear_cache()
+		sync_page_roles()
+		self.assertFalse(has_duty(DUTY_DECIDE, u("sitehead")))
+
+
+class TestTeamAndStages(AnantTestCase):
+	def test_team_rules_and_sharing(self):
+		task = self.make_task(helpers=["helper"])
+		self.assertTrue(
+			frappe.db.exists("DocShare", {"share_name": task.name, "user": u("helper"), "write": 1})
+		)
+		task.anant_team[1].share = 20
+		self.assertRaises(frappe.ValidationError, task.save)
+		task.reload()
+		task.anant_team[1].member_role = "Owner"
+		self.assertRaises(frappe.ValidationError, task.save)
+
+	def test_stage_follows_workflow_state(self):
+		task = self.make_task()
+		self.assertEqual(task.workflow_state, "To Do")
+		self.assertEqual(task.anant_stage, "Not started")
+		task = self.act("owner", task, "Start")
+		self.assertEqual(task.anant_stage, "In progress")
+
+	def test_map_problems_are_plain(self):
+		wf_map = frappe.new_doc("Anant Workflow Map")
+		wf_map.workflow = WF
+		for r in workflows.suggested_rows(WF):
+			r["stage"] = "In progress" if r["stage"] == "Done" else r["stage"]
+			wf_map.append("states", r)
+		problems = workflows.check_map(wf_map)
+		self.assertTrue(any("Done" in p for p in problems))
+
+	def test_suggestions(self):
+		self.assertEqual(workflows.suggest_stage("Amendment Required"), "Changes needed")
+		self.assertEqual(workflows.suggest_stage("Pending Engineer Review"), "In review")
+		self.assertEqual(workflows.suggest_stage("Approved"), "Done")
+
+
+class TestReviewsAndChecks(AnantTestCase):
+	def test_full_flow(self):
+		task = self.make_task()
+		checks.plan_check(task, "Test panel check")
+		task = self.act("owner", task, "Start")
+		task = self.act("owner", task, "Submit for Review", notes="Fixed the torque marks")
+		rnd = frappe.get_doc("Anant Review Round", reviews.open_round(task.name))
+		self.assertEqual(rnd.round_no, 1)
+		self.assertEqual(rnd.submission_notes, "Fixed the torque marks")
+
+		# the owner cannot decide on their own work
+		frappe.set_user(u("owner"))
+		self.assertRaises(frappe.PermissionError, reviews.decide, rnd.name, "Approved")
+		frappe.set_user(u("reviewer"))
+		reviews.recommend(rnd.name, "Approve", "Looks right")
+		frappe.set_user(u("pm"))
+		reviews.decide(rnd.name, "Approved", "")
+		frappe.set_user("Administrator")
+		task.reload()
+		self.assertEqual(task.workflow_state, "Checks Pending")
+		self.assertEqual(frappe.db.get_value("Anant Review Round", rnd.name, "status"), "Approved")
+
+		qc_name = frappe.db.get_value("Anant Quality Check", {"task": task.name}, "name")
+		qc = frappe.get_doc("Anant Quality Check", qc_name)
+		self.assertEqual(qc.status, "Open")
+		self.assertEqual(qc.inspector, u("qi"))
+		self.assertTrue(frappe.db.exists("ToDo", {"reference_name": qc.name, "allocated_to": u("qi")}))
+
+		# cannot complete while the check is open
+		self.assertRaises(frappe.ValidationError, self.act, "pm", task, "Mark Complete")
+
+		frappe.set_user(u("qi"))
+		checks.save_readings(qc.doctype, qc.name, [{"idx": 1, "reading": "2.5"}], finish=True)
+		qc.reload()
+		self.assertEqual(qc.status, "Failed")
+		qa = checks.raise_corrective_action(qc.doctype, qc.name)
+		self.assertEqual(qa.anant_task, task.name)
+		self.assertEqual(len(qa.resolutions), 1)
+		re = checks.create_recheck(qc.doctype, qc.name)
+		checks.save_readings(re.doctype, re.name, [{"idx": 1, "reading": "0.4"}], finish=True)
+		frappe.set_user("Administrator")
+		self.assertEqual(frappe.db.get_value("Anant Quality Check", qc.name, "status"), "Re-checked")
+		task = self.act("pm", task, "Mark Complete")
+		self.assertEqual(task.anant_stage, "Done")
+
+	def test_send_back_opens_round_two(self):
+		task = self.make_task()
+		task = self.act("owner", task, "Start")
+		task = self.act("owner", task, "Submit for Review")
+		frappe.set_user(u("pm"))
+		self.assertRaises(
+			frappe.ValidationError, reviews.decide, reviews.open_round(task.name), "Sent back", ""
+		)
+		reviews.decide(reviews.open_round(task.name), "Sent back", "Add photos")
+		task.reload()
+		self.assertEqual(task.anant_stage, "Changes needed")
+		task = self.act("owner", task, "Resubmit")
+		self.assertEqual(
+			frappe.db.get_value("Anant Review Round", reviews.open_round(task.name), "round_no"), 2
+		)
+
+	def test_inspector_cannot_be_on_team(self):
+		task = self.make_task(helpers=["qi"])
+		check = checks.plan_check(task, "Test panel check")
+		check.inspector = u("qi")
+		self.assertRaises(frappe.ValidationError, check.save)
+
+	def test_stop_work_blocks_moves(self):
+		task = self.make_task()
+		sc = checks.plan_check(task, "Test height check")
+		checks.open_check(sc)
+		frappe.set_user(u("so"))
+		checks.stop_work(sc.name, "No edge protection")
+		frappe.set_user("Administrator")
+		self.assertRaises(frappe.ValidationError, self.act, "owner", task, "Start")
+		frappe.set_user(u("so"))
+		checks.save_readings(sc.doctype, sc.name, [{"idx": 1, "reading": "Safe"}], finish=True)
+		frappe.set_user("Administrator")
+		task = self.act("owner", task, "Start")
+		self.assertEqual(task.anant_stage, "In progress")
+
+
+class TestRequests(AnantTestCase):
+	def test_deadline_extension(self):
+		task = self.make_task()
+		new_end = add_days(today(), 10)
+		frappe.set_user(u("owner"))
+		ext = requests.request_extension(task.name, new_end, "Late delivery")
+		self.assertEqual(ext.extra_days, 5)
+		self.assertRaises(frappe.PermissionError, requests.decide_extension, ext.name, True)
+		frappe.set_user(u("pm"))
+		requests.decide_extension(ext.name, True, "OK")
+		frappe.set_user("Administrator")
+		self.assertEqual(getdate(frappe.db.get_value("Task", task.name, "exp_end_date")), getdate(new_end))
+
+	def test_hand_over_needs_acceptance_and_approval(self):
+		task = self.make_task()
+		frappe.set_user(u("owner"))
+		ho = requests.start_handover(task.name, "Hand over", "Moving site", to_user=u("helper"))
+		self.assertEqual(ho.status, "Waiting for new owner")
+		frappe.set_user(u("helper"))
+		ho = requests.respond_handover(ho.name, True)
+		self.assertEqual(ho.status, "Waiting for approval")
+		frappe.set_user(u("pm"))
+		requests.decide_handover(ho.name, True)
+		frappe.set_user("Administrator")
+		task.reload()
+		owner = [r.user for r in task.anant_team if r.member_role == "Owner"]
+		self.assertEqual(owner, [u("helper")])
+		self.assertNotIn(u("owner"), [r.user for r in task.anant_team])
+
+	def test_ask_for_help_moves_share(self):
+		task = self.make_task()
+		frappe.set_user(u("owner"))
+		req = requests.ask_for_help(task.name, u("helper"), "Need a hand", 30)
+		frappe.set_user(u("helper"))
+		requests.respond_help(req.name, True)
+		frappe.set_user("Administrator")
+		task.reload()
+		shares = {r.user: r.share for r in task.anant_team}
+		self.assertEqual(shares, {u("owner"): 70, u("helper"): 30})
+
+	def test_leave_needs_checklist(self):
+		task = self.make_task(helpers=["helper"])
+		frappe.set_user(u("helper"))
+		self.assertRaises(
+			frappe.ValidationError,
+			requests.start_handover,
+			task.name,
+			"Leave this task",
+			"Leaving",
+			None,
+			[{"item": "Notes written", "done": 0}],
+		)
+		ho = requests.start_handover(
+			task.name, "Leave this task", "Leaving", None, [{"item": "Notes written", "done": 1}]
+		)
+		frappe.set_user(u("pm"))
+		requests.decide_handover(ho.name, True)
+		frappe.set_user("Administrator")
+		task.reload()
+		self.assertEqual([r.user for r in task.anant_team], [u("owner")])
+
+
+class TestProjectAccess(AnantTestCase):
+	def test_team_member_moves_task_in_a_project(self):
+		"""ERPNext checks Project select permission on status changes; Anant ships it for its roles."""
+		company = frappe.db.get_value("Company", {}, "name")
+		if not company:
+			self.skipTest("needs a company (run the ERPNext setup wizard on the test site)")
+		project = frappe.get_doc(
+			{
+				"doctype": "Project",
+				"project_name": f"Anant test {frappe.generate_hash(length=5)}",
+				"company": company,
+			}
+		).insert()
+		task = self.make_task()
+		task.project = project.name
+		task.company = company
+		task.save()
+		task = self.act("owner", task, "Start")
+		self.assertEqual(task.anant_stage, "In progress")

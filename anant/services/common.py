@@ -1,0 +1,44 @@
+"""Helpers shared by the feature modules."""
+
+import frappe
+from frappe import _
+
+from anant.constants import DUTY_DECIDE
+from anant.services.duties import user_can_access_project, users_with_duty
+
+
+def get_task(name: str, ptype: str = "read"):
+	"""Load a Task the signed-in user may open (role permission or a share)."""
+	if not name or not frappe.db.exists("Task", name):
+		frappe.throw(_("Task {0} was not found.").format(name), frappe.DoesNotExistError)
+	task = frappe.get_doc("Task", name)
+	task.check_permission(ptype)
+	return task
+
+
+def people_with_duty_on(task, duty: str, exclude=()) -> list[str]:
+	"""Users holding `duty` who may see the task's project, minus `exclude`."""
+	exclude = set(exclude or ())
+	return [
+		u
+		for u in users_with_duty(duty)
+		if u not in exclude and user_can_access_project(u, task.get("project"))
+	]
+
+
+def deciders_for(task, exclude=()) -> list[str]:
+	return people_with_duty_on(task, DUTY_DECIDE, exclude)
+
+
+def not_on_own_task(task, action: str):
+	"""Separation of duties: nobody reviews, inspects or approves a task they are on."""
+	from anant.services.team import is_member
+
+	if frappe.session.user != "Administrator" and is_member(task, frappe.session.user):
+		frappe.throw(_("You are on this task's team, so you cannot {0} it.").format(_(action)))
+
+
+def full_name(user: str | None) -> str:
+	if not user:
+		return ""
+	return frappe.utils.get_fullname(user)

@@ -1,0 +1,91 @@
+"""Names Anant uses everywhere. Code checks duties, never role names (see services/duties.py)."""
+
+# Built-in roles. They are only the starting set: administrators can map any role to a duty.
+ROLE_ADMIN = "Anant Administrator"
+ROLE_PM = "Anant Project Manager"
+ROLE_REVIEWER = "Anant Reviewer"
+ROLE_QUALITY = "Anant Quality Inspector"
+ROLE_SAFETY = "Anant Safety Officer"
+ROLE_MEMBER = "Anant Team Member"
+ROLE_VIEWER = "Anant Viewer"
+ANANT_ROLES = (ROLE_ADMIN, ROLE_PM, ROLE_REVIEWER, ROLE_QUALITY, ROLE_SAFETY, ROLE_MEMBER, ROLE_VIEWER)
+
+# Duties. The labels are what users see in Anant Settings.
+DUTY_SETUP = "Manage Anant setup"
+DUTY_DECIDE = "Decide on reviews and approve requests"
+DUTY_REVIEW = "Review submitted work"
+DUTY_QUALITY = "Carry out quality checks"
+DUTY_SAFETY = "Carry out safety checks"
+DUTY_WORK = "Work on tasks"
+DUTY_REPORTS = "View reports"
+DUTIES = (DUTY_SETUP, DUTY_DECIDE, DUTY_REVIEW, DUTY_QUALITY, DUTY_SAFETY, DUTY_WORK, DUTY_REPORTS)
+
+DEFAULT_DUTY_ROLES = {
+	DUTY_SETUP: [ROLE_ADMIN, "System Manager"],
+	DUTY_DECIDE: [ROLE_PM],
+	DUTY_REVIEW: [ROLE_REVIEWER],
+	DUTY_QUALITY: [ROLE_QUALITY],
+	DUTY_SAFETY: [ROLE_SAFETY],
+	DUTY_WORK: [ROLE_MEMBER, ROLE_PM],
+	DUTY_REPORTS: [ROLE_VIEWER, ROLE_PM],
+}
+
+# The six Anant stages every workflow maps onto.
+STAGE_NOT_STARTED = "Not started"
+STAGE_IN_PROGRESS = "In progress"
+STAGE_IN_REVIEW = "In review"
+STAGE_CHANGES = "Changes needed"
+STAGE_DONE = "Done"
+STAGE_CANCELLED = "Cancelled"
+STAGES = (STAGE_NOT_STARTED, STAGE_IN_PROGRESS, STAGE_IN_REVIEW, STAGE_CHANGES, STAGE_DONE, STAGE_CANCELLED)
+CLOSED_STAGES = (STAGE_DONE, STAGE_CANCELLED)
+
+# Used when a task has no workflow, or its state is not mapped yet.
+TASK_STATUS_STAGE = {
+	"Open": STAGE_NOT_STARTED,
+	"Template": STAGE_NOT_STARTED,
+	"Working": STAGE_IN_PROGRESS,
+	"Overdue": STAGE_IN_PROGRESS,
+	"Pending Review": STAGE_IN_REVIEW,
+	"Completed": STAGE_DONE,
+	"Cancelled": STAGE_CANCELLED,
+}
+
+# Feature switches in Anant Settings, with the screen wording.
+FEATURES = {
+	"enable_reviews": "Reviews",
+	"enable_quality_checks": "Quality checks",
+	"enable_safety_checks": "Safety checks",
+	"enable_extensions": "Deadline extensions",
+	"enable_handover": "Hand over and leave a task",
+	"enable_collaboration": "Ask for help",
+}
+
+CHECK_DOCTYPES = {"Quality": "Anant Quality Check", "Safety": "Anant Safety Check"}
+OPEN_CHECK_STATUSES = ("Planned", "Open", "Failed")
+
+# Desk pages and the duties that open them. Page roles are synced from this on install and
+# whenever the Duties table changes, so custom roles get the right screens.
+PAGE_DUTIES = {
+	"anant": DUTIES,
+	"anant-my-work": (DUTY_WORK,),
+	"anant-team-board": (DUTY_DECIDE,),
+	"anant-approvals": (DUTY_DECIDE,),
+	"anant-review-queue": (DUTY_REVIEW, DUTY_DECIDE),
+	"anant-quality-checks": (DUTY_QUALITY, DUTY_DECIDE),
+	"anant-safety-checks": (DUTY_SAFETY, DUTY_DECIDE),
+	"anant-reports": (DUTY_REPORTS, DUTY_DECIDE),
+	"anant-setup": (DUTY_SETUP,),
+	"anant-setup-wizard": (DUTY_SETUP,),
+}
+
+# Home screen for each duty, highest first.
+HOME_BY_DUTY = (
+	(DUTY_SETUP, "anant-setup"),
+	(DUTY_DECIDE, "anant-team-board"),
+	(DUTY_REVIEW, "anant-review-queue"),
+	(DUTY_QUALITY, "anant-quality-checks"),
+	(DUTY_SAFETY, "anant-safety-checks"),
+	(DUTY_WORK, "anant-my-work"),
+	(DUTY_REPORTS, "anant-reports"),
+)
