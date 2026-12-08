@@ -66,17 +66,20 @@
   {
    "fieldname": "enable_reviews",
    "fieldtype": "Check",
-   "label": "Reviews"
+   "label": "Reviews",
+   "default": "1"
   },
   {
    "fieldname": "enable_quality_checks",
    "fieldtype": "Check",
-   "label": "Quality checks"
+   "label": "Quality checks",
+   "default": "1"
   },
   {
    "fieldname": "enable_safety_checks",
    "fieldtype": "Check",
-   "label": "Safety checks"
+   "label": "Safety checks",
+   "default": "1"
   },
   {
    "fieldname": "cb_modules",
@@ -85,17 +88,20 @@
   {
    "fieldname": "enable_extensions",
    "fieldtype": "Check",
-   "label": "Deadline extensions"
+   "label": "Deadline extensions",
+   "default": "1"
   },
   {
    "fieldname": "enable_handover",
    "fieldtype": "Check",
-   "label": "Hand over and leave a task"
+   "label": "Hand over and leave a task",
+   "default": "1"
   },
   {
    "fieldname": "enable_collaboration",
    "fieldtype": "Check",
-   "label": "Ask for help"
+   "label": "Ask for help",
+   "default": "1"
   },
   {
    "fieldname": "defaults_section",
@@ -146,7 +152,7 @@
  "index_web_pages_for_search": 0,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-08 09:00:00.000000",
+ "modified": "2026-12-08 17:00:00.000000",
  "modified_by": "Administrator",
  "module": "Anant",
  "name": "Anant Settings",

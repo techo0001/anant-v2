@@ -20,15 +20,34 @@ DUTY_WORK = "Work on tasks"
 DUTY_REPORTS = "View reports"
 DUTIES = (DUTY_SETUP, DUTY_DECIDE, DUTY_REVIEW, DUTY_QUALITY, DUTY_SAFETY, DUTY_WORK, DUTY_REPORTS)
 
+# ERPNext's own project roles are mapped too, so people who already use Projects can use Anant
+# straight after install. Administrators can change all of this in Anant Setup.
+ERPNEXT_DUTY_ROLES = {
+	DUTY_DECIDE: ["Projects Manager"],
+	DUTY_REVIEW: ["Projects Manager"],
+	DUTY_QUALITY: ["Quality Manager"],
+	DUTY_WORK: ["Projects User", "Projects Manager"],
+	DUTY_REPORTS: ["Projects Manager"],
+}
+
 DEFAULT_DUTY_ROLES = {
 	DUTY_SETUP: [ROLE_ADMIN, "System Manager"],
-	DUTY_DECIDE: [ROLE_PM],
-	DUTY_REVIEW: [ROLE_REVIEWER],
-	DUTY_QUALITY: [ROLE_QUALITY],
+	DUTY_DECIDE: [ROLE_PM, *ERPNEXT_DUTY_ROLES[DUTY_DECIDE]],
+	DUTY_REVIEW: [ROLE_REVIEWER, *ERPNEXT_DUTY_ROLES[DUTY_REVIEW]],
+	DUTY_QUALITY: [ROLE_QUALITY, *ERPNEXT_DUTY_ROLES[DUTY_QUALITY]],
 	DUTY_SAFETY: [ROLE_SAFETY],
-	DUTY_WORK: [ROLE_MEMBER, ROLE_PM],
-	DUTY_REPORTS: [ROLE_VIEWER, ROLE_PM],
+	DUTY_WORK: [ROLE_MEMBER, ROLE_PM, *ERPNEXT_DUTY_ROLES[DUTY_WORK]],
+	DUTY_REPORTS: [ROLE_VIEWER, ROLE_PM, *ERPNEXT_DUTY_ROLES[DUTY_REPORTS]],
 }
+
+FEATURES = (
+	"enable_reviews",
+	"enable_quality_checks",
+	"enable_safety_checks",
+	"enable_extensions",
+	"enable_handover",
+	"enable_collaboration",
+)
 
 # The six Anant stages every workflow maps onto.
 STAGE_NOT_STARTED = "Not started"

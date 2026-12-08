@@ -12,6 +12,7 @@ from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
 from anant.constants import (
 	ANANT_ROLES,
 	DEFAULT_DUTY_ROLES,
+	FEATURES,
 	PAGE_DUTIES,
 	ROLE_QUALITY,
 	ROLE_SAFETY,
@@ -194,12 +195,27 @@ def setup():
 	setup_workflow_templates()
 	sync_page_roles()
 	frappe.db.commit()
+	adopt_workflow()
+
+
+def adopt_workflow():
+	"""Use the site's Task workflow straight away (see workflows.adopt_workflow)."""
+	from anant.services import workflows
+
+	try:
+		workflows.adopt_workflow()
+		frappe.db.commit()
+	except Exception:
+		frappe.db.rollback()
+		frappe.log_error(title="Anant could not set up the task workflow on its own")
 
 
 def setup_settings():
 	settings = frappe.get_doc("Anant Settings")
 	if settings.duties:
 		return
+	for f in FEATURES:
+		settings.set(f, 1)
 	for duty, roles in DEFAULT_DUTY_ROLES.items():
 		for role in roles:
 			if frappe.db.exists("Role", role):
