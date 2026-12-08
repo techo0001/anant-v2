@@ -39,7 +39,7 @@ def validate(doc, method=None):
 	moved = before is not None and (
 		old_state != workflows.task_state(doc) or before.get("status") != doc.get("status")
 	)
-	if moved and not doc.flags.get("anant_internal"):
+	if moved and not doc.flags.get("anant_internal") and not _bulk_load():
 		_gate(doc, before, old_stage, new_stage, wf_map)
 	doc.anant_stage = new_stage
 	doc.flags.anant_old_stage = old_stage
@@ -66,7 +66,17 @@ def _gate(doc, before, old_stage, new_stage, wf_map):
 	reviews.validate_stage_move(doc, old_stage, new_stage, old_row)
 
 
+def _bulk_load() -> bool:
+	"""Fixture sync and file imports during migrate: keep the stage, skip logs, checks and alerts.
+
+	Tasks loaded this way get their task team later from the "bring in existing tasks" job.
+	"""
+	return bool(frappe.flags.in_import or frappe.flags.in_migrate or frappe.flags.in_install)
+
+
 def after_insert(doc, method=None):
+	if _bulk_load():
+		return
 	checks.plan_from_rules(doc)
 	activity.log(
 		doc,
@@ -78,6 +88,8 @@ def after_insert(doc, method=None):
 
 
 def on_update(doc, method=None):
+	if _bulk_load():
+		return
 	team.sync_shares(doc)
 	old_stage = doc.flags.get("anant_old_stage")
 	old_state = doc.flags.get("anant_old_state")
