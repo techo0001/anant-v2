@@ -108,7 +108,25 @@ def panel(task: str):
 	wf_map = workflows.get_map(doc.company)
 	can_decide = has_duty(DUTY_DECIDE)
 	manage = {kind: checks.can_manage(kind) for kind in CHECK_DOCTYPES}
+	if checks.hide_inspector(doc):
+		for c in check_rows:
+			c.inspector = None
+			c.inspector_name = _("Assigned inspector")
+	from anant.events.task import blocked_by
+
 	return {
+		"task": doc.name,
+		"subject": doc.subject,
+		"project": doc.project,
+		"company": doc.company,
+		"priority": doc.priority,
+		"exp_start_date": doc.exp_start_date,
+		"exp_end_date": doc.exp_end_date,
+		"rework_count": doc.get("anant_rework_count") or 0,
+		"amendment_remarks": reviews.amendment_remarks(doc),
+		"remarks_field": reviews._remarks_field(),
+		"blocked_by": blocked_by([doc.name]).get(doc.name, []),
+		"has_owner": bool(task_owner(doc)),
 		"can_decide": can_decide,
 		"is_admin": me == "Administrator" or has_duty(DUTY_SETUP),
 		"can_manage_checks": manage,
@@ -170,15 +188,24 @@ def move(task: str, action: str, notes: str | None = None):
 			).format(wf_name[0]),
 			title=_("Workflow needs a working copy"),
 		)
-	frappe.flags.anant_submission_notes = notes or None
+	if workflows.state_field():
+		step = next((t for t in workflows.transitions_for(doc) if t["action"] == action), None)
+	else:
+		step = workflows.no_workflow_step(doc, action)
+	sends_back = bool(step and step.get("needs_reason")) or workflows.needs_reason(action, None)
+	if sends_back and not (notes or "").strip():
+		frappe.throw(_("Please enter the reason for amendment."), title=_("Reason for amendment needed"))
+	frappe.flags.anant_submission_notes = None if sends_back else (notes or None)
 	try:
+		if sends_back:
+			reviews.write_amendment_remarks(doc, notes)
 		if workflows.state_field():
 			apply_workflow({"doctype": "Task", "name": doc.name}, action)
 		else:
-			step = workflows.no_workflow_step(doc, action)
 			workflows.apply_to_stage(doc, step["stage"])
 	finally:
 		frappe.flags.anant_submission_notes = None
+		frappe.flags.anant_amendment_notes = None
 	return {"stage": frappe.db.get_value("Task", doc.name, "anant_stage")}
 
 
@@ -229,6 +256,9 @@ def check_list(kind: str, everyone: int = 0):
 	manager = checks.can_manage(kind)
 	include_all = bool(int(everyone)) and manager
 	out = checks.inspector_list(kind, include_all=include_all, include_planned=manager)
+	from anant.services import sla
+
+	sla.annotate(out["open"], "check", "opened_on")
 	out["templates"] = frappe.db.count("Anant Check Template", {"check_type": kind, "enabled": 1})
 	out["can_manage"] = manager
 	out["can_edit_templates"] = bool(frappe.has_permission("Anant Check Template", "create"))
@@ -248,10 +278,16 @@ def check_detail(doctype: str, name: str):
 	if not (doc.inspector == frappe.session.user or doc.has_permission("read")):
 		frappe.throw(_("Not permitted"), frappe.PermissionError)
 	require_access(frappe.get_doc("Task", doc.task))
+	task = frappe.get_doc("Task", doc.task)
 	out = doc.as_dict()
 	out.inspector_name = full_name(doc.inspector)
 	if doc.recheck_of:
 		out.previous = frappe.get_doc(doctype, doc.recheck_of).as_dict()
+	if checks.hide_inspector(task):
+		out.inspector = None
+		out.inspector_name = _("Assigned inspector")
+		if out.get("previous"):
+			out.previous.inspector = None
 	return out
 
 
@@ -331,9 +367,12 @@ def hand_over(
 	reason: str,
 	to_user: str | None = None,
 	checklist: str | list | None = None,
+	from_user: str | None = None,
 ):
 	checklist = frappe.parse_json(checklist) if isinstance(checklist, str) else checklist
-	return requests.start_handover(task, handover_type, reason, to_user, checklist).as_dict()
+	if handover_type == "Leave this task":
+		to_user = None  # the project manager picks who takes over when approving
+	return requests.start_handover(task, handover_type, reason, to_user, checklist, from_user).as_dict()
 
 
 @frappe.whitelist(methods=["POST"])
@@ -342,8 +381,8 @@ def answer_handover(name: str, accept: int, notes: str | None = None):
 
 
 @frappe.whitelist(methods=["POST"])
-def decide_handover(name: str, approve: int, notes: str | None = None):
-	return requests.decide_handover(name, bool(int(approve)), notes).as_dict()
+def decide_handover(name: str, approve: int, notes: str | None = None, to_user: str | None = None):
+	return requests.decide_handover(name, bool(int(approve)), notes, to_user or None).as_dict()
 
 
 @frappe.whitelist(methods=["POST"])
@@ -393,3 +432,240 @@ def withdraw(doctype: str, name: str):
 def approvals():
 	"""Only items waiting on the signed-in user, so no duty check is needed here."""
 	return requests.approvals_for()
+
+
+# ---------------------------------------------------------------- task drawer
+
+
+@frappe.whitelist(methods=["GET"])
+def drawer_detail(task: str):
+	"""The task drawer: the panel data plus description, comments, attachments and activity."""
+	import html
+
+	from frappe.utils import strip_html
+	from frappe.utils.html_utils import sanitize_html
+
+	out = panel(task)
+	doc = frappe.get_doc("Task", task)
+	out["description"] = sanitize_html(doc.description or "")
+	out["comments"] = [
+		{
+			"name": c.name,
+			"by": c.owner,
+			"by_name": full_name(c.owner),
+			"text": html.unescape(strip_html((c.content or "").replace("<br>", "\n"))),
+			"on": c.creation,
+		}
+		for c in frappe.get_all(
+			"Comment",
+			filters={"reference_doctype": "Task", "reference_name": doc.name, "comment_type": "Comment"},
+			fields=["name", "owner", "content", "creation"],
+			order_by="creation desc",
+			limit=20,
+		)
+	]
+	out["attachments"] = frappe.get_all(
+		"File",
+		filters={"attached_to_doctype": "Task", "attached_to_name": doc.name, "is_folder": 0},
+		fields=["name", "file_name", "file_url", "creation"],
+		order_by="creation desc",
+		limit=10,
+	)
+	out["activity"] = frappe.get_all(
+		"Anant Activity",
+		filters={"task": doc.name},
+		fields=["activity_type", "user", "on", "summary"],
+		order_by="creation desc",
+		limit=30,
+	)
+	for a in out["activity"]:
+		a.user_name = full_name(a.user)
+	out["can_handover"] = (
+		has_duty(DUTY_DECIDE)
+		and bool(get_settings().enable_handover)
+		and not out["open_requests"]["handover"]
+		and out["stage"] not in ("Done", "Cancelled")
+	)
+	return out
+
+
+@frappe.whitelist(methods=["POST"])
+def add_comment(task: str, content: str):
+	"""A plain comment on the task, the same as one written on ERPNext's own form."""
+	doc = get_task(task)
+	require_access(doc)
+	text = (content or "").strip()
+	if not text:
+		frappe.throw(_("Write a comment first."))
+	html = frappe.utils.escape_html(text).replace("\n", "<br>")
+	comment = doc.add_comment("Comment", html, comment_email=frappe.session.user, comment_by=frappe.session.user)
+	return {"name": comment.name}
+
+
+# ---------------------------------------------------------------- check outcomes
+
+
+@frappe.whitelist(methods=["POST"])
+def postpone_check(doctype: str, name: str, until: str, reason: str):
+	return checks.postpone(_check_doctype(doctype), name, until, reason).as_dict()
+
+
+@frappe.whitelist(methods=["POST"])
+def waive_check(doctype: str, name: str, reason: str):
+	return checks.waive(_check_doctype(doctype), name, reason).as_dict()
+
+
+# ---------------------------------------------------------------- bulk actions (Team Board)
+
+
+def _bulk(tasks, fn) -> dict:
+	"""Run fn on each task on its own: one task failing never undoes or stops the others."""
+	from anant.services.duties import check_delegation
+
+	require_duty(DUTY_DECIDE)
+	names = frappe.parse_json(tasks) if isinstance(tasks, str) else (tasks or [])
+	if not names:
+		frappe.throw(_("Pick at least one task."))
+	if len(names) > 200:
+		frappe.throw(_("Pick at most 200 tasks at a time."))
+	out = {"succeeded": [], "failed": []}
+	for name in names:
+		sp = f"anant_bulk_{frappe.generate_hash(length=8)}"
+		frappe.db.savepoint(sp)
+		try:
+			doc = get_task(name)
+			require_access(doc)
+			check_delegation(doc, DUTY_DECIDE)
+			fn(doc)
+			out["succeeded"].append(name)
+		except Exception as e:
+			frappe.db.rollback(save_point=sp)
+			frappe.clear_last_message()
+			out["failed"].append({"task": name, "error": frappe.utils.strip_html(str(e)) or e.__class__.__name__})
+		finally:
+			frappe.flags.anant_acting_for = None
+			frappe.flags.anant_amendment_notes = None
+	return out
+
+
+@frappe.whitelist(methods=["POST"])
+def bulk_assign_owner(tasks: str | list, owner: str):
+	"""Make `owner` the Task Owner of each task (the previous owner's share moves to them)."""
+	from anant.services import team as team_service
+	from anant.services.duties import user_can_access_project
+
+	if not owner or not frappe.db.get_value("User", owner, "enabled"):
+		frappe.throw(_("Pick an active user as the owner."))
+
+	def run(doc):
+		if not user_can_access_project(owner, doc.project, doc.company):
+			frappe.throw(_("{0} cannot see this project.").format(full_name(owner)))
+		current = team_service.task_owner(doc)
+		if current == owner:
+			return
+		if current:
+			team_service.transfer_owner(doc, current, owner, via="Hand over")
+		else:
+			row = next((r for r in doc.anant_team if r.user == owner), None)
+			taken = sum(float(r.share or 0) for r in doc.anant_team if r.user != owner)
+			if row:
+				row.member_role = team_service.OWNER
+				row.share = max(100 - taken, 0) if not row.share else row.share
+			else:
+				doc.append(
+					"anant_team",
+					{"user": owner, "member_role": team_service.OWNER, "share": max(100 - taken, 0), "joined_via": "Assigned"},
+				)
+		doc.save(ignore_permissions=True)
+
+	return _bulk(tasks, run)
+
+
+@frappe.whitelist(methods=["POST"])
+def bulk_add_check(tasks: str | list, template: str):
+	return _bulk(tasks, lambda doc: checks.add_planned(doc.name, template))
+
+
+@frappe.whitelist(methods=["POST"])
+def bulk_move(tasks: str | list, stage: str, notes: str | None = None):
+	"""Move each task to a stage with a step the signed-in user may take. Sending back needs the
+	reason for amendment, which is written to every task."""
+	from anant.constants import STAGE_CHANGES, STAGES
+
+	if stage not in STAGES:
+		frappe.throw(_("Unknown stage {0}.").format(stage))
+	if stage == STAGE_CHANGES and not (notes or "").strip():
+		frappe.throw(_("Please enter the reason for amendment."))
+
+	from anant.constants import STAGE_DONE
+
+	def run(doc):
+		open_round = reviews.open_round(doc.name)
+		if open_round and stage in (STAGE_CHANGES, STAGE_DONE):
+			# a task under review moves through the manager's decision, so the round closes too
+			reviews.decide(open_round, "Sent back" if stage == STAGE_CHANGES else "Approved", notes)
+			return
+		if stage == STAGE_CHANGES:
+			reviews.write_amendment_remarks(doc, notes)
+		workflows.apply_to_stage(doc, stage)
+
+	return _bulk(tasks, run)
+
+
+# ---------------------------------------------------------------- out of office
+
+
+@frappe.whitelist(methods=["POST"])
+def set_delegation(to_user: str, from_date: str, to_date: str, reason: str | None = None, company: str | None = None):
+	"""Name someone to act in your place (reviews, approvals, decisions) while you are away."""
+	doc = frappe.get_doc(
+		{
+			"doctype": "Anant Delegation",
+			"from_user": frappe.session.user,
+			"to_user": to_user,
+			"from_date": from_date,
+			"to_date": to_date,
+			"company": company,
+			"reason": reason,
+			"active": 1,
+		}
+	).insert(ignore_permissions=True)
+	from anant.services import activity
+
+	activity.notify(
+		to_user,
+		_("{0} has asked you to act for them from {1} to {2}").format(full_name(frappe.session.user), from_date, to_date),
+		doc=doc,
+		message=reason,
+	)
+	return doc.as_dict()
+
+
+@frappe.whitelist(methods=["POST"])
+def end_delegation(name: str):
+	doc = frappe.get_doc("Anant Delegation", name)
+	if doc.from_user != frappe.session.user and not has_duty(DUTY_SETUP):
+		frappe.throw(_("Only the person who is away can end this."), frappe.PermissionError)
+	doc.active = 0
+	doc.save(ignore_permissions=True)
+	return {"ok": 1}
+
+
+@frappe.whitelist(methods=["GET"])
+def check_templates():
+	"""Enabled check templates the signed-in user may add to tasks (for Team Board bulk actions)."""
+	settings = get_settings()
+	kinds = [
+		kind
+		for kind in CHECK_DOCTYPES
+		if checks.can_manage(kind)
+		and settings.get("enable_safety_checks" if kind == "Safety" else "enable_quality_checks")
+	]
+	if not kinds:
+		return []
+	return frappe.get_all(
+		"Anant Check Template",
+		filters={"enabled": 1, "check_type": ["in", kinds]},
+		fields=["name", "check_type"],
+		order_by="name asc",
+	)

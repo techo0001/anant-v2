@@ -75,7 +75,7 @@ anant.ui.register("anant-setup-wizard", __("Anant Setup Wizard"), (page) => {
 
 	const welcome = ($b) => {
 		const ok = s.erpnext_ready;
-		$b.html(`<p>${__("Anant adds task teams, reviews, quality and safety checks, deadline extensions, hand overs and help requests to ERPNext Projects. Tasks stay ERPNext tasks.")}</p>
+		$b.html(`<p>${__("Anant adds task users, reviews, quality and safety checks, deadline extensions, hand overs and collaboration to ERPNext Projects. Tasks stay ERPNext tasks.")}</p>
 			<p>${__("This wizard takes about five minutes. Every step can be skipped and changed later in Anant Setup. Nothing changes on the site until you press Finish.")}</p>
 			<ul class="list-unstyled">
 				<li>${ok.company ? "✓" : "✗"} ${__("At least one company")}</li>
@@ -90,7 +90,7 @@ anant.ui.register("anant-setup-wizard", __("Anant Setup Wizard"), (page) => {
 	};
 
 	const features = ($b) => {
-		$b.html(`<p class="text-muted">${__("Switch on the parts you need. Task teams, My Work and the Team Board are always on.")}</p>` +
+		$b.html(`<p class="text-muted">${__("Switch on the parts you need. Task users, My Work and the Team Board are always on.")}</p>` +
 			Object.entries(s.features).map(([k, f]) => `<label class="anant-choice"><input type="checkbox" data-k="${k}" ${choice.features[k] ? "checked" : ""}>
 			<span>${__(f.label)}</span></label>`).join("") +
 			`<div class="anant-placeholder">${__("Performance points come later, from a separate design.")}</div>`);

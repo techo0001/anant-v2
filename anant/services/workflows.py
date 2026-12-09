@@ -485,6 +485,20 @@ NO_WORKFLOW_STEPS = (
 )
 
 
+_REASON_WORDS = re.compile(r"amend|send back|sent back|reject|rework|return")
+
+
+def needs_reason(action: str | None, stage: str | None) -> bool:
+	"""Sending work back always needs a written reason (the Amendment Remarks)."""
+	return stage == STAGE_CHANGES or bool(_REASON_WORDS.search((action or "").lower()))
+
+
+def _with_reason(steps: list[dict]) -> list[dict]:
+	for t in steps:
+		t["needs_reason"] = needs_reason(t.get("action"), t.get("stage"))
+	return steps
+
+
 def no_workflow_steps(stage: str | None, member: bool, decider: bool) -> list[dict]:
 	"""Steps for a task on a site with no Task workflow. With reviews on, work goes through review
 	before it is done; with reviews off, the team marks it complete."""
@@ -513,7 +527,7 @@ def no_workflow_steps(stage: str | None, member: bool, decider: bool) -> list[di
 				"checks_must_pass": False,
 			}
 		)
-	return out
+	return _with_reason(out)
 
 
 def no_workflow_step(task, action: str) -> dict:
@@ -561,7 +575,7 @@ def transitions_for(task) -> list[dict]:
 				"checks_must_pass": bool(row and row.checks_must_pass),
 			}
 		)
-	return out
+	return _with_reason(out)
 
 
 def transitions_for_many(tasks, user: str | None = None) -> dict[str, list[dict]]:
@@ -657,6 +671,7 @@ def transitions_for_many(tasks, user: str | None = None) -> dict[str, list[dict]
 					"checks_must_pass": bool(row and row.checks_must_pass),
 				}
 			)
+		_with_reason(out[t.name])
 	return out
 
 

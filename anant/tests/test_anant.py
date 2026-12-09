@@ -95,7 +95,7 @@ class AnantTestCase(IntegrationTestCase):
 		frappe.set_user("Administrator")
 		team = [{"user": u(owner), "member_role": "Owner", "share": 100}]
 		for h in helpers:
-			team.append({"user": u(h), "member_role": "Helper", "share": 0})
+			team.append({"user": u(h), "member_role": "Contributor", "share": 0})
 		return frappe.get_doc(
 			{
 				"doctype": "Task",
@@ -104,6 +104,15 @@ class AnantTestCase(IntegrationTestCase):
 				"exp_end_date": add_days(today(), 5),
 			}
 		).insert()
+
+	def legacy_task(self, **values):
+		"""A task as file imports and older apps make it: no owner."""
+		frappe.set_user("Administrator")
+		frappe.flags.in_import = True
+		try:
+			return frappe.get_doc({"doctype": "Task", "subject": "Legacy task", **values}).insert()
+		finally:
+			frappe.flags.in_import = False
 
 	def act(self, user_key, task, action, notes=None):
 		frappe.set_user(u(user_key))
@@ -124,11 +133,13 @@ class TestInstall(AnantTestCase):
 		for field in (
 			"anant_stage",
 			"anant_team",
-			"anant_task_size",
 			"anant_checks_required",
 			"anant_review_round",
+			"anant_rework_count",
 		):
 			self.assertTrue(frappe.get_meta("Task").has_field(field), field)
+		self.assertFalse(frappe.get_meta("Task").has_field("anant_task_size"))
+		self.assertEqual(frappe.get_meta("Task").get_field("anant_team").label, "Users")
 		for field in ("anant_task", "anant_check_doctype", "anant_check"):
 			self.assertTrue(frappe.get_meta("Quality Action").has_field(field), field)
 		self.assertTrue(frappe.db.exists("Workflow", "Anant Simple"))
@@ -299,21 +310,46 @@ class TestRequests(AnantTestCase):
 		frappe.set_user("Administrator")
 		self.assertEqual(getdate(frappe.db.get_value("Task", task.name, "exp_end_date")), getdate(new_end))
 
-	def test_hand_over_needs_acceptance_and_approval(self):
-		task = self.make_task()
+	def test_only_a_manager_hands_over(self):
+		task = self.make_task(helpers=["helper"])
 		frappe.set_user(u("owner"))
+		self.assertRaises(
+			frappe.PermissionError, requests.start_handover, task.name, "Hand over", "Moving site", u("helper")
+		)
+		frappe.set_user(u("pm"))
 		ho = requests.start_handover(task.name, "Hand over", "Moving site", to_user=u("helper"))
+		self.assertEqual(ho.from_user, u("owner"))
 		self.assertEqual(ho.status, "Waiting for new owner")
 		frappe.set_user(u("helper"))
 		ho = requests.respond_handover(ho.name, True)
-		self.assertEqual(ho.status, "Waiting for approval")
-		frappe.set_user(u("pm"))
-		requests.decide_handover(ho.name, True)
+		# accepting completes it: the manager who started it already decided
+		self.assertEqual(ho.status, "Done")
+		self.assertEqual(ho.decided_by, u("pm"))
 		frappe.set_user("Administrator")
 		task.reload()
 		owner = [r.user for r in task.anant_team if r.member_role == "Owner"]
 		self.assertEqual(owner, [u("helper")])
 		self.assertNotIn(u("owner"), [r.user for r in task.anant_team])
+
+	def test_owner_leaving_needs_new_owner_from_manager(self):
+		task = self.make_task(helpers=["helper"])
+		frappe.set_user(u("owner"))
+		# the person leaving cannot pick who takes over
+		from anant.api.task import hand_over
+
+		ho = frappe._dict(
+			hand_over(task.name, "Leave this task", "Leaving", to_user=u("helper"), checklist=[{"item": "Notes", "done": 1}])
+		)
+		self.assertFalse(ho.to_user)
+		self.assertEqual(ho.status, "Waiting for approval")
+		frappe.set_user(u("pm"))
+		row = next(r for r in requests.approvals_for() if r["name"] == ho.name)
+		self.assertEqual(row["needs_new_owner"], 1)
+		self.assertRaises(frappe.ValidationError, requests.decide_handover, ho.name, True, "OK")
+		requests.decide_handover(ho.name, True, "OK", to_user=u("helper"))
+		frappe.set_user("Administrator")
+		task.reload()
+		self.assertEqual([(r.user, r.member_role) for r in task.anant_team], [(u("helper"), "Owner")])
 
 	def test_ask_for_help_moves_share(self):
 		task = self.make_task()
@@ -420,9 +456,7 @@ class TestNoWorkflow(AnantTestCase):
 
 		task = self.make_task()
 		# a task made before Anant: no stage and no team, only ERPNext's Assigned To
-		old = frappe.get_doc(
-			{"doctype": "Task", "subject": "Made before Anant", "status": "Working"}
-		).insert()
+		old = self.legacy_task(subject="Made before Anant", status="Working")
 		frappe.db.set_value(
 			"Task", old.name, {"anant_stage": None, "_assign": f'["{u("helper")}"]'}, update_modified=False
 		)
@@ -679,14 +713,14 @@ class TestTeamFromAssignment(AnantTestCase):
 	def test_assigning_someone_puts_them_on_the_team(self):
 		from frappe.desk.form.assign_to import add
 
-		task = frappe.get_doc({"doctype": "Task", "subject": "Assigned later"}).insert()
+		task = self.legacy_task(subject="Assigned later")
 		self.assertFalse(task.anant_team)
 		add({"doctype": "Task", "name": task.name, "assign_to": [u("owner")]})
 		add({"doctype": "Task", "name": task.name, "assign_to": [u("helper")]})
 		task.reload()
 		self.assertEqual(
 			[(m.user, m.member_role) for m in task.anant_team],
-			[(u("owner"), "Owner"), (u("helper"), "Helper")],
+			[(u("owner"), "Owner"), (u("helper"), "Contributor")],
 		)
 		frappe.set_user(u("owner"))
 		from anant.api.task import panel
@@ -993,3 +1027,347 @@ class TestCompanyIsolation(AnantTestCase):
 		self.assertRaises(frappe.PermissionError, home.team_board, tasks["b"].project)
 		frappe.set_user(u("pm2"))
 		self.assertRaises(frappe.PermissionError, reviews.decide, reviews.open_round(b), "Approved", "")
+
+
+# ================================================================ Part A: rules
+
+
+class TestAmendmentAndRework(AnantTestCase):
+	def _submitted(self):
+		task = self.make_task()
+		task = self.act("owner", task, "Start")
+		return self.act("owner", task, "Submit for Review", notes="Done")
+
+	def test_reason_required_everywhere_and_saved_on_task(self):
+		from anant.api import task as task_api
+
+		field = reviews._remarks_field()
+		task = self._submitted()
+		frappe.set_user(u("pm"))
+		# Anant's own button
+		self.assertRaises(frappe.ValidationError, task_api.move, task.name, "Send Back", "")
+		# ERPNext's own Actions menu, with no remarks filled in
+		self.assertRaises(frappe.ValidationError, self.act, "pm", task, "Send Back")
+		frappe.set_user(u("pm"))
+		task_api.move(task.name, "Send Back", "Joints not sealed")
+		frappe.set_user("Administrator")
+		task.reload()
+		self.assertEqual(task.anant_stage, "Changes needed")
+		self.assertEqual(task.get(field), "Joints not sealed")
+		rnd = frappe.get_all(
+			"Anant Review Round", filters={"task": task.name}, fields=["status", "decision_notes"]
+		)[0]
+		self.assertEqual((rnd.status, rnd.decision_notes), ("Sent back", "Joints not sealed"))
+		# resubmitting clears the remarks, so the next send back needs a new reason
+		task = self.act("owner", task, "Resubmit", notes="Sealed")
+		self.assertFalse(task.get(field))
+		# native action works once the remarks are filled in and saved
+		frappe.db.set_value("Task", task.name, field, "Photos missing")
+		task = self.act("pm", task, "Send Back")
+		self.assertEqual(task.anant_stage, "Changes needed")
+		self.assertEqual(
+			frappe.db.get_value(
+				"Anant Review Round", {"task": task.name, "round_no": 2}, "decision_notes"
+			),
+			"Photos missing",
+		)
+
+	def test_rework_count_counts_each_amendment_once(self):
+		task = self._submitted()
+		frappe.set_user(u("pm"))
+		reviews.decide(reviews.open_round(task.name), "Sent back", "Fix one")
+		frappe.set_user("Administrator")
+		self.assertEqual(frappe.db.get_value("Task", task.name, "anant_rework_count"), 1)
+		task.reload()
+		task = self.act("owner", task, "Resubmit")
+		frappe.set_user(u("pm"))
+		reviews.decide(reviews.open_round(task.name), "Sent back", "Fix two")
+		frappe.set_user("Administrator")
+		task.reload()
+		task = self.act("owner", task, "Resubmit")
+		frappe.set_user(u("pm"))
+		reviews.decide(reviews.open_round(task.name), "Approved", "")
+		frappe.set_user("Administrator")
+		self.assertEqual(frappe.db.get_value("Task", task.name, "anant_rework_count"), 2)
+		self.assertEqual(frappe.db.get_value("Task", task.name, "anant_review_round"), 3)
+
+	def test_backfill_patch_counts_old_rounds(self):
+		from anant.patches.v2_0 import sync_rework_counts
+
+		task = self._submitted()
+		frappe.db.set_value("Anant Review Round", reviews.open_round(task.name), "status", "Sent back")
+		frappe.db.set_value("Task", task.name, "anant_rework_count", 0)
+		sync_rework_counts.execute()
+		self.assertEqual(frappe.db.get_value("Task", task.name, "anant_rework_count"), 1)
+
+
+class TestRenames(AnantTestCase):
+	def test_helper_rows_become_contributors(self):
+		from anant.patches.v2_0 import rename_helper_to_contributor
+
+		task = self.make_task(helpers=["helper"])
+		frappe.db.set_value(
+			"Anant Task Member", {"parent": task.name, "user": u("helper")}, "member_role", "Helper"
+		)
+		rename_helper_to_contributor.execute()
+		self.assertEqual(
+			frappe.db.get_value("Anant Task Member", {"parent": task.name, "user": u("helper")}, "member_role"),
+			"Contributor",
+		)
+		meta = frappe.get_meta("Task")
+		self.assertEqual(meta.get_field("anant_team_tab").label, "Users")
+		self.assertEqual(frappe.get_meta("Anant Settings").get_field("enable_collaboration").label, "Collaboration")
+
+	def test_collaboration_is_logged_as_collaboration(self):
+		task = self.make_task()
+		frappe.set_user(u("owner"))
+		requests.ask_for_help(task.name, u("helper"), "Cable pull", 10)
+		frappe.set_user("Administrator")
+		self.assertTrue(frappe.db.exists("Anant Activity", {"task": task.name, "activity_type": "Collaboration"}))
+
+
+class TestTaskOwnerRequired(AnantTestCase):
+	def test_create_needs_owner(self):
+		self.assertRaises(
+			frappe.ValidationError,
+			frappe.get_doc({"doctype": "Task", "subject": "No owner"}).insert,
+		)
+		# templates are exempt
+		frappe.get_doc({"doctype": "Task", "subject": "Template", "is_template": 1}).insert()
+
+	def test_old_task_without_owner_cannot_start(self):
+		task = self.legacy_task(subject="Old one")
+		self.assertRaises(frappe.ValidationError, self.act, "pm", task, "Start")
+		task.reload()
+		task.append("anant_team", {"user": u("owner"), "member_role": "Owner", "share": 100})
+		task.save()
+		task = self.act("owner", task, "Start")
+		self.assertEqual(task.anant_stage, "In progress")
+
+
+# ================================================================ Part B: platform
+
+
+def _company_settings(company, **values):
+	frappe.set_user("Administrator")
+	if frappe.db.exists("Anant Company Settings", company):
+		doc = frappe.get_doc("Anant Company Settings", company)
+	else:
+		doc = frappe.get_doc({"doctype": "Anant Company Settings", "company": company})
+	doc.update(values)
+	doc.save() if not doc.is_new() else doc.insert()
+	frappe.clear_document_cache("Anant Company Settings", company)
+	return doc
+
+
+class TestCheckOutcomes(AnantTestCase):
+	def test_postpone_keeps_blocking_and_waive_clears(self):
+		task = self.make_task()
+		check = checks.plan_check(task, "Test panel check")
+		checks.open_check(check, u("qi"))
+		frappe.set_user(u("qi"))
+		self.assertRaises(frappe.ValidationError, checks.postpone, check.doctype, check.name, add_days(today(), 2), "")
+		checks.postpone(check.doctype, check.name, add_days(today(), 2), "Rain")
+		frappe.set_user("Administrator")
+		self.assertEqual(frappe.db.get_value(check.doctype, check.name, "status"), "Postponed")
+		self.assertIn(check.name, checks.blocking_checks(task.name))
+		# the inspector cannot waive; someone on the task cannot either
+		frappe.set_user(u("qi"))
+		self.assertRaises(frappe.PermissionError, checks.waive, check.doctype, check.name, "Not needed")
+		frappe.set_user(u("pm"))
+		self.assertRaises(frappe.ValidationError, checks.waive, check.doctype, check.name, "")
+		checks.waive(check.doctype, check.name, "Covered by the supplier test")
+		frappe.set_user("Administrator")
+		self.assertEqual(frappe.db.get_value(check.doctype, check.name, "status"), "Waived")
+		self.assertNotIn(check.name, checks.blocking_checks(task.name))
+
+	def test_blind_audit_hides_the_inspector_from_the_team(self):
+		from anant.api import task as task_api
+
+		company = _company()
+		if not company:
+			self.skipTest("needs a company")
+		_company_settings(company, hide_inspector_from_team=1)
+		try:
+			task = self.make_task()
+			task.company = company
+			task.save()
+			check = checks.plan_check(task, "Test panel check")
+			checks.open_check(check, u("qi"))
+			frappe.set_user(u("owner"))
+			row = task_api.panel(task.name)["checks"][0]
+			self.assertIsNone(row.inspector)
+			self.assertEqual(row.inspector_name, "Assigned inspector")
+			frappe.set_user(u("pm"))
+			self.assertEqual(task_api.panel(task.name)["checks"][0].inspector, u("qi"))
+		finally:
+			_company_settings(company, hide_inspector_from_team=0)
+
+	def test_certificates_are_installed(self):
+		for name in ("Anant Quality Certificate", "Anant Safety Certificate"):
+			self.assertTrue(frappe.db.exists("Print Format", name))
+
+
+class TestDelegation(AnantTestCase):
+	def tearDown(self):
+		super().tearDown()
+		frappe.db.delete("Anant Delegation", {"from_user": u("pm")})
+		from anant.services.duties import clear_delegation_cache
+
+		clear_delegation_cache()
+		frappe.flags.anant_acting_for = None
+
+	def _delegate(self):
+		frappe.set_user(u("pm"))
+		from anant.api.task import set_delegation
+
+		set_delegation(u("so"), add_days(today(), -1), add_days(today(), 3), "Leave")
+		from anant.services.duties import clear_delegation_cache
+
+		clear_delegation_cache()
+		frappe.set_user("Administrator")
+
+	def test_delegate_decides_and_log_says_so(self):
+		from anant.services.duties import has_duty
+
+		self.assertFalse(has_duty(DUTY_DECIDE, u("so")))
+		self._delegate()
+		self.assertTrue(has_duty(DUTY_DECIDE, u("so")))
+		task = self.make_task()
+		task = self.act("owner", task, "Start")
+		task = self.act("owner", task, "Submit for Review")
+		frappe.set_user(u("so"))
+		rows = [r for r in reviews.queue() if r.task == task.name]
+		self.assertEqual(rows[0].acting_for, u("pm"))
+		reviews.decide(rows[0].name, "Sent back", "Covering for the PM")
+		frappe.set_user("Administrator")
+		self.assertTrue(
+			frappe.db.exists(
+				"Anant Activity", {"task": task.name, "user": u("so"), "summary": ["like", "%acting for%"]}
+			)
+		)
+
+	def test_delegate_cannot_act_on_the_absent_persons_task(self):
+		self._delegate()
+		task = self.make_task(helpers=["pm"])
+		task = self.act("owner", task, "Start")
+		task = self.act("owner", task, "Submit for Review")
+		frappe.set_user(u("so"))
+		self.assertNotIn(task.name, [r.task for r in reviews.queue()])
+		self.assertRaises(frappe.PermissionError, reviews.decide, reviews.open_round(task.name), "Approved", "")
+
+	def test_no_self_delegation_or_overlap(self):
+		frappe.set_user(u("pm"))
+		from anant.api.task import set_delegation
+
+		self.assertRaises(frappe.ValidationError, set_delegation, u("pm"), today(), today())
+		set_delegation(u("so"), today(), add_days(today(), 2))
+		self.assertRaises(frappe.ValidationError, set_delegation, u("reviewer"), add_days(today(), 1), add_days(today(), 4))
+
+
+class TestSla(AnantTestCase):
+	def test_aging_and_one_alert_per_item(self):
+		from anant.services import sla
+
+		task = self.make_task()
+		task = self.act("owner", task, "Start")
+		task = self.act("owner", task, "Submit for Review")
+		rnd = reviews.open_round(task.name)
+		frappe.db.set_value("Anant Review Round", rnd, "submitted_on", frappe.utils.add_to_date(None, hours=-30))
+		frappe.set_user(u("pm"))
+		row = next(r for r in reviews.queue() if r.name == rnd)
+		self.assertEqual(row.sla_breached, 1)
+		self.assertGreaterEqual(row.age_hours, 29)
+		frappe.set_user("Administrator")
+		sla.check_breaches()
+		self.assertEqual(
+			frappe.db.count("Anant Activity", {"activity_type": "Escalation", "reference_name": rnd}), 1
+		)
+		sla.check_breaches()
+		self.assertEqual(
+			frappe.db.count("Anant Activity", {"activity_type": "Escalation", "reference_name": rnd}), 1
+		)
+
+
+class TestDependencies(AnantTestCase):
+	def test_blocked_until_predecessor_done(self):
+		from anant.api import home
+
+		company = _company()
+		if not company:
+			self.skipTest("needs a company")
+		_company_settings(company, block_start_on_dependencies=1)
+		try:
+			first = self.make_task()
+			first.company = company
+			first.save()
+			second = self.make_task()
+			second.company = company
+			second.append("depends_on", {"task": first.name})
+			second.save()
+			frappe.set_user(u("owner"))
+			row = next(t for t in home.my_work()["by_stage"]["Not started"] if t.name == second.name)
+			self.assertEqual([b["task"] for b in row.blocked_by], [first.name])
+			self.assertRaises(frappe.ValidationError, self.act, "owner", second, "Start")
+			frappe.db.set_value("Task", first.name, {"anant_stage": "Done", "status": "Completed"})
+			second = self.act("owner", second, "Start")
+			self.assertEqual(second.anant_stage, "In progress")
+		finally:
+			_company_settings(company, block_start_on_dependencies=0)
+
+
+class TestBulkAndReports(AnantTestCase):
+	def test_bulk_actions_report_each_task(self):
+		from anant.api import task as task_api
+
+		legacy = self.legacy_task(subject="No owner yet")
+		normal = self.make_task()
+		frappe.set_user(u("owner"))
+		self.assertRaises(frappe.PermissionError, task_api.bulk_assign_owner, [normal.name], u("helper"))
+		frappe.set_user(u("pm"))
+		out = task_api.bulk_assign_owner([legacy.name, normal.name, "NO-SUCH-TASK"], u("helper"))
+		self.assertEqual(sorted(out["succeeded"]), sorted([legacy.name, normal.name]))
+		self.assertEqual([f["task"] for f in out["failed"]], ["NO-SUCH-TASK"])
+		frappe.set_user("Administrator")
+		for name in (legacy.name, normal.name):
+			self.assertEqual(
+				frappe.db.get_value("Anant Task Member", {"parent": name, "member_role": "Owner"}, "user"),
+				u("helper"),
+			)
+		frappe.set_user(u("pm"))
+		self.assertIn("Test panel check", [t.name for t in task_api.check_templates()])
+		out = task_api.bulk_add_check([normal.name], "Test panel check")
+		self.assertEqual(out["succeeded"], [normal.name])
+		self.assertRaises(frappe.ValidationError, task_api.bulk_move, [normal.name], "Changes needed", "")
+		out = task_api.bulk_move([normal.name, legacy.name], "In progress")
+		self.assertEqual(len(out["succeeded"]) + len(out["failed"]), 2)
+
+	def test_reports_dates_and_first_pass_yield(self):
+		from anant.api import home
+
+		task = self.make_task()
+		task = self.act("owner", task, "Start")
+		task = self.act("owner", task, "Submit for Review")
+		frappe.set_user(u("pm"))
+		reviews.decide(reviews.open_round(task.name), "Approved", "")
+		data = home.reports()
+		self.assertIsNotNone(data["first_pass"]["percent"])
+		self.assertIn("cycle_time", data)
+		self.assertIn("failing_points", data)
+		self.assertEqual(home.reports(from_date=add_days(today(), 2))["total"], 0)
+
+
+class TestDrawer(AnantTestCase):
+	def test_drawer_detail_and_comment(self):
+		from anant.api import task as task_api
+
+		task = self.make_task()
+		frappe.set_user(u("owner"))
+		task_api.add_comment(task.name, "Cables <b>arrived</b>")
+		d = task_api.drawer_detail(task.name)
+		for key in ("subject", "rework_count", "amendment_remarks", "blocked_by", "comments", "attachments", "activity"):
+			self.assertIn(key, d)
+		self.assertEqual(d["comments"][0]["text"], "Cables <b>arrived</b>")
+		self.assertFalse(d["can_handover"])
+		frappe.set_user(u("pm"))
+		self.assertTrue(task_api.drawer_detail(task.name)["can_handover"])

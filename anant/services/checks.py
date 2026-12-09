@@ -14,13 +14,14 @@ How a check reaches an inspector (decided 8 Dec 2026):
 
 import frappe
 from frappe import _
-from frappe.utils import cint, now_datetime, today
+from frappe.utils import cint, getdate, now_datetime, today
 
 from anant.constants import (
 	CHECK_DOCTYPES,
 	DUTY_DECIDE,
 	DUTY_QUALITY,
 	DUTY_SAFETY,
+	DUTY_SETUP,
 	MANAGE_CHECK_DUTY,
 	OPEN_CHECK_STATUSES,
 )
@@ -40,7 +41,8 @@ from anant.services.team import share_read, task_owner, team_users
 FEATURE = {"Quality": "enable_quality_checks", "Safety": "enable_safety_checks"}
 DUTY = {"Quality": DUTY_QUALITY, "Safety": DUTY_SAFETY}
 ACTIVITY = {"Quality": "Quality check", "Safety": "Safety check"}
-CLOSED = ("Passed", "Re-checked", "Cancelled")
+CLOSED = ("Passed", "Re-checked", "Cancelled", "Waived")
+RECORDABLE = ("Open", "Postponed")
 
 
 def can_manage(kind: str, user: str | None = None) -> bool:
@@ -194,6 +196,7 @@ def open_check(check, inspector: str | None = None):
 	copy_points(check)
 	check.status = "Open"
 	check.due_date = check.due_date or today()
+	check.opened_on = check.get("opened_on") or now_datetime()
 	task = frappe.get_doc("Task", check.task)
 	check.inspector = inspector or check.inspector or pick_inspector(check, task)
 	check.save(ignore_permissions=True)
@@ -264,7 +267,7 @@ def assign(check, user: str):
 def reassign(doctype: str, name: str, inspector: str, due_date: str | None = None):
 	require_manage(kind_of(doctype))
 	check, task = _load(doctype, name, lock=True)
-	if check.status not in ("Planned", "Open"):
+	if check.status not in ("Planned", "Open", "Postponed"):
 		frappe.throw(_("This check is already finished."))
 	if inspector not in inspector_candidates(check, task):
 		frappe.throw(_("{0} cannot carry out this check.").format(full_name(inspector)))
@@ -355,9 +358,11 @@ def save_readings(
 	doctype: str, name: str, readings: list[dict], notes: str | None = None, finish: bool = False
 ):
 	check, task = _load(doctype, name, lock=True)
-	if check.status != "Open":
+	if check.status not in RECORDABLE:
 		frappe.throw(_("Only open checks can be recorded."))
 	_can_record(check)
+	if check.status == "Postponed":
+		check.status = "Open"
 	not_on_own_task(task, "check")
 	by_idx = {cint(r.get("idx")): r for r in readings or []}
 	for row in check.readings:
@@ -521,6 +526,77 @@ def stop_work(name: str, reason: str):
 	return check
 
 
+def postpone(doctype: str, name: str, until: str, reason: str):
+	"""The inspector or the manager moves an open check to a later date. It still has to be done
+	(or waived) before the task is done."""
+	check, task = _load(doctype, name, lock=True)
+	if check.status not in RECORDABLE:
+		frappe.throw(_("Only an open check can be postponed."))
+	if not (can_record(check) or can_manage(kind_of(doctype))):
+		frappe.throw(_("Only the assigned person or the manager can postpone this check."), frappe.PermissionError)
+	not_on_own_task(task, "postpone a check on")
+	if not (reason or "").strip():
+		frappe.throw(_("Say why the check is postponed."))
+	if not until or getdate(until) <= getdate(today()):
+		frappe.throw(_("Pick a date after today."))
+	check.status = "Postponed"
+	check.postponed_until = until
+	check.postpone_reason = reason
+	check.due_date = until
+	check.save(ignore_permissions=True)
+	kind = kind_of(doctype)
+	activity.log(
+		task, ACTIVITY[kind], _("{0} postponed to {1}: {2}").format(check.template, until, reason), reference=check
+	)
+	activity.notify(deciders_for(task) + [check.inspector], _("Check postponed on {0}").format(task.subject), doc=check, message=reason)
+	return check
+
+
+def waive(doctype: str, name: str, reason: str):
+	"""A project manager or the quality / safety manager decides a check is not needed. Never on
+	their own task. A waived check no longer stops the task from being done."""
+	kind = kind_of(doctype)
+	require_manage(kind)
+	check, task = _load(doctype, name, lock=True)
+	if check.status in CLOSED:
+		frappe.throw(_("This check is already closed."))
+	not_on_own_task(task, "waive a check on")
+	if not (reason or "").strip():
+		frappe.throw(_("Say why the check is waived."))
+	check.status = "Waived"
+	check.waived_by = frappe.session.user
+	check.waived_on = now_datetime()
+	check.waiver_reason = reason
+	check.save(ignore_permissions=True)
+	_close_assignment(check)
+	activity.log(task, ACTIVITY[kind], _("{0} waived: {1}").format(check.template, reason), reference=check)
+	activity.notify(
+		team_users(task) + deciders_for(task) + [check.inspector],
+		_("{0} check on {1} waived").format(_(kind), task.subject),
+		doc=check,
+		message=reason,
+	)
+	return check
+
+
+def hide_inspector(task, user: str | None = None) -> bool:
+	"""Blind audit: the task's users do not see who checks their work, when the company says so."""
+	from anant.services.settings import company_settings
+
+	user = user or frappe.session.user
+	cs = company_settings(task.get("company"))
+	if not (cs and cs.get("hide_inspector_from_team")):
+		return False
+	if user == "Administrator":
+		return False
+	return not (
+		has_duty(DUTY_DECIDE, user)
+		or has_duty(MANAGE_CHECK_DUTY["Quality"], user)
+		or has_duty(MANAGE_CHECK_DUTY["Safety"], user)
+		or has_duty(DUTY_SETUP, user)
+	)
+
+
 def stopping_check(task_name: str) -> str | None:
 	"""Name of the safety check that stops work on this task, if any."""
 	if not task_name:
@@ -561,7 +637,7 @@ def on_check_validate(doc, method=None):
 		)
 		if doc.inspector in team:
 			frappe.throw(
-				_("{0} is on this task's team and cannot check it.").format(full_name(doc.inspector))
+				_("{0} is one of this task's users and cannot check it.").format(full_name(doc.inspector))
 			)
 	if doc.template:
 		tpl_kind = frappe.db.get_value("Anant Check Template", doc.template, "check_type")
@@ -579,7 +655,7 @@ def inspector_list(
 	limited to the projects and companies the user may see."""
 	user = user or frappe.session.user
 	doctype = CHECK_DOCTYPES[kind]
-	filters = {"status": "Open"}
+	filters = {"status": ["in", list(RECORDABLE)]}
 	if not include_all:
 		filters["inspector"] = user
 	fields = [
@@ -592,6 +668,10 @@ def inspector_list(
 		"inspector",
 		"due_date",
 		"recheck_of",
+		"company",
+		"opened_on",
+		"creation",
+		"postponed_until",
 	]
 	if kind == "Safety":
 		fields += ["stop_work"]
@@ -601,11 +681,11 @@ def inspector_list(
 	recent = _visible_rows(user, 
 		doctype,
 		filters={
-			"status": ["in", ["Passed", "Failed", "Re-checked"]],
+			"status": ["in", ["Passed", "Failed", "Re-checked", "Waived"]],
 			**({} if include_all else {"inspector": user}),
 		},
 		fields=fields + ["checked_on", "quality_action"],
-		order_by="checked_on desc",
+		order_by="modified desc",
 		limit=20,
 	)
 	actions = _visible_rows(user, 

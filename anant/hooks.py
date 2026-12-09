@@ -1,7 +1,7 @@
 app_name = "anant"
 app_title = "Anant"
 app_publisher = "Techo ERP"
-app_description = "Task teams, reviews, quality and safety checks, deadline extensions, hand overs and help requests on top of ERPNext Projects"
+app_description = "Task teams, reviews, quality and safety checks, deadline extensions, hand overs and collaboration on top of ERPNext Projects"
 app_email = "info@techo.net.in"
 app_license = "mit"
 
@@ -91,3 +91,9 @@ doc_events = {
 ignore_links_on_delete = ["Anant Activity"]
 
 # Performance points (EPS) will plug in later by reading the Anant Activity log.
+
+# Scheduled jobs: service-level alerts every hour, the optional morning summary each day.
+scheduler_events = {
+	"hourly": ["anant.services.sla.check_breaches"],
+	"daily": ["anant.services.sla.send_morning_digest"],
+}

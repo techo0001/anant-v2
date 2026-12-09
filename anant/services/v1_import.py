@@ -108,7 +108,7 @@ HELP_STATUS = {
 	"Declined": "Declined",
 	"Rejected": "Declined",
 }
-JOINED_VIA = {"Handover": "Hand over", "Collaboration": "Help request"}
+JOINED_VIA = {"Handover": "Hand over", "Collaboration": "Collaboration"}
 
 
 # ---------------------------------------------------------------- entry points
@@ -422,7 +422,7 @@ class Importer:
 	# ---- task teams
 
 	def teams(self):
-		sec = self.section("teams", "Task teams")
+		sec = self.section("teams", "Task users")
 		rows = [r for r in self.rows("team", "parent asc, idx asc") if r.get("parenttype") == "Task"]
 		by_task = {}
 		for r in rows:
@@ -465,7 +465,7 @@ class Importer:
 						"idx": idx,
 						"user": user,
 						"full_name": frappe.utils.get_fullname(user),
-						"member_role": "Owner" if user == owner else "Helper",
+						"member_role": "Owner" if user == owner else "Contributor",
 						"share": 100 if user == owner else 0,
 						"joined_on": getdate(m.creation) if m.get("creation") else getdate(),
 						"joined_via": JOINED_VIA.get(m.get("source"), "Assigned"),
@@ -754,10 +754,10 @@ class Importer:
 	# ---- asking for help
 
 	def collaboration(self):
-		sec = self.section("help", "Help requests")
+		sec = self.section("help", "Collaboration requests")
 		source = TABLES["collaboration"]
 		for row in self.rows("collaboration"):
-			if self.seen(sec, source, row.name) or not self.known_task(sec, row, "Help request"):
+			if self.seen(sec, source, row.name) or not self.known_task(sec, row, "Collaboration"):
 				continue
 			status = HELP_STATUS.get(row.status, "Withdrawn")
 			if status == "Waiting for answer":
@@ -894,7 +894,7 @@ def _activity_type(event: str) -> str:
 		(("extension", "timeline", "deadline"), "Deadline extension"),
 		(("handover", "hand over", "nominat"), "Hand over"),
 		(("exit", "leave"), "Leave task"),
-		(("collab", "help", "invite"), "Help request"),
+		(("collab", "help", "invite"), "Collaboration"),
 		(("owner", "co-owner", "member", "user", "assign"), "Team change"),
 	):
 		if any(w in e for w in words):

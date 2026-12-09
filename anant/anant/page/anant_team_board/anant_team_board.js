@@ -9,15 +9,23 @@ anant.ui.register("anant-team-board", __("Team Board"), (page) => {
 		fieldtype: "Link", fieldname: "person", label: __("Person"), options: "User",
 		change: () => { filters.person = person.get_value() || null; render(); },
 	});
-	page.set_primary_action(__("New task"), () => frappe.new_doc("Task", filters.project ? { project: filters.project } : {}), "add");
+	page.set_primary_action(__("New task"), () => quick_create(), "add");
 	page.add_inner_button(__("Open as Kanban"), () => frappe.set_route("List", "Task", "Kanban", "Anant Stages"));
 	if (anant.feature("enable_collaboration")) {
-		page.add_inner_button(__("Ask for help"), () => anant.dialogs.ask_for_help(null).then(() => render()));
+		page.add_inner_button(__("Request collaboration"), () => anant.dialogs.ask_for_help(null).then(() => render()));
 	}
+
+	if (anant.has_duty("DECIDE")) page.add_inner_button(__("Out of office"), () => anant.dialogs.out_of_office().then(() => render()));
+
+	// Selected task names for the bulk bar. Kept across stage tabs and searches, cleared on reload.
+	const selected = new Set();
+	const row_opts = (extra = {}) => ({ owner: true, actions: true, help: true, handover: true, select: true, selected, ...extra });
 
 	const render = () =>
 		anant.ui.load(page, "home.team_board", filters, (d) => {
+			selected.clear();
 			page.$body.html(`
+				${anant.ui.delegation_banner(d.delegation)}
 				${anant.ui.cards([
 					{ label: __("Open tasks"), value: d.counts.open },
 					{ label: __("Late"), value: d.counts.overdue, tone: d.counts.overdue ? "late" : "" },
@@ -26,17 +34,24 @@ anant.ui.register("anant-team-board", __("Team Board"), (page) => {
 				])}
 				<div class="anant-grid-2">
 					<div class="anant-col-main">${anant.ui.section(__("Team's tasks"), '<div class="anant-stage-tabs"></div>')}
-					${anant.ui.section(__("Late work"), anant.ui.scroll(anant.ui.task_rows(d.overdue, { owner: true, actions: true, help: true, empty: __("Nothing is late.") })))}</div>
+					${anant.ui.section(__("Late work"), anant.ui.scroll(anant.ui.task_rows(d.overdue, row_opts({ empty: __("Nothing is late.") }))))}</div>
 					<div class="anant-col-side">
 						${anant.ui.section(__("Decisions waiting"), anant.ui.scroll(decisions(d.decisions, d.approvals)),
 							`<a class="btn btn-xs btn-default" href="/app/anant-approvals">${__("All approvals")}</a>`)}
 						${anant.ui.section(__("Workload"), anant.ui.scroll(workload(d.workload)))}
 					</div>
 				</div>`);
-			anant.ui.stage_tabs(page.$body.find(".anant-stage-tabs"), d.by_stage, (rows) =>
-				anant.ui.task_rows(rows, { owner: true, actions: true, help: true })
-			);
+			anant.ui.stage_tabs(page.$body.find(".anant-stage-tabs"), d.by_stage, (rows) => anant.ui.task_rows(rows, row_opts()));
 			anant.ui.bind_task_actions(page.$body, () => render());
+			anant.ui.bind_delegation(page.$body, render);
+			page.$body.on("change", "[data-select-task]", function () {
+				const name = String($(this).data("select-task"));
+				if (this.checked) selected.add(name);
+				else selected.delete(name);
+				page.$body.find(`[data-select-task="${CSS.escape(name)}"]`).prop("checked", this.checked);
+				bulk_bar();
+			});
+			bulk_bar();
 			page.$body.find("[data-decide]").on("click", function () {
 				anant.dialogs.decide($(this).data("decide")).then(render);
 			});
@@ -45,20 +60,22 @@ anant.ui.register("anant-team-board", __("Team Board"), (page) => {
 	const decisions = (rounds, approvals) => {
 		const items = rounds
 			.map((r) => `<div class="anant-item"><div class="anant-item-main">
-				<div class="anant-item-title">${__("Decide review: {0}", [anant.esc(r.task_subject)])}</div>
-				<div class="anant-item-meta">${__("{0} recommended {1}", [anant.esc(r.reviewer_name), __(r.recommendation)])}</div></div>
+				<div class="anant-item-title">${__("Decide review: {0}", [anant.ui.task_link(r.task, r.task_subject)])}</div>
+				<div class="anant-item-meta">${__("{0} recommended {1}", [anant.esc(r.reviewer_name), __(r.recommendation)])}
+				${anant.ui.age_pill(r)} ${anant.ui.acting(r)}</div></div>
 				<div class="anant-item-actions"><button class="btn btn-xs btn-primary" data-decide="${r.name}">${__("Decide")}</button></div></div>`)
 			.concat(
 				approvals.filter((a) => a.actionable).slice(0, 5).map((a) => `<div class="anant-item"><div class="anant-item-main">
 				<div class="anant-item-title">${anant.esc(kind_label(a))}</div>
-				<div class="anant-item-meta">${anant.esc(a.from_name || "")} · ${anant.esc(a.task_subject || "")}</div></div>
+				<div class="anant-item-meta">${anant.esc(a.from_name || "")} · ${anant.esc(a.task_subject || "")}
+				${anant.ui.age_pill(a)} ${anant.ui.acting(a)}</div></div>
 				<div class="anant-item-actions"><a class="btn btn-xs btn-default" href="/app/anant-approvals">${__("Open")}</a></div></div>`)
 			);
 		return items.length ? items.join("") : anant.ui.empty(__("Nothing is waiting for a decision."));
 	};
 	const kind_label = (a) =>
 		({ extension: __("More time: {0} days", [a.extra_days || 0]), handover: __("Hand over"), leave: __("Leaving a task"),
-			help: __("Help request to approve") })[a.kind] || a.kind;
+			help: __("Collaboration request to approve") })[a.kind] || a.kind;
 
 	const workload = (rows) =>
 		rows.length
@@ -69,5 +86,130 @@ anant.ui.register("anant-team-board", __("Team Board"), (page) => {
 					<div class="anant-row-due ${w.overdue ? "is-late" : ""}">${w.overdue ? __("{0} late", [w.overdue]) : ""}</div></div>`)
 					.join("")}</div>`
 			: anant.ui.empty(__("No open work."));
+
+	// Floating bar for the selected tasks: assign an owner, add a check, or move them to a stage.
+	const bulk_bar = () => {
+		$(".anant-bulk-bar").remove();
+		if (!selected.size || frappe.get_route_str() !== "anant-team-board") return;
+		const $bar = $(`<div class="anant-bulk-bar" role="region" aria-label="${__("Bulk actions")}">
+			<span class="anant-bulk-count">${selected.size === 1 ? __("1 task selected") : __("{0} tasks selected", [selected.size])}</span>
+			<button class="btn btn-sm btn-default" data-bulk="owner">${__("Assign owner")}</button>
+			<button class="btn btn-sm btn-default" data-bulk="check">${__("Add check")}</button>
+			<button class="btn btn-sm btn-default" data-bulk="move">${__("Move to stage")}</button>
+			<button class="btn btn-sm btn-link" data-bulk="clear">${__("Clear")}</button></div>`).appendTo(page.main);
+		$bar.on("click", "[data-bulk]", function () {
+			const kind = $(this).data("bulk");
+			const tasks = [...selected];
+			if (kind === "clear") {
+				selected.clear();
+				page.$body.find("[data-select-task]").prop("checked", false);
+				return bulk_bar();
+			}
+			if (kind === "owner")
+				return frappe.prompt(
+					[{ fieldtype: "Link", fieldname: "owner", label: __("New Task Owner"), options: "User", reqd: 1,
+						get_query: () => ({ filters: { enabled: 1, user_type: "System User" } }) }],
+					(v) => anant.call("task.bulk_assign_owner", { tasks, owner: v.owner }).then(bulk_done),
+					__("Assign owner to {0} tasks", [tasks.length]), __("Assign")
+				);
+			if (kind === "check")
+				return anant.get("task.check_templates").then((templates) => {
+					if (!templates.length) return frappe.msgprint(__("There are no check templates you can add. Add one in Anant Setup."));
+					frappe.prompt(
+						[{ fieldtype: "Select", fieldname: "template", label: __("Check"), reqd: 1,
+							options: templates.map((t) => ({ value: t.name, label: `${__(t.check_type)}: ${t.name}` })) }],
+						(v) => anant.call("task.bulk_add_check", { tasks, template: v.template }).then(bulk_done),
+						__("Add a check to {0} tasks", [tasks.length]), __("Add")
+					);
+				});
+			if (kind === "move") {
+				const d = new frappe.ui.Dialog({
+					title: __("Move {0} tasks", [tasks.length]),
+					fields: [
+						{ fieldtype: "Select", fieldname: "stage", label: __("Stage"), reqd: 1,
+							options: anant.STAGES.map((s) => ({ value: s.key, label: __(s.key) })) },
+						{ fieldtype: "Small Text", fieldname: "notes", label: __("Reason for amendment"),
+							depends_on: "eval:doc.stage=='Changes needed'", mandatory_depends_on: "eval:doc.stage=='Changes needed'",
+							description: __("Written to the Amendment Remarks of every task sent back.") },
+					],
+					primary_action_label: __("Move"),
+					primary_action(v) {
+						anant.call("task.bulk_move", { tasks, stage: v.stage, notes: v.notes }, d.get_primary_btn()).then((r) => {
+							d.hide();
+							bulk_done(r);
+						});
+					},
+				});
+				d.show();
+			}
+		});
+	};
+	const bulk_done = (r) => {
+		const ok = (r && r.succeeded) || [];
+		const failed = (r && r.failed) || [];
+		if (failed.length) {
+			frappe.msgprint({
+				title: __("{0} done, {1} not done", [ok.length, failed.length]),
+				indicator: "orange",
+				message: `<ul>${failed.map((f) => `<li><b>${anant.esc(f.task)}</b>: ${anant.esc(f.error)}</li>`).join("")}</ul>`,
+			});
+		} else {
+			frappe.show_alert({ message: __("{0} tasks updated", [ok.length]), indicator: "green" });
+		}
+		render();
+	};
+	$(document).on("page-change", () => {
+		if (frappe.get_route_str() !== "anant-team-board") $(".anant-bulk-bar").remove();
+	});
+
+	// Quick create: the fields a task needs to start, Task Owner included. "Full form" opens ERPNext's own.
+	const quick_create = () => {
+		const d = new frappe.ui.Dialog({
+			title: __("New task"),
+			fields: [
+				{ fieldtype: "Data", fieldname: "subject", label: __("Subject"), reqd: 1 },
+				{ fieldtype: "Link", fieldname: "project", label: __("Project"), options: "Project", default: filters.project },
+				{ fieldtype: "Link", fieldname: "owner", label: __("Task Owner"), options: "User", reqd: 1,
+					get_query: () => ({ filters: { enabled: 1, user_type: "System User" } }) },
+				{ fieldtype: "Column Break" },
+				{ fieldtype: "Date", fieldname: "exp_end_date", label: __("Due") },
+				{ fieldtype: "Select", fieldname: "priority", label: __("Priority"), options: ["Low", "Medium", "High", "Urgent"], default: "Medium" },
+				{ fieldtype: "Section Break" },
+				{ fieldtype: "Text Editor", fieldname: "description", label: __("Description") },
+			],
+			size: "large",
+			primary_action_label: __("Create"),
+			primary_action(v) {
+				const doc = {
+					doctype: "Task",
+					subject: v.subject,
+					project: v.project,
+					exp_end_date: v.exp_end_date,
+					priority: v.priority,
+					description: v.description,
+					anant_team: [{ user: v.owner, member_role: "Owner", share: 100 }],
+				};
+				const $b = d.get_primary_btn().prop("disabled", true);
+				frappe.call({
+					method: "frappe.client.insert",
+					args: { doc },
+					callback: (r) => {
+						if (!r || !r.message) return;
+						d.hide();
+						frappe.show_alert({ message: __("Task {0} created", [r.message.name]), indicator: "green" });
+						render();
+					},
+					always: () => $b.prop("disabled", false),
+				});
+			},
+			secondary_action_label: __("Full form"),
+			secondary_action() {
+				const v = d.get_values(true) || {};
+				d.hide();
+				frappe.new_doc("Task", { subject: v.subject, project: v.project, exp_end_date: v.exp_end_date, priority: v.priority });
+			},
+		});
+		d.show();
+	};
 	return render;
 });

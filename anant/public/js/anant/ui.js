@@ -80,8 +80,66 @@ anant.ui.avatar = (user, size = "small") => (user ? frappe.avatar(user, `avatar-
 anant.ui.date = (d) => (d ? frappe.datetime.str_to_user(String(d).slice(0, 10)) : "");
 anant.ui.ago = (d) => (d ? comment_when(d) : "");
 
+// A task title. A plain click opens the task drawer on the same screen; Ctrl/Cmd-click (or a
+// middle click) still opens ERPNext's own form in a new tab.
 anant.ui.task_link = (name, subject) =>
-	`<a href="/app/task/${encodeURIComponent(name)}" class="anant-task-link">${anant.esc(subject || name)}</a>`;
+	`<a href="/app/task/${encodeURIComponent(name)}" class="anant-task-link" data-anant-task="${anant.esc(name)}">${anant.esc(subject || name)}</a>`;
+
+// How long something has waited, amber when it is getting close and red over its service level.
+anant.ui.age_pill = (r) => {
+	if (r == null || r.age_hours == null) return "";
+	const h = Number(r.age_hours);
+	const label = h >= 48 ? __("Waiting {0}d", [Math.floor(h / 24)]) : __("Waiting {0}h", [h]);
+	const over = Number(r.sla_breached) === 1;
+	const near = !over && r.sla_hours && h >= r.sla_hours * 0.75;
+	return `<span class="anant-age ${over ? "is-over" : near ? "is-near" : ""}" title="${anant.esc(
+		__("Service level: {0} hours", [r.sla_hours || ""])
+	)}">${anant.esc(label)}${over ? " · " + __("Over service level") : ""}</span>`;
+};
+
+// "Acting as delegate for ..." when someone works on another person's queue while they are away.
+anant.ui.acting = (r) =>
+	r && r.acting_for ? `<span class="anant-acting">${__("Acting as delegate for {0}", [anant.esc(r.acting_for_name || r.acting_for)])}</span>` : "";
+
+// "You are away" and "You are acting for ..." notes at the top of a home screen.
+anant.ui.delegation_banner = (info) => {
+	if (!info) return "";
+	const parts = [];
+	(info.away || []).forEach((a) =>
+		parts.push(`<div class="anant-banner anant-delegation" role="status"><span>${__("Out of office {0} to {1}. {2} acts for you.", [
+			anant.esc(anant.ui.date(a.from_date)), anant.esc(anant.ui.date(a.to_date)), anant.esc(a.to_name || a.to_user)])}</span>
+			<button class="btn btn-xs btn-default" data-end-delegation="${anant.esc(a.name)}">${__("End now")}</button></div>`)
+	);
+	(info.acting_for || []).forEach((a) =>
+		parts.push(`<div class="anant-banner anant-delegation" role="status"><span class="anant-acting">${__("Acting as delegate for {0}", [
+			anant.esc(a.name || a.user)])}</span><span class="text-muted small">${__("Their reviews and approvals show in your queues, marked with their name.")}</span></div>`)
+	);
+	return parts.join("");
+};
+anant.ui.bind_delegation = ($el, refresh) =>
+	$el.find("[data-end-delegation]").on("click", function () {
+		const $b = $(this);
+		frappe.confirm(__("End your out of office now?"), () =>
+			anant.call("task.end_delegation", { name: $b.data("end-delegation") }, $b).then(() => refresh())
+		);
+	});
+
+anant.ui.rework_badge = (n) =>
+	Number(n) > 0 ? `<span class="anant-badge anant-badge-rework" title="${__("Times sent back for amendment")}">${__("Rework {0}", [cint(n)])}</span>` : "";
+
+anant.ui.blocked_badge = (blocked) => {
+	if (!blocked || !blocked.length) return "";
+	const names = blocked.map((b) => `${b.subject || b.task} (${b.task})`).join(", ");
+	return `<span class="anant-badge anant-badge-blocked" title="${anant.esc(__("Waiting for: {0}", [names]))}">${
+		blocked.length === 1 ? __("Blocked by 1 task") : __("Blocked by {0} tasks", [blocked.length])}</span>`;
+};
+
+// Printable certificate for a finished check (standard Print Format, so Print and PDF work as usual).
+anant.ui.certificate_url = (c) => {
+	const dt = c.doctype || (c.kind === "Safety" ? "Anant Safety Check" : "Anant Quality Check");
+	const format = dt === "Anant Safety Check" ? "Anant Safety Certificate" : "Anant Quality Certificate";
+	return `/printview?doctype=${encodeURIComponent(dt)}&name=${encodeURIComponent(c.name)}&format=${encodeURIComponent(format)}&trigger_print=1`;
+};
 
 anant.ui.empty = (text, action_html = "") => `<div class="anant-empty">
 	<div class="anant-empty-icon">${frappe.utils.icon("check", "lg")}</div>
@@ -159,7 +217,7 @@ anant.ui.page = (wrapper, title, opts = {}) => {
 
 // The step to show as the main button: the first one that moves the work forward.
 anant.ui.forward_step = (transitions) =>
-	(transitions || []).find((t) => !["Changes needed", "Cancelled"].includes(t.stage));
+	(transitions || []).find((t) => !["Changes needed", "Cancelled"].includes(t.stage) && !t.needs_reason);
 
 // Buttons for a task's workflow steps: the forward step as a button, the rest in a small menu.
 anant.ui.task_actions = (t, opts = {}) => {
@@ -170,12 +228,15 @@ anant.ui.task_actions = (t, opts = {}) => {
 	const parts = [];
 	if (forward) {
 		parts.push(`<button class="btn btn-xs btn-primary" data-step="${anant.esc(forward.action)}" data-task="${anant.esc(t.name)}"
-			data-review="${forward.open_review ? 1 : 0}">${anant.esc(__(forward.action))}</button>`);
+			data-review="${forward.open_review ? 1 : 0}" data-reason="0">${anant.esc(__(forward.action))}</button>`);
 	}
 	const menu = others.map((x) => `<li><a class="dropdown-item" href="#" data-step="${anant.esc(x.action)}" data-task="${anant.esc(t.name)}"
-		data-review="${x.open_review ? 1 : 0}">${anant.esc(__(x.action))}</a></li>`);
+		data-review="${x.open_review ? 1 : 0}" data-reason="${x.needs_reason ? 1 : 0}">${anant.esc(__(x.action))}</a></li>`);
 	if (opts.help && open && anant.feature("enable_collaboration")) {
-		menu.push(`<li><a class="dropdown-item" href="#" data-help="${anant.esc(t.name)}" data-share="${t.my_share || 0}">${__("Ask for help")}</a></li>`);
+		menu.push(`<li><a class="dropdown-item" href="#" data-help="${anant.esc(t.name)}" data-share="${t.my_share || 0}">${__("Request collaboration")}</a></li>`);
+	}
+	if (opts.handover && open && anant.feature("enable_handover")) {
+		menu.push(`<li><a class="dropdown-item" href="#" data-handover="${anant.esc(t.name)}">${__("Hand over task")}</a></li>`);
 	}
 	if (menu.length) {
 		parts.push(`<div class="dropdown anant-more">
@@ -193,11 +254,17 @@ anant.ui.bind_task_actions = ($el, refresh) => {
 		const $b = $(this);
 		const task = $b.data("task");
 		const action = String($b.data("step"));
+		if (Number($b.data("reason"))) return anant.dialogs.request_amendment(task, action).then(refresh);
 		if (Number($b.data("review"))) return anant.dialogs.submit_for_review(task, action).then(refresh);
 		anant.call("task.move", { task, action }, $b.is("button") ? $b : null).then((r) => {
 			frappe.show_alert({ message: __("{0}: done", [__(action)]), indicator: "green" });
 			refresh(r);
 		});
+	});
+	$el.off("click.anant-handover").on("click.anant-handover", "[data-handover]", function (e) {
+		e.preventDefault();
+		const task = $(this).data("handover");
+		anant.get("task.panel", { task }).then((p) => anant.dialogs.hand_over(task, p.team)).then(refresh);
 	});
 	$el.off("click.anant-help").on("click.anant-help", "[data-help]", function (e) {
 		e.preventDefault();
@@ -205,17 +272,33 @@ anant.ui.bind_task_actions = ($el, refresh) => {
 	});
 };
 
+// Refresh whichever Anant screen is showing (after the drawer changed something).
+anant.ui.refresh_current = () => {
+	const wrapper = frappe.container && frappe.container.page;
+	const page = wrapper && wrapper.page;
+	if (page && page.__anant_render) page.__anant_render();
+};
+
+// Task titles on Anant screens open the drawer. Modified clicks keep the browser's behaviour.
+$(document).on("click.anant-drawer", "#anant-main a[data-anant-task], .anant-drawer a[data-anant-task]", function (e) {
+	if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.button !== 0 || !anant.drawer) return;
+	e.preventDefault();
+	anant.drawer.open($(this).data("anant-task"), { on_change: anant.ui.refresh_current });
+});
+
 // Render a list of task rows.
 anant.ui.task_rows = (tasks, opts = {}) => {
 	if (!tasks || !tasks.length) return anant.ui.empty(opts.empty || __("Nothing in this stage right now."));
 	return `<div class="anant-rows">${tasks
 		.map(
-			(t) => `<div class="anant-row ${opts.actions ? "has-actions" : ""}">
+			(t) => `<div class="anant-row ${opts.actions ? "has-actions" : ""} ${opts.select ? "has-select" : ""}">
+			${opts.select ? `<div class="anant-row-select"><input type="checkbox" data-select-task="${anant.esc(t.name)}"
+				aria-label="${anant.esc(__("Select {0}", [t.subject || t.name]))}" ${(opts.selected || new Set()).has(t.name) ? "checked" : ""}></div>` : ""}
 			<div class="anant-row-main">
 				${anant.ui.task_link(t.name, t.subject)}
 				<div class="anant-row-sub">${anant.esc(t.project || "")}${
 				t.workflow_state ? " · " + anant.esc(t.workflow_state) : ""
-			}</div>
+			} ${anant.ui.rework_badge(t.anant_rework_count)} ${anant.ui.blocked_badge(t.blocked_by)}</div>
 			</div>
 			${opts.owner ? `<div class="anant-row-person">${anant.ui.avatar(t.owner_user)} ${anant.esc(t.owner_name || "")}</div>` : ""}
 			${opts.share ? `<div class="anant-row-share">${anant.esc(__(t.my_role || ""))} · ${t.my_share || 0}%</div>` : ""}

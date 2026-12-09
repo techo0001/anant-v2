@@ -32,16 +32,102 @@ def clear_cache():
 	frappe.cache.delete_value(CACHE_KEY)
 
 
-def get_user_duties(user: str | None = None) -> list[str]:
+def get_user_duties(user: str | None = None, own_only: bool = False) -> list[str]:
+	"""Duties from the user's roles, plus, while they act for someone who is away (Anant
+	Delegation), that person's duties. own_only leaves delegated duties out."""
 	user = user or frappe.session.user
 	if user == "Administrator":
 		return list(DUTIES)
+	held = _own_duties(user)
+	if not own_only:
+		for row in delegations_to(user):
+			held |= _own_duties(row.from_user)
+	return [d for d in DUTIES if d in held] + sorted(held - set(DUTIES))
+
+
+def _own_duties(user: str) -> set[str]:
+	if user == "Administrator":
+		return set(DUTIES)
 	roles = set(frappe.get_roles(user))
-	return [duty for duty, duty_roles in get_duty_roles().items() if roles & duty_roles]
+	return {duty for duty, duty_roles in get_duty_roles().items() if roles & duty_roles}
 
 
-def has_duty(duty: str, user: str | None = None) -> bool:
-	return duty in get_user_duties(user)
+def has_duty(duty: str, user: str | None = None, own_only: bool = False) -> bool:
+	return duty in get_user_duties(user, own_only=own_only)
+
+
+# ---------------------------------------------------------------- out-of-office delegation
+
+
+def clear_delegation_cache():
+	if hasattr(frappe.local, "anant_delegations"):
+		frappe.local.anant_delegations = {}
+
+
+def delegations_to(user: str) -> list:
+	"""Active delegations naming `user` as the person acting, for today."""
+	cache = getattr(frappe.local, "anant_delegations", None)
+	if cache is None:
+		cache = frappe.local.anant_delegations = {}
+	if user not in cache:
+		day = frappe.utils.today()
+		cache[user] = (
+			frappe.get_all(
+				"Anant Delegation",
+				filters={"to_user": user, "active": 1, "from_date": ["<=", day], "to_date": [">=", day]},
+				fields=["name", "from_user", "company"],
+			)
+			if frappe.db.table_exists("Anant Delegation")
+			else []
+		)
+	return cache[user]
+
+
+def acting_for(duty: str, company: str | None = None, user: str | None = None) -> str | None:
+	"""The person `user` acts for when the duty is not their own (None when it is their own, or
+	when no delegation covers it for this company)."""
+	user = user or frappe.session.user
+	if duty in _own_duties(user):
+		return None
+	for row in delegations_to(user):
+		if row.company and company and row.company != company:
+			continue
+		if duty in _own_duties(row.from_user):
+			return row.from_user
+	return None
+
+
+def can_act(duty: str, company: str | None = None, user: str | None = None) -> bool:
+	user = user or frappe.session.user
+	return duty in _own_duties(user) or bool(acting_for(duty, company, user))
+
+
+def check_delegation(task, *duties: str) -> str | None:
+	"""Before a delegate acts on a task: the delegation must cover the task's company, and the
+	person they act for must not be on the task either. Returns that person (or None when the
+	user holds one of the duties themselves)."""
+	from anant.services.team import is_member
+
+	user = frappe.session.user
+	frappe.flags.anant_acting_for = None
+	own = _own_duties(user)
+	if user == "Administrator" or own.intersection(duties):
+		return None
+	boss = next((b for b in (acting_for(d, task.get("company"), user) for d in duties) if b), None)
+	if not boss:
+		frappe.throw(
+			_("You need the duty '{0}' for this company to do this.").format(_(duties[0])),
+			frappe.PermissionError,
+		)
+	if is_member(task, boss):
+		frappe.throw(
+			_("You are acting for {0}, who is one of this task's users, so you cannot decide on it.").format(
+				frappe.utils.get_fullname(boss)
+			),
+			frappe.PermissionError,
+		)
+	frappe.flags.anant_acting_for = boss
+	return boss
 
 
 def require_duty(*duties: str, user: str | None = None):

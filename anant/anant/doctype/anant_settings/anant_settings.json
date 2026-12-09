@@ -18,7 +18,6 @@
   "enable_handover",
   "enable_collaboration",
   "defaults_section",
-  "default_task_size",
   "notify_manager_on_stage_change",
   "cb_defaults",
   "exit_checklist",
@@ -58,7 +57,7 @@
    "read_only": 1
   },
   {
-   "description": "Switch each part of Anant on or off. Task teams, My Work and the Team Board are always on.",
+   "description": "Switch each part of Anant on or off. Task users, My Work and the Team Board are always on.",
    "fieldname": "modules_section",
    "fieldtype": "Section Break",
    "label": "Features"
@@ -100,20 +99,13 @@
   {
    "fieldname": "enable_collaboration",
    "fieldtype": "Check",
-   "label": "Ask for help",
+   "label": "Collaboration",
    "default": "1"
   },
   {
    "fieldname": "defaults_section",
    "fieldtype": "Section Break",
    "label": "Defaults"
-  },
-  {
-   "default": "Standard",
-   "fieldname": "default_task_size",
-   "fieldtype": "Select",
-   "label": "Default task size",
-   "options": "Small\nStandard\nLarge"
   },
   {
    "default": "1",
@@ -152,7 +144,7 @@
  "index_web_pages_for_search": 0,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-08 17:00:00.000000",
+ "modified": "2026-12-09 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Anant",
  "name": "Anant Settings",

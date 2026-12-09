@@ -1,4 +1,4 @@
-// Approvals: deadline extensions, hand overs, leaving a task and help requests, in one queue.
+// Approvals: deadline extensions, hand overs, leaving a task and collaboration requests, in one queue.
 // A number strip on top, a search and project filter, and tabs with live counts. Each row shows
 // what the request is, who it is from and to, the key detail, and the buttons to decide it.
 anant.ui.register("anant-approvals", __("Approvals"), (page) => {
@@ -9,7 +9,7 @@ anant.ui.register("anant-approvals", __("Approvals"), (page) => {
 		change: () => { state.project = project.get_value() || null; draw(); },
 	});
 	if (anant.feature("enable_collaboration")) {
-		page.set_primary_action(__("Ask for help"), () => anant.dialogs.ask_for_help(null).then(render), "add");
+		page.set_primary_action(__("Request collaboration"), () => anant.dialogs.ask_for_help(null).then(render), "add");
 	}
 
 	const TABS = [
@@ -17,7 +17,7 @@ anant.ui.register("anant-approvals", __("Approvals"), (page) => {
 		{ key: "extension", label: __("Deadline extensions"), test: (r) => r.kind === "extension" },
 		{ key: "handover", label: __("Hand overs"), test: (r) => r.kind === "handover" },
 		{ key: "leave", label: __("Leaving a task"), test: (r) => r.kind === "leave" },
-		{ key: "help", label: __("Help requests"), test: (r) => r.kind === "help" || r.kind === "help_info" },
+		{ key: "help", label: __("Collaboration requests"), test: (r) => r.kind === "help" || r.kind === "help_info" },
 	];
 
 	const visible = () =>
@@ -63,7 +63,7 @@ anant.ui.register("anant-approvals", __("Approvals"), (page) => {
 			{ label: __("Waiting for your decision"), value: pending.length, tone: pending.length ? "late" : "" },
 			{ label: __("Deadline extensions"), value: rows.filter((r) => r.kind === "extension").length },
 			{ label: __("Hand overs & exits"), value: rows.filter((r) => r.kind === "handover" || r.kind === "leave").length },
-			{ label: __("Help requests"), value: rows.filter((r) => r.kind === "help" || r.kind === "help_info").length },
+			{ label: __("Collaboration requests"), value: rows.filter((r) => r.kind === "help" || r.kind === "help_info").length },
 		]));
 		page.$body.find(".anant-tabs").html(TABS.map((t) => `<button role="tab" class="anant-tab ${t.key === state.tab ? "active" : ""}"
 			data-tab="${t.key}" aria-selected="${t.key === state.tab}">${t.label}<span class="anant-count">${rows.filter(t.test).length}</span></button>`).join(""));
@@ -97,7 +97,8 @@ anant.ui.register("anant-approvals", __("Approvals"), (page) => {
 		return `<div class="anant-approval">
 			<div class="anant-approval-type"><span class="indicator-pill ${kind.color} anant-type-pill">${anant.esc(kind.label)}</span></div>
 			<div class="anant-approval-task">${anant.ui.task_link(r.task, r.task_subject)}
-				<div class="anant-approval-sub">${anant.esc(r.task)}${r.project ? " · " + anant.esc(r.project) : ""} · ${anant.ui.ago(r.creation)}</div></div>
+				<div class="anant-approval-sub">${anant.esc(r.task)}${r.project ? " · " + anant.esc(r.project) : ""} · ${anant.ui.ago(r.creation)}</div>
+				<div>${anant.ui.age_pill(r)} ${anant.ui.acting(r)}</div></div>
 			<div class="anant-approval-people">${person(r.from_user, r.from_name)}${
 				r.to_user ? `<span class="anant-arrow" aria-label="${__("to")}">→</span>${person(r.to_user, r.to_name)}` : ""}</div>
 			<div class="anant-approval-detail"><span class="anant-detail-badge">${anant.esc(anant.approval_detail(r))}</span> ${status_pill(r)}</div>

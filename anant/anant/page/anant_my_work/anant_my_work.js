@@ -1,7 +1,10 @@
 // My Work: home for team members.
 anant.ui.register("anant-my-work", __("My Work"), (page) => {
 	if (anant.feature("enable_collaboration")) {
-		page.set_primary_action(__("Ask for help"), () => anant.dialogs.ask_for_help(null).then(() => render()), "add");
+		page.set_primary_action(__("Request collaboration"), () => anant.dialogs.ask_for_help(null).then(() => render()), "add");
+	}
+	if (anant.has_duty("DECIDE") || anant.has_duty("REVIEW") || anant.has_duty("MANAGE_QUALITY") || anant.has_duty("MANAGE_SAFETY")) {
+		page.add_inner_button(__("Out of office"), () => anant.dialogs.out_of_office().then(() => render()));
 	}
 	const render = () =>
 		anant.ui.load(page, "home.my_work", {}, (d) => {
@@ -10,6 +13,7 @@ anant.ui.register("anant-my-work", __("My Work"), (page) => {
 			page.$body.html(`
 				<div><h2 class="anant-greeting">${greet}${d.first_name ? ", " + anant.esc(d.first_name) : ""}.</h2>
 				<p class="anant-sub">${__("Here is what needs you today.")}</p></div>
+				${anant.ui.delegation_banner(d.delegation)}
 				${anant.ui.cards([
 					{ label: __("Open tasks"), value: d.counts.open },
 					{ label: __("Late"), value: d.counts.overdue, tone: d.counts.overdue ? "late" : "" },
@@ -29,10 +33,11 @@ anant.ui.register("anant-my-work", __("My Work"), (page) => {
 				anant.ui.task_rows(rows, { share: true, actions: true, help: true })
 			);
 			anant.ui.bind_task_actions(page.$body, () => render());
+			anant.ui.bind_delegation(page.$body, render);
 			page.$body.find("[data-answer]").on("click", function () {
 				const $b = $(this);
 				const method = $b.data("answer") === "help" ? "task.answer_help" : "task.answer_handover";
-				const title = $b.data("answer") === "help" ? __("Answer help request") : __("Take over this task?");
+				const title = $b.data("answer") === "help" ? __("Answer collaboration request") : __("Take over this task?");
 				anant.dialogs.answer(method, $b.data("name"), title).then(render);
 			});
 			page.$body.find("[data-withdraw]").on("click", function () {
@@ -67,7 +72,7 @@ anant.ui.register("anant-my-work", __("My Work"), (page) => {
 				meta: __("{0} more days, waiting on step {1}", [e.extra_days || 0, e.current_step]) })))
 			.concat(m.handovers.map((h) => ({ dt: "Anant Handover", name: h.name, title: `${__(h.handover_type)}: ${h.task_subject}`,
 				meta: h.to_name ? __("{0}: {1}", [__(h.status), h.to_name]) : __(h.status) })))
-			.concat(m.help.map((h) => ({ dt: "Anant Collaboration Request", name: h.name, title: __("Help on {0}", [h.task_subject]),
+			.concat(m.help.map((h) => ({ dt: "Anant Collaboration Request", name: h.name, title: __("Collaboration on {0}", [h.task_subject]),
 				meta: h.status === "Waiting for approval"
 					? __("Waiting for a manager to approve asking {0}", [h.to_name])
 					: __("Waiting on {0}", [h.to_name]) })));

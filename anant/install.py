@@ -39,18 +39,18 @@ TASK_FIELDS = [
 	},
 	{
 		"fieldname": "anant_team_tab",
-		"label": "Task team",
+		"label": "Users",
 		"fieldtype": "Tab Break",
 		"insert_after": "template_task",
 	},
 	{
 		"fieldname": "anant_team",
-		"label": "Task team",
+		"label": "Users",
 		"fieldtype": "Table",
 		"options": "Anant Task Member",
 		"insert_after": "anant_team_tab",
 		"no_copy": 1,
-		"description": "One owner, any number of helpers. Shares of work add up to 100%.",
+		"description": "One owner, any number of contributors. Shares of work add up to 100%.",
 	},
 	{
 		"fieldname": "anant_team_cb",
@@ -58,17 +58,10 @@ TASK_FIELDS = [
 		"insert_after": "anant_team",
 	},
 	{
-		"fieldname": "anant_task_size",
-		"label": "Task size",
-		"fieldtype": "Select",
-		"options": "Small\nStandard\nLarge",
-		"insert_after": "anant_team_cb",
-	},
-	{
 		"fieldname": "anant_checks_required",
 		"label": "Checks must pass before this task is done",
 		"fieldtype": "Check",
-		"insert_after": "anant_task_size",
+		"insert_after": "anant_team_cb",
 		"no_copy": 1,
 	},
 	{
@@ -86,11 +79,32 @@ TASK_FIELDS = [
 		"no_copy": 1,
 	},
 	{
+		"fieldname": "anant_rework_count",
+		"label": "Rework count",
+		"fieldtype": "Int",
+		"default": "0",
+		"insert_after": "anant_review_round",
+		"read_only": 1,
+		"no_copy": 1,
+		"description": "How many times the work was sent back for amendment.",
+	},
+	{
 		"fieldname": "anant_panel",
 		"fieldtype": "HTML",
-		"insert_after": "anant_review_round",
+		"insert_after": "anant_rework_count",
 	},
 ]
+
+# Added only on sites that do not already have a "Manager Remarks" field on Task.
+AMENDMENT_REMARKS_FIELD = {
+	"fieldname": "anant_amendment_remarks",
+	"label": "Amendment Remarks",
+	"fieldtype": "Small Text",
+	"insert_after": "anant_rework_count",
+	"no_copy": 1,
+	"description": "Why the work was sent back. Filled in when someone sends the task back.",
+}
+AMENDMENT_LABEL = "Amendment Remarks"
 
 QUALITY_ACTION_FIELDS = [
 	{
@@ -198,6 +212,7 @@ def _bring_in_tasks():
 
 def setup():
 	create_custom_fields(CUSTOM_FIELDS, ignore_validate=True)
+	setup_amendment_remarks()
 	ensure_roles()
 	setup_settings()
 	setup_quality_action_permissions()
@@ -207,6 +222,40 @@ def setup():
 	sync_page_roles()
 	frappe.db.commit()
 	adopt_workflow()
+
+
+def setup_amendment_remarks():
+	"""Show the site's "Manager Remarks" field as "Amendment Remarks", or add Anant's own field on
+	sites that do not have one. Labels change through Property Setters, so the field and its data
+	stay as they are."""
+	from frappe.custom.doctype.property_setter.property_setter import make_property_setter
+
+	from anant.services.reviews import SITE_REMARKS_FIELD
+
+	meta = frappe.get_meta("Task")
+	if meta.has_field(SITE_REMARKS_FIELD):
+		targets = [SITE_REMARKS_FIELD]
+		fields = [f.fieldname for f in meta.fields]
+		pos = fields.index(SITE_REMARKS_FIELD)
+		for f in reversed(meta.fields[:pos]):
+			if f.fieldtype in ("Section Break", "Tab Break"):
+				if (f.label or "").strip().lower() == "manager remarks":
+					targets.append(f.fieldname)
+				break
+		for fieldname in targets:
+			if meta.get_field(fieldname).label != AMENDMENT_LABEL:
+				make_property_setter(
+					"Task", fieldname, "label", AMENDMENT_LABEL, "Data", validate_fields_for_doctype=False
+				)
+	else:
+		create_custom_fields({"Task": [AMENDMENT_REMARKS_FIELD]}, ignore_validate=True)
+	frappe.clear_cache(doctype="Task")
+
+
+def _drop_anant_remarks_field():
+	name = frappe.db.get_value("Custom Field", {"dt": "Task", "fieldname": "anant_amendment_remarks"})
+	if name:
+		frappe.delete_doc("Custom Field", name, ignore_permissions=True, force=True)
 
 
 def adopt_workflow():
@@ -459,6 +508,11 @@ def sync_page_roles():
 
 def before_uninstall():
 	"""Remove what Anant added to ERPNext's own doctypes. Anant's own records go with its doctypes."""
+	_drop_anant_remarks_field()
+	frappe.db.delete(
+		"Property Setter",
+		{"doc_type": "Task", "property": "label", "value": AMENDMENT_LABEL},
+	)
 	for doctype, fields in CUSTOM_FIELDS.items():
 		for f in fields:
 			name = frappe.db.get_value("Custom Field", {"dt": doctype, "fieldname": f["fieldname"]})

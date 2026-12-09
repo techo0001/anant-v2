@@ -128,7 +128,7 @@ def _add_team(task) -> bool:
 				"idx": idx + 1,
 				"user": user,
 				"full_name": frappe.db.get_value("User", user, "full_name"),
-				"member_role": "Owner" if idx == 0 else "Helper",
+				"member_role": "Owner" if idx == 0 else "Contributor",
 				"share": 100 if idx == 0 else 0,
 				"joined_on": today(),
 				"joined_via": "Assigned",
