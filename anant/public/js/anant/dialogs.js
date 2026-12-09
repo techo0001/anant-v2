@@ -42,31 +42,34 @@ anant.dialogs.ask_for_time = (task, current_end) =>
 		{ done: __("Request sent"), intro: __("Your project manager approves first. Some companies add a second step.") }
 	);
 
-anant.dialogs.hand_over = (task) =>
-	anant.dialogs._run(
+// Hand over a task (project managers only): from its owner (or another of its users) to someone
+// new. The new owner accepts and that completes it: the manager starting it is the approval.
+anant.dialogs.hand_over = (task, team = []) => {
+	const owner = (team.find((m) => m.member_role === "Owner") || {}).user;
+	return anant.dialogs._run(
 		__("Hand over task"),
 		[
+			{ fieldtype: "Select", fieldname: "from_user", label: __("Hand over from"), reqd: 1,
+				options: team.map((m) => ({ value: m.user, label: `${m.name || m.user} (${__(m.member_role)})` })),
+				default: owner },
 			{ fieldtype: "Link", fieldname: "to_user", label: __("New owner"), options: "User", reqd: 1,
 				get_query: () => ({ filters: { enabled: 1, user_type: "System User" } }) },
-			{ fieldtype: "Small Text", fieldname: "reason", label: __("Why are you handing it over?"), reqd: 1 },
+			{ fieldtype: "Small Text", fieldname: "reason", label: __("Why is it handed over?"), reqd: 1 },
 		],
 		__("Send to new owner"),
 		"task.hand_over",
 		(v) => ({ task, handover_type: "Hand over", ...v }),
-		{ done: __("Hand over sent"), intro: __("The new owner has to accept. Until then you stay the owner.") }
+		{ done: __("Hand over sent"),
+			intro: __("The new owner has to accept. When they do, the hand over is done; it needs no other approval.") }
 	);
+};
 
-anant.dialogs.leave = (task, is_owner, checklist) => {
-	const fields = [];
-	if (is_owner) {
-		fields.push({ fieldtype: "Link", fieldname: "to_user", label: __("Who takes over?"), options: "User", reqd: 1,
-			get_query: () => ({ filters: { enabled: 1, user_type: "System User" } }) });
-	}
-	fields.push({ fieldtype: "Small Text", fieldname: "reason", label: __("Why are you leaving this task?"), reqd: 1 });
-	fields.push({ fieldtype: "Section Break", label: __("Before you leave") });
-	(checklist || []).forEach((item, i) =>
-		fields.push({ fieldtype: "Check", fieldname: "c" + i, label: item })
-	);
+// Leave this task: the person leaving gives a reason and ticks the exit checklist. A project
+// manager approves, and picks the new owner when the person leaving owns the task.
+anant.dialogs.leave = (task, checklist) => {
+	const fields = [{ fieldtype: "Small Text", fieldname: "reason", label: __("Why are you leaving this task?"), reqd: 1 }];
+	if ((checklist || []).length) fields.push({ fieldtype: "Section Break", label: __("Before you leave") });
+	(checklist || []).forEach((item, i) => fields.push({ fieldtype: "Check", fieldname: "c" + i, label: item }));
 	return anant.dialogs._run(
 		__("Leave this task"),
 		fields,
@@ -76,12 +79,76 @@ anant.dialogs.leave = (task, is_owner, checklist) => {
 			task,
 			handover_type: "Leave this task",
 			reason: v.reason,
-			to_user: v.to_user,
 			checklist: (checklist || []).map((item, i) => ({ item, done: v["c" + i] ? 1 : 0 })),
 		}),
-		{ done: __("Request sent") }
+		{ done: __("Request sent"),
+			intro: __("A project manager approves your request. If you own the task, they also pick who owns it next.") }
 	);
 };
+
+// Sending work back always needs a reason. It is saved as the task's Amendment Remarks.
+anant.dialogs.request_amendment = (task, action) =>
+	anant.dialogs._run(
+		__(action || "Send back"),
+		[{ fieldtype: "Small Text", fieldname: "notes", label: __("Reason for amendment"), reqd: 1,
+			description: __("Saved on the task as Amendment Remarks, so the people doing the work see what to change.") }],
+		__(action || "Send back"),
+		"task.move",
+		(v) => ({ task, action, notes: v.notes }),
+		{ done: __("Sent back") }
+	);
+
+// Run one workflow step from any screen: the right dialog for steps that need words.
+anant.dialogs.run_step = (task, step) => {
+	if (step.needs_reason) return anant.dialogs.request_amendment(task, step.action);
+	if (step.open_review) return anant.dialogs.submit_for_review(task, step.action);
+	return anant.call("task.move", { task, action: step.action }).then((r) => {
+		frappe.show_alert({ message: __("{0}: done", [__(step.action)]), indicator: "green" });
+		return r;
+	});
+};
+
+anant.dialogs.postpone_check = (doctype, name) =>
+	anant.dialogs._run(
+		__("Postpone check"),
+		[
+			{ fieldtype: "Date", fieldname: "until", label: __("New date"), reqd: 1 },
+			{ fieldtype: "Small Text", fieldname: "reason", label: __("Why is it postponed?"), reqd: 1 },
+		],
+		__("Postpone"),
+		"task.postpone_check",
+		(v) => ({ doctype, name, ...v }),
+		{ done: __("Check postponed"), intro: __("The check still has to be done before the task is done.") }
+	);
+
+anant.dialogs.waive_check = (doctype, name) =>
+	anant.dialogs._run(
+		__("Waive check"),
+		[{ fieldtype: "Small Text", fieldname: "reason", label: __("Why is this check not needed?"), reqd: 1 }],
+		__("Waive"),
+		"task.waive_check",
+		(v) => ({ doctype, name, ...v }),
+		{ done: __("Check waived"), intro: __("A waived check no longer stops the task from being done. The reason is kept in the task's activity.") }
+	);
+
+// Out of office: name someone to review, approve and decide in your place.
+anant.dialogs.out_of_office = () =>
+	anant.dialogs._run(
+		__("Out of office"),
+		[
+			{ fieldtype: "Link", fieldname: "to_user", label: __("Who acts in your place?"), options: "User", reqd: 1,
+				get_query: () => ({ filters: { enabled: 1, user_type: "System User" } }) },
+			{ fieldtype: "Date", fieldname: "from_date", label: __("From"), reqd: 1, default: frappe.datetime.get_today() },
+			{ fieldtype: "Date", fieldname: "to_date", label: __("To"), reqd: 1 },
+			{ fieldtype: "Link", fieldname: "company", label: __("Only for company"), options: "Company",
+				description: __("Leave empty for every company.") },
+			{ fieldtype: "Small Text", fieldname: "reason", label: __("Reason") },
+		],
+		__("Save"),
+		"task.set_delegation",
+		(v) => v,
+		{ done: __("Saved"), intro: __("They see your reviews and approvals and can act on them. Each action is logged under their name, acting for you. They still cannot act on tasks they or you are on.") }
+	);
 
 // Ask someone to join a task. Opened from a task, `task` is set; from a screen (My Work, Team
 // Board, Approvals) it is left out and the dialog starts with a task picker.
@@ -92,23 +159,23 @@ anant.dialogs.ask_for_help = (task, my_share, opts = {}) => {
 			get_query: () => ({ filters: { status: ["not in", ["Completed", "Cancelled", "Template"]] } }) });
 	}
 	fields.push(
-		{ fieldtype: "Link", fieldname: "ask_user", label: __("Who do you want help from?"), options: "User", reqd: 1,
+		{ fieldtype: "Link", fieldname: "ask_user", label: __("Collaborator"), options: "User", reqd: 1,
 			get_query: () => ({ filters: { enabled: 1, user_type: "System User" } }) },
 		{ fieldtype: "Link", fieldname: "department", label: __("Team"), options: "Department" },
-		{ fieldtype: "Small Text", fieldname: "reason", label: __("What do you need help with?"), reqd: 1 },
+		{ fieldtype: "Small Text", fieldname: "reason", label: __("What collaboration is needed?"), reqd: 1 },
 		{ fieldtype: "Percent", fieldname: "share_offered", label: __("Share of work to offer"), default: 0,
 			description: task
 				? __("Taken from your share ({0}%) if they accept.", [my_share || 0])
-				: __("Taken from your share on the task (or the owner's, if you are a manager not on the team).") }
+				: __("Taken from your share on the task (or the owner's, if you are a manager who is not one of its users).") }
 	);
 	return anant.dialogs._run(
-		__("Ask for help"),
+		__("Request collaboration"),
 		fields,
 		__("Send request"),
 		"task.ask_for_help",
 		(v) => ({ ...v, task: task || v.task }),
-		{ done: __("Help request sent"),
-			intro: __("If they accept, they join the task team and the shares are adjusted. Someone who cannot see the project yet needs a manager's approval first.") }
+		{ done: __("Collaboration request sent"),
+			intro: __("If they accept, they join the task users and the shares are adjusted. Someone who cannot see the project yet needs a manager's approval first.") }
 	);
 };
 
@@ -151,7 +218,7 @@ anant.dialogs.decide = (round_name) =>
 	new Promise((resolve) => {
 		const d = new frappe.ui.Dialog({
 			title: __("Manager's decision"),
-			fields: [{ fieldtype: "Small Text", fieldname: "notes", label: __("Notes for the task team") }],
+			fields: [{ fieldtype: "Small Text", fieldname: "notes", label: __("Notes for the task users") }],
 		});
 		const send = (decision, $b) => {
 			const notes = d.get_value("notes");
@@ -195,8 +262,8 @@ const KIND = {
 	extension: { label: __("Deadline extension"), color: "blue", method: "task.decide_time" },
 	handover: { label: __("Hand over"), color: "purple", method: "task.decide_handover" },
 	leave: { label: __("Leave task"), color: "orange", method: "task.decide_handover" },
-	help: { label: __("Help request"), color: "green", method: "task.decide_help" },
-	help_info: { label: __("Help request"), color: "green", method: null },
+	help: { label: __("Collaboration request"), color: "green", method: "task.decide_help" },
+	help_info: { label: __("Collaboration request"), color: "green", method: null },
 };
 anant.approval_kind = (r) => KIND[r.kind] || { label: r.kind, color: "gray", method: null };
 
@@ -233,19 +300,23 @@ anant.dialogs.decide_request = (r) =>
 			rows.push([__("Step"), `${anant.esc(r.step || "")} · ${anant.esc(r.step_label || "")}`]);
 		}
 		if (r.kind === "handover" || r.kind === "leave") {
-			rows.push([r.kind === "leave" ? __("Who takes over") : __("New owner"),
-				r.to_user ? `${anant.ui.avatar(r.to_user)} ${anant.esc(r.to_name || "")}` : __("No one: their share goes back to the owner")]);
+			if (!r.needs_new_owner) {
+				rows.push([r.kind === "leave" ? __("Who takes over") : __("New owner"),
+					r.to_user ? `${anant.ui.avatar(r.to_user)} ${anant.esc(r.to_name || "")}` : __("No one: their share goes back to the owner")]);
+			}
 			if ((r.checklist || []).length) {
 				rows.push([__("Exit checklist"), `<ul class="anant-checklist">${r.checklist
 					.map((i) => `<li>${i.done ? "✓" : "✗"} ${anant.esc(i.item)}</li>`).join("")}</ul>`]);
 			}
 		}
 		if (r.kind === "help") {
-			rows.push([__("Asked to help"), `${anant.ui.avatar(r.to_user)} ${anant.esc(r.to_name || "")}`]);
+			rows.push([__("Collaborator"), `${anant.ui.avatar(r.to_user)} ${anant.esc(r.to_name || "")}`]);
 			rows.push([__("Share offered"), `${r.share_offered || 0}%`]);
 			rows.push(["", `<span class="text-muted small">${__("{0} cannot see this project yet. Approving lets them see this task and its project.", [anant.esc(r.to_name || "")])}</span>`]);
 		}
 		if (r.reason) rows.push([__("Reason"), `<div class="anant-summary-reason">${anant.esc(r.reason)}</div>`]);
+		if (r.age_hours != null) rows.push([__("Waiting"), anant.ui.age_pill(r)]);
+		if (r.acting_for) rows.push(["", anant.ui.acting(r)]);
 		const url = anant.ui.safe_url(r.evidence);
 		if (url) rows.push([__("Evidence"), `<a href="${anant.esc(url)}" target="_blank" rel="noopener noreferrer">${__("Open evidence")}</a>`]);
 		const d = new frappe.ui.Dialog({
@@ -253,6 +324,9 @@ anant.dialogs.decide_request = (r) =>
 			size: "large",
 			fields: [
 				{ fieldtype: "HTML", fieldname: "summary" },
+				...(r.needs_new_owner ? [{ fieldtype: "Link", fieldname: "to_user", label: __("New owner"), options: "User",
+					description: __("{0} owns this task. Pick who owns it next before you approve.", [r.from_name || ""]),
+					get_query: () => ({ filters: { enabled: 1, user_type: "System User" } }) }] : []),
 				{ fieldtype: "Small Text", fieldname: "notes", label: __("Notes"), description: __("Needed when you reject.") },
 			],
 		});
@@ -264,7 +338,12 @@ anant.dialogs.decide_request = (r) =>
 				frappe.msgprint(__("Add notes so they know why it was rejected."));
 				return;
 			}
-			anant.call(kind.method, { name: r.name, approve: approve ? 1 : 0, notes }, $b).then((res) => {
+			const args = { name: r.name, approve: approve ? 1 : 0, notes };
+			if (r.needs_new_owner) {
+				args.to_user = d.get_value("to_user");
+				if (approve && !args.to_user) return frappe.msgprint(__("Pick the new owner before you approve."));
+			}
+			anant.call(kind.method, args, $b).then((res) => {
 				d.hide();
 				frappe.show_alert({ message: approve ? __("Approved") : __("Rejected"), indicator: approve ? "green" : "orange" });
 				resolve(res);
@@ -345,22 +424,26 @@ anant.dialogs.record_check = (doctype, name) =>
 				});
 				const answer_input = (r) => {
 					if (r.answer_type === "Reading") {
-						return `<input type="text" class="form-control input-sm" data-f="reading" value="${anant.esc(r.reading || "")}"
+						return `<input type="text" inputmode="decimal" class="form-control anant-reading" data-f="reading" value="${anant.esc(r.reading || "")}"
 							placeholder="${r.min_value || r.max_value ? `${r.min_value ?? ""} – ${r.max_value || ""} ${anant.esc(r.unit || "")}` : anant.esc(r.expected_value || "")}"
 							aria-label="${anant.esc(r.check_point)}">`;
 					}
-					const opts = r.answer_type === "Safe or not safe" ? ["Safe", "Not safe", "N/A"] : ["Yes", "No", "N/A"];
-					return `<select class="form-control input-sm" data-f="reading" aria-label="${anant.esc(r.check_point)}">
-						<option value=""></option>${opts
-							.map((o) => `<option value="${o}" ${r.reading === o ? "selected" : ""}>${__(o)}</option>`)
-							.join("")}</select>`;
+					// large toggle pills instead of a drop-down, easy to hit with a thumb on site
+					const opts = r.answer_type === "Safe or not safe"
+						? [["Safe", "is-pass"], ["Not safe", "is-fail"], ["N/A", "is-na"]]
+						: [["Yes", r.expected_value === "No" ? "is-fail" : "is-pass"], ["No", r.expected_value === "No" ? "is-pass" : "is-fail"], ["N/A", "is-na"]];
+					return `<div class="anant-seg" role="radiogroup" aria-label="${anant.esc(r.check_point)}">
+						<input type="hidden" data-f="reading" value="${anant.esc(r.reading || "")}">${opts
+							.map(([o, tone]) => `<button type="button" role="radio" class="anant-seg-btn ${tone} ${r.reading === o ? "is-on" : ""}"
+								aria-checked="${r.reading === o}" data-value="${o}">${__(o)}</button>`)
+							.join("")}</div>`;
 				};
 				const rows = check.readings
 					.map(
 						(r) => `<tr data-idx="${r.idx}">
 						<td>${anant.esc(r.check_point)}${r.required ? "" : ` <span class="text-muted">(${__("optional")})</span>`}
 							<div class="text-muted small">${r.expected_value ? __("Expected") + ": " + anant.esc(r.expected_value) : ""}</div></td>
-						<td style="width: 30%">${answer_input(r)}</td>
+						<td class="anant-answer-cell">${answer_input(r)}</td>
 						${safety ? `<td style="width: 16%"><select class="form-control input-sm" data-f="severity" aria-label="${__("How serious")}">
 							${["", "Low", "Medium", "High", "Critical"].map((o) => `<option ${r.severity === o ? "selected" : ""} value="${o}">${__(o)}</option>`).join("")}
 							</select></td>` : ""}
@@ -368,7 +451,8 @@ anant.dialogs.record_check = (doctype, name) =>
 							placeholder="${__("Remarks")}" aria-label="${__("Remarks")}"></td>
 						<td><div class="anant-photo"><input type="hidden" data-f="photo" value="${anant.esc(r.photo || "")}">
 							<span class="anant-photo-thumb">${anant.ui.safe_url(r.photo) ? `<a href="${anant.esc(r.photo)}" target="_blank" rel="noopener"><img src="${anant.esc(r.photo)}" alt="${__("Photo")}"></a>` : ""}</span>
-							<button type="button" class="btn btn-xs btn-default" data-photo>${r.photo ? __("Change") : __("Add photo")}</button></div></td>
+							<label class="btn btn-xs btn-default anant-photo-btn">${r.photo ? __("Change") : __("Add photo")}
+								<input type="file" accept="image/*" capture="environment" class="anant-visually-hidden" data-photo-input></label></div></td>
 						<td class="anant-result">${r.result ? `<span class="indicator-pill ${r.result === "Pass" ? "green" : r.result === "Fail" ? "red" : "gray"}">${__(r.result)}</span>` : ""}</td>
 					</tr>`
 					)
@@ -377,22 +461,43 @@ anant.dialogs.record_check = (doctype, name) =>
 					<thead><tr><th>${__("Check point")}</th><th>${safety ? __("Answer") : __("Reading")}</th>
 					${safety ? `<th>${__("How serious")}</th>` : ""}<th>${__("Remarks")}</th><th>${__("Photo")}</th><th>${__("Result")}</th></tr></thead>
 					<tbody>${rows}</tbody></table></div>`);
-				d.fields_dict.rows.$wrapper.on("click", "[data-photo]", function () {
+				const $rows = d.fields_dict.rows.$wrapper;
+				$rows.on("click", ".anant-seg-btn", function () {
+					const $seg = $(this).closest(".anant-seg");
+					const on = !$(this).hasClass("is-on");
+					$seg.find(".anant-seg-btn").removeClass("is-on").attr("aria-checked", "false");
+					if (on) $(this).addClass("is-on").attr("aria-checked", "true");
+					$seg.find("[data-f=reading]").val(on ? $(this).data("value") : "");
+				});
+				// photos straight from the phone camera (or a file on a computer), uploaded with
+				// Frappe's own upload API and attached to this check
+				$rows.on("change", "[data-photo-input]", function () {
+					const file = this.files && this.files[0];
+					if (!file) return;
 					const $cell = $(this).closest(".anant-photo");
-					new frappe.ui.FileUploader({
-						doctype,
-						docname: name,
-						allow_multiple: false,
-						restrictions: { allowed_file_types: ["image/*"] },
-						on_success: (file) => {
-							const url = file.file_url;
+					const $label = $cell.find(".anant-photo-btn");
+					const form = new FormData();
+					form.append("file", file, file.name);
+					form.append("doctype", doctype);
+					form.append("docname", name);
+					form.append("is_private", 1);
+					$label.addClass("anant-busy");
+					fetch("/api/method/upload_file", {
+						method: "POST",
+						body: form,
+						headers: { "X-Frappe-CSRF-Token": frappe.csrf_token, Accept: "application/json" },
+					})
+						.then((res) => res.json().then((body) => ({ ok: res.ok, body })))
+						.then(({ ok, body }) => {
+							const url = ok && body.message && body.message.file_url;
+							if (!url) throw new Error("upload failed");
 							$cell.find("[data-f=photo]").val(url);
 							if (anant.ui.safe_url(url)) {
 								$cell.find(".anant-photo-thumb").html(`<a href="${anant.esc(url)}" target="_blank" rel="noopener"><img src="${anant.esc(url)}" alt="${__("Photo")}"></a>`);
 							}
-							$cell.find("[data-photo]").text(__("Change"));
-						},
-					});
+						})
+						.catch(() => frappe.msgprint(__("The photo could not be uploaded. Try again.")))
+						.finally(() => $label.removeClass("anant-busy"));
 				});
 				const collect = () =>
 					d.fields_dict.rows.$wrapper

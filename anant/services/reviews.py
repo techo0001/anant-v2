@@ -21,11 +21,73 @@ from anant.constants import (
 )
 from anant.services import activity, workflows
 from anant.services.common import deciders_for, full_name, not_on_own_task, people_with_duty_on
-from anant.services.duties import has_duty, require_access, require_duty, user_can_access_project
+from anant.services.duties import (
+	acting_for,
+	check_delegation,
+	has_duty,
+	require_access,
+	require_duty,
+	user_can_access_project,
+)
 from anant.services.settings import feature_on
 from anant.services.team import team_users
 
 OPEN = ("Waiting for review", "Recommended")
+
+# Sites with the project_management app already have a "Manager Remarks" field on Task (shown as
+# "Amendment Remarks" once Anant is installed). Other sites get Anant's own field.
+SITE_REMARKS_FIELD = "custom_manager_remarks"
+ANANT_REMARKS_FIELD = "anant_amendment_remarks"
+# Rework counters other apps keep on Task; Anant keeps them in step with its own.
+MIRROR_REWORK_FIELDS = ("custom_rework_count", "custom_reopen_count", "rework_count")
+
+
+def _remarks_field() -> str:
+	meta = frappe.get_meta("Task")
+	return SITE_REMARKS_FIELD if meta.has_field(SITE_REMARKS_FIELD) else ANANT_REMARKS_FIELD
+
+
+def amendment_remarks(task) -> str:
+	return (task.get(_remarks_field()) or "").strip()
+
+
+def write_amendment_remarks(task, notes: str):
+	"""Store the reason for amendment on the Task before the move, so every validator on the save
+	(Anant's own gate and other apps' checks) already sees it."""
+	notes = (notes or "").strip()
+	if not notes:
+		frappe.throw(_("Please enter the reason for amendment."))
+	field = _remarks_field()
+	if frappe.get_meta("Task").has_field(field):
+		frappe.db.set_value("Task", task.name, field, notes, update_modified=False)
+		task.set(field, notes)
+	frappe.flags.anant_amendment_notes = notes
+
+
+def clear_amendment_remarks(task):
+	"""Work put up for review again starts with empty remarks, so the next send back needs a
+	fresh reason."""
+	field = _remarks_field()
+	if frappe.get_meta("Task").has_field(field) and task.get(field):
+		frappe.db.set_value("Task", task.name, field, None, update_modified=False)
+		task.set(field, None)
+
+
+def rework_fields() -> list[str]:
+	meta = frappe.get_meta("Task")
+	return ["anant_rework_count"] + [f for f in MIRROR_REWORK_FIELDS if meta.has_field(f)]
+
+
+def increment_rework_count(task):
+	"""One more amendment on this task. Called once per move into Changes needed."""
+	values = {}
+	current = frappe.db.get_value("Task", task.name, rework_fields(), as_dict=True, for_update=True) or {}
+	for field in rework_fields():
+		values[field] = cint(current.get(field)) + 1
+	frappe.db.set_value("Task", task.name, values, update_modified=False)
+	for field, value in values.items():
+		task.set(field, value)
+	return values["anant_rework_count"]
 
 
 def open_round(task_name: str) -> str | None:
@@ -100,7 +162,8 @@ def on_leave_review_state(task, new_stage: str):
 		rnd.status = "Withdrawn"
 		rnd.save(ignore_permissions=True)
 	elif new_stage in (STAGE_CHANGES, STAGE_IN_PROGRESS, STAGE_NOT_STARTED):
-		_set_decision(rnd, "Sent back", _("Sent back from the workflow"))
+		notes = frappe.flags.get("anant_amendment_notes") or amendment_remarks(task)
+		_set_decision(rnd, "Sent back", notes or _("Sent back from the workflow"))
 	else:
 		_set_decision(rnd, "Approved", _("Approved from the workflow"))
 
@@ -115,6 +178,7 @@ def recommend(round_name: str, recommendation: str, notes: str | None = None):
 	task = frappe.get_doc("Task", rnd.task)
 	require_access(task)
 	not_on_own_task(task, "review")
+	check_delegation(task, DUTY_REVIEW, DUTY_DECIDE)
 	if recommendation == "Changes needed" and not (notes or "").strip():
 		frappe.throw(_("Say what needs to change."))
 	rnd.reviewer = frappe.session.user
@@ -148,23 +212,32 @@ def decide(round_name: str, decision: str, notes: str | None = None):
 	task = frappe.get_doc("Task", rnd.task)
 	require_access(task)
 	not_on_own_task(task, "decide on")
+	boss = check_delegation(task, DUTY_DECIDE)
 	me = frappe.session.user
+	if boss and rnd.reviewer == boss:
+		frappe.throw(
+			_("{0} recommended on this round, so you cannot decide it for them.").format(full_name(boss)),
+			frappe.PermissionError,
+		)
 	if rnd.reviewer and rnd.reviewer == me and me != "Administrator":
 		frappe.throw(
 			_("You recommended on this round, so someone else has to make the decision."),
 			frappe.PermissionError,
 		)
 	if decision == "Sent back" and not (notes or "").strip():
-		frappe.throw(_("Add notes so the team knows what to change."))
+		frappe.throw(_("Please enter the reason for amendment."))
 	_set_decision(rnd, decision, notes)
 	frappe.flags.anant_decision_in_progress = True
 	try:
+		if decision == "Sent back":
+			write_amendment_remarks(task, notes)
 		if decision == "Approved":
 			moved = _move_forward(task)
 		else:
 			moved = workflows.apply_to_stage(task, STAGE_CHANGES, required=False)
 	finally:
 		frappe.flags.anant_decision_in_progress = False
+		frappe.flags.anant_amendment_notes = None
 	if not moved and workflows.active_workflow():
 		frappe.msgprint(
 			_("Decision saved. The workflow has no step you can use from here, so move the task by hand."),
@@ -246,6 +319,9 @@ def queue(user: str | None = None) -> list[dict]:
 		order_by="submitted_on asc",
 		limit=200,
 	)
+	own = user == "Administrator" or has_duty(DUTY_REVIEW, user, own_only=True) or has_duty(
+		DUTY_DECIDE, user, own_only=True
+	)
 	out = []
 	for r in rounds:
 		if not user_can_access_project(user, r.project, r.company):
@@ -255,6 +331,13 @@ def queue(user: str | None = None) -> list[dict]:
 		)
 		if user in team:
 			continue
+		boss = None
+		if not own:
+			boss = acting_for(DUTY_DECIDE, r.company, user) or acting_for(DUTY_REVIEW, r.company, user)
+			if not boss or boss in team:
+				continue
+		r.acting_for = boss
+		r.acting_for_name = full_name(boss)
 		r.submitted_by_name = full_name(r.submitted_by)
 		r.reviewer_name = full_name(r.reviewer)
 		r.earlier = frappe.get_all(
@@ -264,6 +347,9 @@ def queue(user: str | None = None) -> list[dict]:
 			order_by="round_no desc",
 		)
 		out.append(r)
+	from anant.services import sla
+
+	sla.annotate(out, "review", "submitted_on")
 	return out
 
 

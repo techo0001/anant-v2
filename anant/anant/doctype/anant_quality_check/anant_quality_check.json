@@ -22,7 +22,15 @@
   "result_section",
   "notes",
   "cb2",
-  "quality_action"
+  "quality_action",
+  "outcome_section",
+  "postponed_until",
+  "postpone_reason",
+  "cb_outcome",
+  "waived_by",
+  "waived_on",
+  "waiver_reason",
+  "opened_on"
  ],
  "fields": [
   {
@@ -88,7 +96,7 @@
    "in_list_view": 1,
    "in_standard_filter": 1,
    "label": "Status",
-   "options": "Planned\nOpen\nPassed\nFailed\nRe-checked\nCancelled",
+   "options": "Planned\nOpen\nPassed\nFailed\nRe-checked\nCancelled\nPostponed\nWaived",
    "read_only": 1
   },
   {
@@ -149,11 +157,60 @@
    "label": "Corrective action",
    "options": "Quality Action",
    "read_only": 1
+  },
+  {
+   "collapsible": 1,
+   "depends_on": "eval:['Postponed','Waived'].includes(doc.status) || doc.postponed_until || doc.waived_by",
+   "fieldname": "outcome_section",
+   "fieldtype": "Section Break",
+   "label": "Postponed or waived"
+  },
+  {
+   "fieldname": "postponed_until",
+   "fieldtype": "Date",
+   "label": "Postponed until",
+   "read_only": 1
+  },
+  {
+   "fieldname": "postpone_reason",
+   "fieldtype": "Small Text",
+   "label": "Why it was postponed",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cb_outcome",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "waived_by",
+   "fieldtype": "Link",
+   "label": "Waived by",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "waived_on",
+   "fieldtype": "Datetime",
+   "label": "Waived on",
+   "read_only": 1
+  },
+  {
+   "fieldname": "waiver_reason",
+   "fieldtype": "Small Text",
+   "label": "Why it was waived",
+   "read_only": 1
+  },
+  {
+   "fieldname": "opened_on",
+   "fieldtype": "Datetime",
+   "label": "Opened on",
+   "read_only": 1,
+   "hidden": 1
   }
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-09 10:00:00.000000",
+ "modified": "2026-12-09 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Anant",
  "name": "Anant Quality Check",

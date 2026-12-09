@@ -91,14 +91,14 @@
    "fieldname": "requested_by",
    "fieldtype": "Link",
    "in_list_view": 1,
-   "label": "Asked by",
+   "label": "Requested by",
    "options": "User",
    "read_only": 1
   },
   {
    "fieldname": "who_section",
    "fieldtype": "Section Break",
-   "label": "Who is asked"
+   "label": "Collaborator"
   },
   {
    "fieldname": "ask_user",
@@ -134,12 +134,12 @@
   {
    "fieldname": "reason_section",
    "fieldtype": "Section Break",
-   "label": "What help is needed"
+   "label": "Collaboration details"
   },
   {
    "fieldname": "reason",
    "fieldtype": "Small Text",
-   "label": "What do you need help with?",
+   "label": "What collaboration is needed?",
    "reqd": 1
   },
   {
@@ -175,7 +175,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-09 10:00:00.000000",
+ "modified": "2026-12-09 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Anant",
  "name": "Anant Collaboration Request",

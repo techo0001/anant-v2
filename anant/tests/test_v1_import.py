@@ -113,14 +113,7 @@ class TestV1Import(AnantTestCase):
 
 	def seed(self):
 		frappe.set_user("Administrator")
-		task = frappe.get_doc(
-			{
-				"doctype": "Task",
-				"subject": "v1 task",
-				"status": "Working",
-				"exp_end_date": add_days(today(), 3),
-			}
-		).insert()
+		task = self.legacy_task(subject="v1 task", status="Working", exp_end_date=add_days(today(), 3))
 		frappe.db.delete("Anant Task Member", {"parent": task.name})
 		put(
 			"Anant Task User",
@@ -262,7 +255,7 @@ class TestV1Import(AnantTestCase):
 		)
 		self.assertEqual(team[0].user, u("owner"))
 		self.assertEqual(team[0].member_role, "Owner")
-		self.assertEqual(team[1].joined_via, "Help request")
+		self.assertEqual(team[1].joined_via, "Collaboration")
 
 		self.assertEqual(frappe.db.get_value("Anant Check Template", tpl, "check_type"), "Safety")
 		rounds = frappe.get_all(

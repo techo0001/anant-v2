@@ -1,4 +1,4 @@
-"""Task team: the owner and helpers on a task, with their share of the work.
+"""Task users: the owner and contributors on a task, with their share of the work.
 
 People on the team get the Task shared with them (read and write) through ERPNext document
 sharing, so they can open it without any broad Task permission. Leaving the team removes the share.
@@ -11,7 +11,7 @@ from frappe import _
 from frappe.utils import flt, today
 
 OWNER = "Owner"
-HELPER = "Helper"
+HELPER = "Contributor"
 
 
 def team_users(task) -> list[str]:
@@ -61,7 +61,7 @@ def validate(task):
 	total = 0.0
 	for row in rows:
 		if row.user in seen:
-			frappe.throw(_("{0} is on the task team twice.").format(row.full_name or row.user))
+			frappe.throw(_("{0} is in the task users twice.").format(row.full_name or row.user))
 		seen.add(row.user)
 		if row.member_role == OWNER:
 			owners += 1
@@ -71,7 +71,7 @@ def validate(task):
 		if not row.joined_on:
 			row.joined_on = today()
 	if owners != 1:
-		frappe.throw(_("A task team needs exactly one owner."))
+		frappe.throw(_("A task needs exactly one owner in its users."))
 	if total and abs(total - 100) > 0.01:
 		frappe.throw(_("Shares of work add up to {0}%. They need to add up to 100%.").format(flt(total, 2)))
 
@@ -138,7 +138,7 @@ def add_member(
 ):
 	"""Add a person to the team. take_share_from moves that much share from another member."""
 	if is_member(task, user):
-		frappe.throw(_("{0} is already on the task team.").format(user))
+		frappe.throw(_("{0} is already one of the task users.").format(user))
 	if take_share_from and share:
 		giver = _row(task, take_share_from)
 		if not giver or flt(giver.share) < flt(share):
@@ -155,7 +155,7 @@ def remove_member(task, user: str, give_share_to: str | None = None):
 	if not row:
 		return
 	if row.member_role == OWNER:
-		frappe.throw(_("The owner cannot leave the team until someone else owns the task."))
+		frappe.throw(_("The owner cannot leave the task until someone else owns it."))
 	receiver = _row(task, give_share_to) if give_share_to else _row(task, task_owner(task))
 	if receiver:
 		receiver.share = flt(receiver.share) + flt(row.share)
@@ -228,7 +228,7 @@ def on_todo_change(todo, method=None):
 	activity.log(
 		task,
 		"Team change",
-		_("{0} joined the task team as {1}").format(
-			row.full_name or row.user, _("owner") if row.member_role == OWNER else _("helper")
+		_("{0} joined the task users as {1}").format(
+			row.full_name or row.user, _("owner") if row.member_role == OWNER else _("contributor")
 		),
 	)

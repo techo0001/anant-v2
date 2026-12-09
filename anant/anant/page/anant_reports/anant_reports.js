@@ -1,46 +1,128 @@
-// Reports: home for viewers. Tasks by stage, delays, review rounds and check results.
+// Reports: home for viewers. Tasks by stage, delays, first-pass yield, cycle time, rework and checks,
+// with a date range and a CSV download of what is on screen.
 anant.ui.register("anant-reports", __("Reports"), (page) => {
-	const filters = { project: null };
-	const project = page.add_field({
-		fieldtype: "Link", fieldname: "project", label: __("Project"), options: "Project",
-		change: () => { filters.project = project.get_value() || null; render(); },
-	});
+	const filters = { project: null, from_date: null, to_date: null };
+	const field = (fieldtype, fieldname, label, options) => {
+		const control = page.add_field({
+			fieldtype, fieldname, label, options,
+			change: () => {
+				const v = control.get_value() || null;
+				if (v === filters[fieldname]) return;
+				filters[fieldname] = v;
+				render();
+			},
+		});
+		return control;
+	};
+	field("Link", "project", __("Project"), "Project");
+	field("Date", "from_date", __("From"));
+	field("Date", "to_date", __("To"));
+	let last = null;
+	page.add_inner_button(__("Download CSV"), () => last && download(last));
+
+	// Horizontal bars drawn as inline SVG (no chart library): label, bar, value.
+	const bars = (rows, tone = "") => {
+		if (!rows.length) return "";
+		const max = Math.max(1, ...rows.map((r) => Number(r.value) || 0));
+		return `<div class="anant-bars">${rows
+			.map((r) => {
+				const w = Math.max(0, Math.round(((Number(r.value) || 0) / max) * 1000) / 10);
+				return `<div class="anant-bar-row ${r.tone || tone}"><div class="anant-bar-label" title="${anant.esc(r.title || r.label_text || "")}">${r.label}</div>
+					<svg viewBox="0 0 100 12" preserveAspectRatio="none" role="img" aria-label="${anant.esc(String(r.value_text ?? r.value))}">
+						<rect class="anant-bar-bg" x="0" y="0" width="100" height="12" rx="3"></rect>
+						<rect class="anant-bar-fg" x="0" y="0" width="${w}" height="12" rx="3"></rect></svg>
+					<div class="anant-bar-value">${anant.esc(String(r.value_text ?? r.value))}</div></div>`;
+			})
+			.join("")}</div>`;
+	};
+	const pct = (v) => (v == null ? "–" : `${v}%`);
+	const hours = (h) => (h >= 48 ? __("{0} days", [Math.round((h / 24) * 10) / 10]) : __("{0} h", [h]));
+
 	const render = () =>
 		anant.ui.load(page, "home.reports", filters, (d) => {
-			const max = Math.max(1, ...Object.values(d.stage_counts));
-			const bars = anant.STAGES.map((s) => {
-				const n = d.stage_counts[s.key] || 0;
-				return `<div class="anant-row" style="grid-template-columns: 140px minmax(0,1fr) 48px">
-					<div>${anant.ui.pill(s.key)}</div>
-					<div class="anant-track-seg is-${s.css}"><span class="anant-track-bar" style="width:${(n / max) * 100}%"></span></div>
-					<div class="text-right" style="font-variant-numeric: tabular-nums">${n}</div></div>`;
-			}).join("");
+			last = d;
+			const stage_bars = bars(
+				anant.STAGES.map((s) => ({ label: anant.ui.pill(s.key), label_text: __(s.key), value: d.stage_counts[s.key] || 0, tone: "tone-" + s.css }))
+			);
+			const fp = d.first_pass || {};
+			const cycle = d.cycle_time || {};
+			const cycle_rows = ["In progress", "In review", "Changes needed"]
+				.filter((s) => cycle[s])
+				.map((s) => ({ label: anant.ui.pill(s), label_text: __(s), value: cycle[s].avg_hours, value_text: hours(cycle[s].avg_hours),
+					tone: "tone-" + anant.ui.stage(s).css }));
+			const failing = (d.failing_points || []).map((f) => ({ label: anant.esc(f.check_point), label_text: f.check_point, value: f.failures, tone: "tone-cn" }));
+			const rework = (d.rework_by_project || []).filter((p) => p.reworks).map((p) => ({ label: anant.esc(p.project), label_text: p.project,
+				value: p.reworks, value_text: `${p.reworks} · ${__("avg {0} rounds", [p.avg_rounds])}`, tone: "tone-cn" }));
 			const check_cell = (kind) => {
 				const c = d.checks[kind] || {};
-				return `${__(kind)}: ${__("{0} passed, {1} failed, {2} re-checked", [c.Passed || 0, c.Failed || 0, c["Re-checked"] || 0])}`;
+				return `${__(kind)}: ${__("{0} passed, {1} failed, {2} re-checked, {3} waived, {4} postponed",
+					[c.Passed || 0, c.Failed || 0, c["Re-checked"] || 0, c.Waived || 0, c.Postponed || 0])}`;
 			};
 			page.$body.html(`
 				${anant.ui.cards([
 					{ label: __("Tasks"), value: d.total },
 					{ label: __("Done"), value: d.stage_counts["Done"] || 0 },
 					{ label: __("Late"), value: d.delays.length, tone: d.delays.length ? "late" : "" },
+					{ label: __("First-pass yield (reviews)"), value: pct(fp.percent) },
+					{ label: __("First-pass yield (checks)"), value: pct(fp.checks_percent) },
 				])}
 				<div class="anant-grid-2"><div>
-					${anant.ui.section(__("Tasks by stage"), `<div class="anant-rows">${bars}</div>`)}
+					${anant.ui.section(__("Tasks by stage"), stage_bars)}
+					${anant.ui.section(__("Average time in each stage"), cycle_rows.length ? bars(cycle_rows)
+						: anant.ui.empty(__("Not enough stage changes yet.")))}
 					${anant.ui.section(__("Late tasks"), d.delays.length ? anant.ui.scroll(`<div class="anant-rows">${d.delays.map((t) => `
 						<div class="anant-row" style="grid-template-columns: minmax(0,1fr) auto auto">
 						<div>${anant.ui.task_link(t.name, t.subject)}<div class="anant-row-sub">${anant.esc(t.project || "")} · ${anant.esc(t.owner_name || "")}</div></div>
 						<div class="anant-row-due is-late">${__("{0} days late", [t.days_late])}</div><div>${anant.ui.pill(t.anant_stage)}</div></div>`).join("")}</div>`)
 						: anant.ui.empty(__("Nothing is late.")))}
 				</div><div>
+					${anant.ui.section(__("First-pass yield"), `<p class="anant-item-meta">${__(
+						"{0} of {1} reviewed tasks were approved without being sent back. {2} of {3} first checks passed.",
+						[fp.first_pass || 0, fp.reviewed || 0, fp.checks_passed || 0, fp.checks_total || 0])}</p>`)}
+					${anant.ui.section(__("Rework by project"), rework.length ? bars(rework) : anant.ui.empty(__("No rework.")))}
+					${anant.ui.section(__("Top failing check points"), failing.length ? bars(failing) : anant.ui.empty(__("No failed check points.")))}
 					${anant.ui.section(__("By project"), d.by_project.length ? `<div class="anant-table-wrap"><table class="table table-sm"><thead><tr><th>${__("Project")}</th>
-						<th class="text-right">${__("Open")}</th><th class="text-right">${__("Done")}</th><th class="text-right">${__("Late")}</th></tr></thead><tbody>
+						<th class="text-right">${__("Open")}</th><th class="text-right">${__("Done")}</th><th class="text-right">${__("Late")}</th>
+						<th class="text-right">${__("Rework")}</th></tr></thead><tbody>
 						${d.by_project.map((p) => `<tr><td>${anant.esc(p.project)}</td><td class="text-right">${p.open}</td><td class="text-right">${p.done}</td>
-						<td class="text-right ${p.overdue ? "text-danger" : ""}">${p.overdue}</td></tr>`).join("")}</tbody></table></div>` : anant.ui.empty(__("No projects yet.")))}
+						<td class="text-right ${p.overdue ? "text-danger" : ""}">${p.overdue}</td><td class="text-right">${p.reworks || 0}</td></tr>`).join("")}</tbody></table></div>` : anant.ui.empty(__("No projects yet.")))}
 					${anant.ui.section(__("Review rounds per task"), d.review_rounds.length ? d.review_rounds.map((r) =>
 						`<div class="anant-item-meta">${__("{0} round(s): {1} task(s)", [r.rounds, r.tasks])}</div>`).join("") : anant.ui.empty(__("No reviews yet.")))}
 					${anant.ui.section(__("Check results"), `<div class="anant-item-meta">${check_cell("Quality")}</div><div class="anant-item-meta">${check_cell("Safety")}</div>`)}
 				</div></div>`);
 		});
+
+	// One CSV with a section per table, built in the browser from the figures on screen.
+	const download = (d) => {
+		const rows = [];
+		const range = [filters.project || __("All projects"), filters.from_date || "", filters.to_date || ""];
+		rows.push([__("Anant report"), ...range], []);
+		rows.push([__("Stage"), __("Tasks")]);
+		anant.STAGES.forEach((s) => rows.push([s.key, d.stage_counts[s.key] || 0]));
+		const fp = d.first_pass || {};
+		rows.push([], [__("First-pass yield"), __("Count"), __("Of"), __("Percent")]);
+		rows.push([__("Reviews"), fp.first_pass || 0, fp.reviewed || 0, fp.percent ?? ""]);
+		rows.push([__("Checks"), fp.checks_passed || 0, fp.checks_total || 0, fp.checks_percent ?? ""]);
+		rows.push([], [__("Stage"), __("Average hours"), __("Stays counted")]);
+		Object.entries(d.cycle_time || {}).forEach(([s, c]) => rows.push([s, c.avg_hours, c.stays]));
+		rows.push([], [__("Project"), __("Open"), __("Done"), __("Late"), __("Rework"), __("Average review rounds")]);
+		d.by_project.forEach((p) => rows.push([p.project, p.open, p.done, p.overdue, p.reworks || 0, p.avg_rounds || 0]));
+		rows.push([], [__("Check point"), __("Failures")]);
+		(d.failing_points || []).forEach((f) => rows.push([f.check_point, f.failures]));
+		rows.push([], [__("Late task"), __("Subject"), __("Project"), __("Owner"), __("Days late"), __("Stage")]);
+		d.delays.forEach((t) => rows.push([t.name, t.subject, t.project || "", t.owner_name || "", t.days_late, t.anant_stage]));
+		const cell = (v) => {
+			let s = v == null ? "" : String(v);
+			if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; // keep spreadsheet apps from running it as a formula
+			return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+		};
+		const csv = "﻿" + rows.map((r) => r.map(cell).join(",")).join("\r\n");
+		const a = document.createElement("a");
+		a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+		a.download = `anant-report-${frappe.datetime.get_today()}.csv`;
+		document.body.appendChild(a);
+		a.click();
+		setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 0);
+	};
 	return render;
 });

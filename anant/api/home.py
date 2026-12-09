@@ -39,6 +39,8 @@ BASE_TASK_FIELDS = [
 	"priority",
 	"progress",
 	"modified",
+	"company",
+	"anant_rework_count",
 ]
 
 
@@ -58,6 +60,32 @@ def _with_stage(tasks):
 			t.anant_stage = TASK_STATUS_STAGE.get(t.status or "Open", STAGES[0])
 		t.setdefault("workflow_state", None)
 	return tasks
+
+
+def _with_blockers(tasks):
+	"""Unfinished tasks each task depends on (ERPNext Depends on), in one query."""
+	from anant.events.task import blocked_by
+
+	blockers = blocked_by([t.name for t in tasks])
+	for t in tasks:
+		t.blocked_by = blockers.get(t.name, [])
+	return tasks
+
+
+def _delegation_info(user):
+	from anant.services.duties import delegations_to
+
+	day = today()
+	away = frappe.get_all(
+		"Anant Delegation",
+		filters={"from_user": user, "active": 1, "to_date": [">=", day]},
+		fields=["name", "to_user", "from_date", "to_date", "company"],
+		order_by="from_date asc",
+	)
+	for a in away:
+		a.to_name = full_name(a.to_user)
+	acting = [{"user": r.from_user, "name": full_name(r.from_user), "company": r.company} for r in delegations_to(user)]
+	return {"away": away, "acting_for": acting}
 
 
 def can_open_anant() -> bool:
@@ -108,6 +136,7 @@ def _my_tasks(user):
 		limit=500,
 	)
 	_with_stage(tasks)
+	_with_blockers(tasks)
 	actions = workflows.transitions_for_many(tasks, user)
 	for t in tasks:
 		t.transitions = actions.get(t.name, [])
@@ -171,6 +200,7 @@ def my_work():
 		h.to_name = full_name(h.ask_user)
 	open_count = len([t for t in tasks if t.anant_stage not in CLOSED_STAGES])
 	return {
+		"delegation": _delegation_info(user),
 		"first_name": (frappe.db.get_value("User", user, "first_name") or ""),
 		"by_stage": by_stage,
 		"waiting": waiting,
@@ -223,6 +253,7 @@ def _team_tasks(project=None, person=None, with_actions=False):
 	)
 	tasks = [t for t in _with_stage(tasks) if t.anant_stage != "Cancelled"]
 	if with_actions:
+		_with_blockers(tasks)
 		actions = workflows.transitions_for_many(tasks, user)
 		for t in tasks:
 			t.transitions = actions.get(t.name, [])
@@ -277,6 +308,7 @@ def team_board(project: str | None = None, person: str | None = None):
 	if companies is not None:
 		project_filters["company"] = ["in", companies]
 	return {
+		"delegation": _delegation_info(frappe.session.user),
 		"by_stage": by_stage,
 		"overdue": [t for t in tasks if t.overdue],
 		"workload": sorted(workload.values(), key=lambda w: -w["open"]),
@@ -296,8 +328,18 @@ def team_board(project: str | None = None, person: str | None = None):
 
 @frappe.whitelist(methods=["GET"])
 def reports(project: str | None = None, from_date: str | None = None, to_date: str | None = None):
+	"""Management reports. With dates, a task counts when it was made before the end date and
+	something happened on it (it changed) on or after the start date."""
 	require_duty(DUTY_REPORTS, DUTY_DECIDE, DUTY_SETUP, DUTY_MANAGE_QUALITY, DUTY_MANAGE_SAFETY)
 	tasks = _team_tasks(project)
+	if from_date:
+		tasks = [t for t in tasks if t.modified and getdate(t.modified) >= getdate(from_date)]
+	if to_date:
+		created = {
+			r.name: r.creation
+			for r in frappe.get_all("Task", filters={"name": ["in", [t.name for t in tasks] or [""]]}, fields=["name", "creation"])
+		}
+		tasks = [t for t in tasks if created.get(t.name) and getdate(created[t.name]) <= getdate(to_date)]
 	stage_counts = {s: 0 for s in STAGES}
 	for t in tasks:
 		stage_counts[t.anant_stage or STAGES[0]] = stage_counts.get(t.anant_stage or STAGES[0], 0) + 1
@@ -305,26 +347,48 @@ def reports(project: str | None = None, from_date: str | None = None, to_date: s
 	rounds = frappe.get_all(
 		"Anant Review Round",
 		filters={"task": ["in", names]},
-		fields=["task", {"MAX": "round_no", "as": "rounds"}],
-		group_by="task",
+		fields=["task", "round_no", "status", "decision"],
+		order_by="task asc, round_no asc",
 	)
-	round_hist = {}
+	by_task_rounds: dict = {}
 	for r in rounds:
-		round_hist[r.rounds] = round_hist.get(r.rounds, 0) + 1
+		by_task_rounds.setdefault(r.task, []).append(r)
+	round_hist = {}
+	for task_rounds in by_task_rounds.values():
+		top = max(r.round_no for r in task_rounds)
+		round_hist[top] = round_hist.get(top, 0) + 1
 	checks = {}
+	first_checks = {"total": 0, "passed": 0}
+	failing_points: dict = {}
+	check_names: dict = {}
 	for kind, doctype in (("Quality", "Anant Quality Check"), ("Safety", "Anant Safety Check")):
 		rows = frappe.get_all(
 			doctype,
-			filters={"task": ["in", names], "status": ["in", ["Passed", "Failed", "Re-checked"]]},
-			fields=["status", {"COUNT": "*", "as": "n"}],
-			group_by="status",
+			filters={"task": ["in", names], "status": ["in", ["Passed", "Failed", "Re-checked", "Waived", "Postponed"]]},
+			fields=["name", "status", "recheck_of"],
 		)
-		checks[kind] = {r.status: r.n for r in rows}
+		counts = {}
+		for r in rows:
+			counts[r.status] = counts.get(r.status, 0) + 1
+			if not r.recheck_of and r.status in ("Passed", "Failed", "Re-checked"):
+				first_checks["total"] += 1
+				first_checks["passed"] += 1 if r.status == "Passed" else 0
+		checks[kind] = counts
+		check_names[doctype] = [r.name for r in rows]
+	for doctype, parents in check_names.items():
+		if not parents:
+			continue
+		for r in frappe.get_all(
+			"Anant Check Reading",
+			filters={"parenttype": doctype, "parent": ["in", parents], "result": "Fail"},
+			fields=["check_point"],
+		):
+			failing_points[r.check_point] = failing_points.get(r.check_point, 0) + 1
 	by_project = {}
 	for t in tasks:
 		p = by_project.setdefault(
 			t.project or _("No project"),
-			{"project": t.project or _("No project"), "open": 0, "done": 0, "overdue": 0},
+			{"project": t.project or _("No project"), "open": 0, "done": 0, "overdue": 0, "reworks": 0, "rounds": 0, "reviewed": 0},
 		)
 		if t.anant_stage == "Done":
 			p["done"] += 1
@@ -332,6 +396,23 @@ def reports(project: str | None = None, from_date: str | None = None, to_date: s
 			p["open"] += 1
 		if t.overdue:
 			p["overdue"] += 1
+		p["reworks"] += int(t.anant_rework_count or 0)
+		task_rounds = by_task_rounds.get(t.name)
+		if task_rounds:
+			p["reviewed"] += 1
+			p["rounds"] += max(r.round_no for r in task_rounds)
+	for p in by_project.values():
+		p["avg_rounds"] = round(p["rounds"] / p["reviewed"], 2) if p["reviewed"] else 0
+	# first-pass yield: reviewed tasks approved on their first round, never sent back
+	reviewed = [
+		t for t in tasks if any(r.decision == "Approved" for r in by_task_rounds.get(t.name, []))
+	]
+	first_pass = [
+		t
+		for t in reviewed
+		if not int(t.anant_rework_count or 0)
+		and not any(r.decision == "Sent back" for r in by_task_rounds.get(t.name, []))
+	]
 	delays = sorted([t for t in tasks if t.overdue], key=lambda t: str(t.exp_end_date))[:50]
 	for t in delays:
 		t.days_late = (getdate(today()) - getdate(t.exp_end_date)).days
@@ -342,6 +423,57 @@ def reports(project: str | None = None, from_date: str | None = None, to_date: s
 		"by_project": sorted(by_project.values(), key=lambda p: -p["open"]),
 		"delays": delays,
 		"total": len(tasks),
+		"first_pass": {
+			"reviewed": len(reviewed),
+			"first_pass": len(first_pass),
+			"percent": round(100 * len(first_pass) / len(reviewed), 1) if reviewed else None,
+			"checks_total": first_checks["total"],
+			"checks_passed": first_checks["passed"],
+			"checks_percent": round(100 * first_checks["passed"] / first_checks["total"], 1)
+			if first_checks["total"]
+			else None,
+		},
+		"cycle_time": _stage_cycle_time([t.name for t in tasks]),
+		"failing_points": [
+			{"check_point": k, "failures": v}
+			for k, v in sorted(failing_points.items(), key=lambda kv: -kv[1])[:10]
+		],
+		"rework_by_project": sorted(
+			[
+				{"project": p["project"], "reworks": p["reworks"], "avg_rounds": p["avg_rounds"], "reviewed": p["reviewed"]}
+				for p in by_project.values()
+			],
+			key=lambda p: -p["reworks"],
+		),
+	}
+
+
+def _stage_cycle_time(task_names: list[str]) -> dict:
+	"""Average hours a task spends in In progress, In review and Changes needed, from the stage
+	changes in the Anant Activity log (only finished stays are counted)."""
+	from frappe.utils import get_datetime, time_diff_in_hours
+
+	if not task_names:
+		return {}
+	rows = frappe.get_all(
+		"Anant Activity",
+		filters={"task": ["in", task_names], "activity_type": "Stage change"},
+		fields=["task", "to_stage", "on"],
+		order_by="task asc, creation asc",
+	)
+	totals: dict = {}
+	for i, r in enumerate(rows[:-1]):
+		nxt = rows[i + 1]
+		if nxt.task != r.task or not r.to_stage:
+			continue
+		hours = max(time_diff_in_hours(get_datetime(nxt.on), get_datetime(r.on)), 0)
+		total = totals.setdefault(r.to_stage, [0.0, 0])
+		total[0] += hours
+		total[1] += 1
+	return {
+		stage: {"avg_hours": round(totals[stage][0] / totals[stage][1], 1), "stays": totals[stage][1]}
+		for stage in ("In progress", "In review", "Changes needed")
+		if stage in totals
 	}
 
 

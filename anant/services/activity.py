@@ -22,6 +22,10 @@ def log(
 	"""task may be a Task document or a name."""
 	if isinstance(task, str):
 		task = frappe.db.get_value("Task", task, ["name", "project", "company"], as_dict=True)
+	boss = frappe.flags.get("anant_acting_for")
+	if boss and not user:
+		# a delegate acted: the log names who did it and for whom
+		summary = f"{summary} ({frappe._('acting for {0}').format(frappe.utils.get_fullname(boss))})"
 	doc = frappe.get_doc(
 		{
 			"doctype": "Anant Activity",

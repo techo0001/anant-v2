@@ -9,17 +9,33 @@ import frappe
 from frappe import _
 from frappe.utils import today
 
-from anant.constants import STAGE_CANCELLED, STAGE_DONE, STAGE_IN_REVIEW
+from anant.constants import (
+	STAGE_CANCELLED,
+	STAGE_CHANGES,
+	STAGE_DONE,
+	STAGE_IN_PROGRESS,
+	STAGE_IN_REVIEW,
+	STAGE_NOT_STARTED,
+)
 from anant.services import activity, checks, reviews, team, workflows
 from anant.services.common import deciders_for, full_name
-from anant.services.settings import get_settings
+from anant.services.settings import company_settings, get_settings
+
+
+def _owner_exempt(doc) -> bool:
+	"""Templates, file imports and migrate, and tasks ERPNext copies from a project template
+	(they get an owner before work starts) do not need an owner when they are created."""
+	return bool(doc.get("is_template") or _bulk_load() or doc.get("template_task") or doc.flags.get("anant_internal"))
 
 
 def validate(doc, method=None):
 	if doc.is_new():
 		team.fill_from_assignments(doc)
-		if not doc.get("anant_task_size"):
-			doc.anant_task_size = get_settings().default_task_size or "Standard"
+		if not _owner_exempt(doc) and not team.task_owner(doc):
+			frappe.throw(
+				_("Assign a Task Owner in the Users tab before creating this task."),
+				title=_("Task Owner needed"),
+			)
 	team.validate(doc)
 
 	wf_map = workflows.get_map(doc.company)
@@ -47,6 +63,23 @@ def validate(doc, method=None):
 
 
 def _gate(doc, before, old_stage, new_stage, wf_map):
+	leaving_start = (old_stage or STAGE_NOT_STARTED) == STAGE_NOT_STARTED and new_stage not in (
+		STAGE_NOT_STARTED,
+		STAGE_CANCELLED,
+	)
+	if leaving_start and not doc.get("is_template"):
+		owner = team.task_owner(doc)
+		if not owner or not frappe.db.get_value("User", owner, "enabled"):
+			frappe.throw(
+				_("Assign a Task Owner before starting work on this task."), title=_("Task Owner needed")
+			)
+		_check_dependencies(doc)
+	if new_stage == STAGE_CHANGES and old_stage != STAGE_CHANGES:
+		if not (frappe.flags.get("anant_amendment_notes") or reviews.amendment_remarks(doc)):
+			frappe.throw(
+				_("Please enter the reason for amendment. Use the Send back button, or fill in Amendment Remarks and save before you use the workflow action."),
+				title=_("Reason for amendment needed"),
+			)
 	stopper = checks.stopping_check(doc.name)
 	if stopper and new_stage != STAGE_CANCELLED:
 		frappe.throw(
@@ -64,6 +97,57 @@ def _gate(doc, before, old_stage, new_stage, wf_map):
 			)
 	old_row = workflows.state_row(before, wf_map)
 	reviews.validate_stage_move(doc, old_stage, new_stage, old_row)
+
+
+def blocked_by(task_names: list[str]) -> dict[str, list[dict]]:
+	"""Unfinished predecessors (ERPNext "Depends on") of each task, in one query."""
+	out = {name: [] for name in task_names}
+	if not task_names:
+		return out
+	rows = frappe.get_all(
+		"Task Depends On",
+		filters={"parenttype": "Task", "parent": ["in", task_names]},
+		fields=["parent", "task"],
+	)
+	preds = {r.task for r in rows if r.task}
+	info = {
+		t.name: t
+		for t in frappe.get_all(
+			"Task",
+			filters={"name": ["in", list(preds) or [""]]},
+			fields=["name", "subject", "status", "anant_stage"],
+		)
+	}
+	for r in rows:
+		t = info.get(r.task)
+		if t and t.anant_stage not in (STAGE_DONE, STAGE_CANCELLED) and t.status not in ("Completed", "Cancelled"):
+			out[r.parent].append({"task": t.name, "subject": t.subject, "stage": t.anant_stage})
+	return out
+
+
+def _check_dependencies(doc):
+	"""With "Block start until dependencies are done" on, a task cannot start while a task it
+	depends on is unfinished."""
+	cs = company_settings(doc.get("company"))
+	if not (cs and cs.get("block_start_on_dependencies")):
+		return
+	preds = [d.task for d in (doc.get("depends_on") or []) if d.task]
+	if not preds:
+		return
+	waiting = [
+		t
+		for t in frappe.get_all(
+			"Task", filters={"name": ["in", preds]}, fields=["name", "subject", "status", "anant_stage"]
+		)
+		if t.anant_stage not in (STAGE_DONE, STAGE_CANCELLED) and t.status not in ("Completed", "Cancelled")
+	]
+	if waiting:
+		frappe.throw(
+			_("This task depends on {0}, which is not done yet.").format(
+				", ".join(f"{t.subject} ({t.name})" for t in waiting)
+			),
+			title=_("Blocked by other tasks"),
+		)
 
 
 def _bulk_load() -> bool:
@@ -112,6 +196,11 @@ def on_update(doc, method=None):
 		to_stage=doc.anant_stage,
 		workflow_state=workflows.task_state(doc),
 	)
+
+	if doc.anant_stage == STAGE_CHANGES and old_stage != STAGE_CHANGES:
+		reviews.increment_rework_count(doc)
+	elif doc.anant_stage == STAGE_IN_REVIEW and old_stage != STAGE_IN_REVIEW:
+		reviews.clear_amendment_remarks(doc)
 
 	opens_review = row.open_review if row else doc.anant_stage == STAGE_IN_REVIEW
 	was_review = old_row.open_review if old_row else old_stage == STAGE_IN_REVIEW

@@ -27,7 +27,8 @@ anant.ui.register("anant-review-queue", __("Review Queue"), (page) => {
 		if (d.can_decide) btns.push(`<button class="btn btn-xs btn-primary" data-decide="${r.name}">${__("Decide")}</button>`);
 		return `<div class="anant-item"><div class="anant-item-main">
 			<div class="anant-item-title">${anant.ui.task_link(r.task, r.task_subject)} · ${__("Round {0}", [r.round_no])}
-				<span class="indicator-pill ${r.status === "Recommended" ? "blue" : "purple"}">${__(r.status)}</span></div>
+				<span class="indicator-pill ${r.status === "Recommended" ? "blue" : "purple"}">${__(r.status)}</span>
+				${anant.ui.age_pill(r)} ${anant.ui.acting(r)}</div>
 			<div class="anant-item-meta">${anant.esc(r.project || "")} · ${__("Submitted by {0}", [anant.esc(r.submitted_by_name)])} ${anant.ui.ago(r.submitted_on)}</div>
 			${r.submission_notes ? `<div class="anant-quote">${anant.esc(r.submission_notes)}</div>` : ""}
 			${r.recommendation ? `<div class="anant-item-meta">${__("{0} recommends: {1}", [anant.esc(r.reviewer_name), __(r.recommendation)])}</div>` : ""}

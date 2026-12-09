@@ -1,4 +1,4 @@
-"""Requests from the task team: more time, hand over, leave a task, ask for help.
+"""Requests from the task users: more time, hand over, leave a task, collaboration.
 
 Each request is its own record, so ERPNext permissions, the activity log and notifications work
 on them like any other document. Approvals are listed together on the Approvals screen.
@@ -11,7 +11,15 @@ from frappe.utils import date_diff, flt, get_datetime, getdate, now_datetime
 from anant.constants import DUTY_DECIDE, DUTY_SETUP, DUTY_WORK
 from anant.services import activity
 from anant.services.common import deciders_for, full_name, get_task
-from anant.services.duties import has_duty, require_access, require_duty, user_can_access_project
+from anant.services.duties import (
+	acting_for,
+	check_delegation,
+	delegations_to,
+	has_duty,
+	require_access,
+	require_duty,
+	user_can_access_project,
+)
 from anant.services.settings import company_settings, get_settings, require_feature
 from anant.services.team import (
 	add_member,
@@ -31,7 +39,7 @@ def request_extension(task_name: str, new_end_date: str, reason: str, evidence: 
 	require_duty(DUTY_WORK)
 	task = get_task(task_name)
 	if not is_member(task):
-		frappe.throw(_("Only the task team can ask for more time."), frappe.PermissionError)
+		frappe.throw(_("Only the task users can ask for more time."), frappe.PermissionError)
 	if frappe.db.exists("Anant Deadline Extension", {"task": task.name, "status": "Waiting for approval"}):
 		frappe.throw(_("A request for more time is already waiting on this task."))
 	current = getdate(task.exp_end_date) if task.exp_end_date else None
@@ -107,6 +115,17 @@ def step_approvers(ext, task=None) -> list[str]:
 	return [u for u in users if u not in exclude]
 
 
+def _delegated_approver(user, approvers, task) -> str | None:
+	"""The approver `user` acts for on this task, if any (never someone on the task)."""
+	from anant.services.team import is_member
+
+	for row in delegations_to(user):
+		if row.from_user in approvers and (not row.company or row.company == task.get("company")):
+			if not is_member(task.get("name"), row.from_user):
+				return row.from_user
+	return None
+
+
 def _current_step(ext):
 	for s in ext.approval_steps:
 		if s.step_no == ext.current_step:
@@ -128,8 +147,14 @@ def decide_extension(name: str, approve: bool, notes: str | None = None):
 	require_access(task)
 	if not approve and not (notes or "").strip():
 		frappe.throw(_("Say why you are rejecting this request."))
-	if frappe.session.user != "Administrator" and frappe.session.user not in step_approvers(ext, task):
-		frappe.throw(_("This step is waiting on someone else."), frappe.PermissionError)
+	me = frappe.session.user
+	approvers = step_approvers(ext, task)
+	frappe.flags.anant_acting_for = None
+	if me != "Administrator" and me not in approvers:
+		boss = _delegated_approver(me, approvers, task)
+		if not boss:
+			frappe.throw(_("This step is waiting on someone else."), frappe.PermissionError)
+		frappe.flags.anant_acting_for = boss
 	step = _current_step(ext)
 	step.decision = "Approved" if approve else "Rejected"
 	step.decided_by = frappe.session.user
@@ -193,69 +218,53 @@ def start_handover(
 	reason: str,
 	to_user: str | None = None,
 	checklist: list[dict] | None = None,
+	from_user: str | None = None,
 ):
+	"""Hand over (project managers only) or Leave this task (anyone on the task).
+
+	Hand over: a project manager moves the task from its owner (or from_user) to to_user. to_user
+	accepts, and that completes it: the manager who started it is recorded as the decider, so there
+	is no second approval.
+
+	Leave this task: the person leaving gives a reason and ticks the exit checklist. It goes to a
+	project manager, who picks the new owner when the person leaving owns the task.
+	"""
 	require_feature("enable_handover", "Hand over and leave a task")
 	task = get_task(task_name)
+	require_access(task)
 	me = frappe.session.user
+	if handover_type == "Hand over":
+		return _manager_handover(task, reason, to_user, from_user)
+	if handover_type != "Leave this task":
+		frappe.throw(_("Unknown request type."))
 	if not is_member(task, me):
-		frappe.throw(_("You are not on this task's team."), frappe.PermissionError)
+		frappe.throw(_("You are not one of this task's users."), frappe.PermissionError)
 	if frappe.db.exists(
 		"Anant Handover",
-		{
-			"task": task.name,
-			"from_user": me,
-			"status": ["in", ["Waiting for new owner", "Waiting for approval"]],
-		},
+		{"task": task.name, "from_user": me, "status": ["in", ["Waiting for new owner", "Waiting for approval"]]},
 	):
 		frappe.throw(_("You already have a hand over or leave request waiting on this task."))
-	is_owner = task_owner(task) == me
-	if handover_type == "Hand over" and not is_owner:
-		frappe.throw(_("Only the task owner can hand the task over. Use Leave this task instead."))
-	if is_owner and not to_user:
-		frappe.throw(_("Pick who takes over the task before you leave it."))
-	if to_user == me:
-		frappe.throw(_("Pick someone other than yourself."))
-	if to_user and not user_can_access_project(to_user, task.project):
-		frappe.throw(_("{0} cannot see this project.").format(full_name(to_user)))
 	ho = frappe.new_doc("Anant Handover")
-	ho.update(
-		{
-			"handover_type": handover_type,
-			"task": task.name,
-			"from_user": me,
-			"to_user": to_user,
-			"reason": reason,
-		}
+	ho.update({"handover_type": handover_type, "task": task.name, "from_user": me, "reason": reason})
+	items = (
+		checklist
+		if checklist is not None
+		else [
+			{"item": line.strip(), "done": 0}
+			for line in (get_settings().exit_checklist or "").splitlines()
+			if line.strip()
+		]
 	)
-	if handover_type == "Leave this task":
-		items = (
-			checklist
-			if checklist is not None
-			else [
-				{"item": line.strip(), "done": 0}
-				for line in (get_settings().exit_checklist or "").splitlines()
-				if line.strip()
-			]
-		)
-		for row in items:
-			ho.append("checklist", {"item": row.get("item"), "done": row.get("done")})
-		if any(not r.done for r in ho.checklist):
-			frappe.throw(_("Tick every item on the checklist before you leave the task."))
-	if to_user:
-		ho.status = "Waiting for new owner"
-	else:
-		ho.status = "Waiting for approval" if _needs_approval(task) else "Done"
+	for row in items:
+		ho.append("checklist", {"item": row.get("item"), "done": row.get("done")})
+	if any(not r.done for r in ho.checklist):
+		frappe.throw(_("Tick every item on the checklist before you leave the task."))
+	# the owner's place has to be filled by a manager, so an owner always waits for approval
+	owner_leaving = task_owner(task) == me
+	ho.status = "Waiting for approval" if (owner_leaving or _needs_approval(task)) else "Done"
 	ho.insert(ignore_permissions=True)
-	kind = "Hand over" if handover_type == "Hand over" else "Leave task"
-	activity.log(task, kind, _("{0} started: {1}").format(_(handover_type), reason), reference=ho)
-	if ho.status == "Waiting for new owner":
-		activity.notify(
-			to_user,
-			_("{0} wants you to take over {1}").format(full_name(me), task.subject),
-			doc=ho,
-			message=reason,
-		)
-	elif ho.status == "Waiting for approval":
+	activity.log(task, "Leave task", _("{0} started: {1}").format(_(handover_type), reason), reference=ho)
+	if ho.status == "Waiting for approval":
 		activity.notify(
 			deciders_for(task, [me]),
 			_("{0} wants to leave {1}").format(full_name(me), task.subject),
@@ -264,6 +273,66 @@ def start_handover(
 		)
 	else:
 		_apply_handover(ho, task)
+	return ho
+
+
+def _manager_handover(task, reason, to_user, from_user):
+	require_duty(DUTY_DECIDE)
+	me = frappe.session.user
+	from_user = from_user or task_owner(task)
+	if not from_user or not is_member(task, from_user):
+		frappe.throw(_("Pick who hands the task over (one of its users)."))
+	if not to_user:
+		frappe.throw(_("Pick the new owner."))
+	if to_user == from_user:
+		frappe.throw(_("The new owner has to be someone else."))
+	if not frappe.db.get_value("User", to_user, "enabled"):
+		frappe.throw(_("{0} is not an active user.").format(to_user))
+	if not user_can_access_project(to_user, task.project, task.company):
+		frappe.throw(_("{0} cannot see this project.").format(full_name(to_user)))
+	if frappe.db.exists(
+		"Anant Handover",
+		{"task": task.name, "status": ["in", ["Waiting for new owner", "Waiting for approval"]]},
+	):
+		frappe.throw(_("A hand over or leave request is already waiting on this task."))
+	ho = frappe.new_doc("Anant Handover")
+	ho.update(
+		{
+			"handover_type": "Hand over",
+			"task": task.name,
+			"from_user": from_user,
+			"to_user": to_user,
+			"reason": reason,
+			"decided_by": me,
+			"decided_on": now_datetime(),
+		}
+	)
+	# the new owner accepts, unless the manager hands the task to themselves
+	ho.status = "Done" if to_user == me else "Waiting for new owner"
+	ho.insert(ignore_permissions=True)
+	activity.log(
+		task,
+		"Hand over",
+		_("{0} started a hand over from {1} to {2}: {3}").format(
+			full_name(me), full_name(from_user), full_name(to_user), reason
+		),
+		reference=ho,
+	)
+	if ho.status == "Done":
+		_apply_handover(ho, task)
+	else:
+		activity.notify(
+			to_user,
+			_("{0} wants you to take over {1}").format(full_name(me), task.subject),
+			doc=ho,
+			message=reason,
+		)
+		activity.notify(
+			from_user,
+			_("{0} is handing {1} over to {2}").format(full_name(me), task.subject, full_name(to_user)),
+			doc=ho,
+			message=reason,
+		)
 	return ho
 
 
@@ -294,7 +363,10 @@ def respond_handover(name: str, accept: bool, notes: str | None = None):
 		)
 		return ho
 	ho.accepted_on = now_datetime()
-	ho.status = "Waiting for approval" if _needs_approval(task) else "Done"
+	# a hand over is started by a project manager, so accepting completes it
+	ho.status = "Done" if (ho.decided_by or not _needs_approval(task)) else "Waiting for approval"
+	if ho.status == "Done" and not ho.decided_by:
+		ho.decided_on = now_datetime()
 	ho.save(ignore_permissions=True)
 	activity.log(task, "Hand over", _("{0} accepted").format(full_name(ho.to_user)), reference=ho)
 	if ho.status == "Done":
@@ -308,7 +380,9 @@ def respond_handover(name: str, accept: bool, notes: str | None = None):
 	return ho
 
 
-def decide_handover(name: str, approve: bool, notes: str | None = None):
+def decide_handover(name: str, approve: bool, notes: str | None = None, to_user: str | None = None):
+	"""A project manager approves or rejects a request. When the owner is leaving, the manager
+	picks the new owner (to_user)."""
 	require_duty(DUTY_DECIDE)
 	ho = _lock("Anant Handover", name)
 	if ho.status != "Waiting for approval":
@@ -317,8 +391,23 @@ def decide_handover(name: str, approve: bool, notes: str | None = None):
 		frappe.throw(_("You cannot approve a hand over you are part of."))
 	task = frappe.get_doc("Task", ho.task)
 	require_access(task)
+	boss = check_delegation(task, DUTY_DECIDE)
+	if boss and boss in (ho.from_user, ho.to_user):
+		frappe.throw(_("You cannot approve a hand over that the person you act for is part of."))
 	if not approve and not (notes or "").strip():
 		frappe.throw(_("Say why you are rejecting this request."))
+	if approve and ho.handover_type == "Leave this task":
+		owner_leaving = task_owner(task) == ho.from_user
+		if to_user:
+			if to_user == ho.from_user:
+				frappe.throw(_("The new owner has to be someone else."))
+			if not frappe.db.get_value("User", to_user, "enabled"):
+				frappe.throw(_("{0} is not an active user.").format(to_user))
+			if not user_can_access_project(to_user, task.project, task.company):
+				frappe.throw(_("{0} cannot see this project.").format(full_name(to_user)))
+			ho.to_user = to_user
+		elif owner_leaving and not ho.to_user:
+			frappe.throw(_("{0} owns this task. Pick the new owner before you approve.").format(full_name(ho.from_user)))
 	ho.decided_by = frappe.session.user
 	ho.decided_on = now_datetime()
 	ho.response_notes = notes
@@ -365,7 +454,7 @@ def _apply_handover(ho, task):
 	activity.notify(team_users(task) + [ho.from_user], summary, doc=task)
 
 
-# ================================================================ ask for help
+# ================================================================ collaboration
 
 
 HELP_PENDING = ("Waiting for approval", "Waiting for answer")
@@ -377,7 +466,7 @@ def _is_manager(user: str | None = None) -> bool:
 
 
 def pending_offers(task_name: str, giver: str, exclude: str | None = None) -> float:
-	"""Share already offered by `giver` in help requests on this task that are still open."""
+	"""Share already offered by `giver` in collaboration requests on this task that are still open."""
 	rows = frappe.get_all(
 		"Anant Collaboration Request",
 		filters={"task": task_name, "status": ["in", HELP_PENDING], "share_giver": giver},
@@ -389,31 +478,31 @@ def pending_offers(task_name: str, giver: str, exclude: str | None = None) -> fl
 def ask_for_help(
 	task_name: str, ask_user: str, reason: str, share_offered: float = 0, department: str | None = None
 ):
-	"""Ask someone to join the task team.
+	"""Ask someone to join the task users as a collaborator.
 
 	Anyone on the team may ask, and so may a project manager who is not on it. The share offered
 	comes from the person asking (or, for a manager not on the team, from the task owner) and is
 	held back while the request is open, so the same share cannot be offered twice. Someone who
 	cannot see the project yet needs a manager's approval first, unless a manager asked.
 	"""
-	require_feature("enable_collaboration", "Ask for help")
+	require_feature("enable_collaboration", "Collaboration")
 	task = get_task(task_name)
 	require_access(task)
 	me = frappe.session.user
 	member = is_member(task, me)
 	manager = _is_manager(me)
 	if not member and not manager:
-		frappe.throw(_("Only the task team or a project manager can ask for help."), frappe.PermissionError)
+		frappe.throw(_("Only the task users or a project manager can request collaboration."), frappe.PermissionError)
 	if not ask_user or not frappe.db.exists("User", {"name": ask_user, "enabled": 1}):
 		frappe.throw(_("Pick someone to ask."))
 	if ask_user == me:
 		frappe.throw(_("Pick someone other than yourself."))
 	if is_member(task, ask_user):
-		frappe.throw(_("{0} is already on the task team.").format(full_name(ask_user)))
+		frappe.throw(_("{0} is already one of the task users.").format(full_name(ask_user)))
 	if frappe.db.exists(
 		"Anant Collaboration Request", {"task": task.name, "ask_user": ask_user, "status": ["in", HELP_PENDING]}
 	):
-		frappe.throw(_("{0} has already been asked to help on this task.").format(full_name(ask_user)))
+		frappe.throw(_("{0} has already been asked to collaborate on this task.").format(full_name(ask_user)))
 	share_offered = flt(share_offered)
 	if share_offered < 0:
 		frappe.throw(_("A share of work cannot be below zero."))
@@ -425,7 +514,7 @@ def ask_for_help(
 		free = flt(row.share if row else 0) - pending_offers(task.name, giver)
 		if share_offered > free + 0.001:
 			frappe.throw(
-				_("{0} can offer at most {1}% now (the rest is already offered in open help requests).").format(
+				_("{0} can offer at most {1}% now (the rest is already offered in open collaboration requests).").format(
 					_("You") if giver == me else full_name(giver), flt(max(free, 0), 2)
 				)
 			)
@@ -450,11 +539,11 @@ def ask_for_help(
 	req.insert(ignore_permissions=True)
 	if not needs_approval:
 		_let_invitee_in(task, ask_user)
-	activity.log(task, "Help request", _("Asked {0} for help").format(full_name(ask_user)), reference=req)
+	activity.log(task, "Collaboration", _("Asked {0} to collaborate").format(full_name(ask_user)), reference=req)
 	if needs_approval:
 		activity.notify(
 			deciders_for(task, [me]),
-			_("{0} wants {1} to help on {2}. {1} cannot see the project yet, so this needs your approval.").format(
+			_("{0} wants {1} to collaborate on {2}. {1} cannot see the project yet, so this needs your approval.").format(
 				full_name(me), full_name(ask_user), task.subject
 			),
 			doc=req,
@@ -463,7 +552,7 @@ def ask_for_help(
 	else:
 		activity.notify(
 			ask_user,
-			_("{0} asks for your help on {1}").format(full_name(me), task.subject),
+			_("{0} asks you to collaborate on {1}").format(full_name(me), task.subject),
 			doc=req,
 			message=reason,
 		)
@@ -492,16 +581,19 @@ def _let_invitee_in(task, user: str):
 
 
 def decide_help(name: str, approve: bool, notes: str | None = None):
-	"""A manager lets someone who cannot see the project be asked for help (or not)."""
+	"""A manager lets someone who cannot see the project be asked to collaborate (or not)."""
 	require_duty(DUTY_DECIDE)
 	req = _lock("Anant Collaboration Request", name)
 	if req.status != "Waiting for approval":
 		frappe.throw(_("This request is not waiting for approval."))
 	me = frappe.session.user
 	if me in (req.requested_by, req.ask_user):
-		frappe.throw(_("You cannot approve a help request you are part of."))
+		frappe.throw(_("You cannot approve a collaboration request you are part of."))
 	task = frappe.get_doc("Task", req.task)
 	require_access(task)
+	boss = check_delegation(task, DUTY_DECIDE)
+	if boss and boss in (req.requested_by, req.ask_user):
+		frappe.throw(_("You cannot approve a collaboration request that the person you act for is part of."))
 	if not approve and not (notes or "").strip():
 		frappe.throw(_("Say why you are rejecting this request."))
 	req.approved_by = me
@@ -511,18 +603,18 @@ def decide_help(name: str, approve: bool, notes: str | None = None):
 	req.save(ignore_permissions=True)
 	if approve:
 		_let_invitee_in(task, req.ask_user)
-		activity.log(task, "Help request", _("Help from {0} approved").format(full_name(req.ask_user)), reference=req)
+		activity.log(task, "Collaboration", _("Collaboration with {0} approved").format(full_name(req.ask_user)), reference=req)
 		activity.notify(
 			req.ask_user,
-			_("{0} asks for your help on {1}").format(full_name(req.requested_by), task.subject),
+			_("{0} asks you to collaborate on {1}").format(full_name(req.requested_by), task.subject),
 			doc=req,
 			message=req.reason,
 		)
 	else:
-		activity.log(task, "Help request", _("Help from {0} not approved").format(full_name(req.ask_user)), reference=req)
+		activity.log(task, "Collaboration", _("Collaboration with {0} not approved").format(full_name(req.ask_user)), reference=req)
 	activity.notify(
 		req.requested_by,
-		_("Your help request on {0} was {1}").format(task.subject, _("approved") if approve else _("not approved")),
+		_("Your collaboration request on {0} was {1}").format(task.subject, _("approved") if approve else _("not approved")),
 		doc=req,
 		message=notes,
 	)
@@ -551,25 +643,25 @@ def respond_help(name: str, accept: bool, notes: str | None = None):
 			task,
 			req.ask_user,
 			share=flt(req.share_offered),
-			via="Help request",
+			via="Collaboration",
 			take_share_from=giver if flt(req.share_offered) else None,
 		)
 		task.flags.anant_internal = True
 		task.save(ignore_permissions=True)
 		activity.log(
-			task, "Team change", _("{0} joined to help").format(full_name(req.ask_user)), reference=req
+			task, "Team change", _("{0} joined as a collaborator").format(full_name(req.ask_user)), reference=req
 		)
 	activity.log(
 		task,
-		"Help request",
-		_("{0} {1} the help request").format(
+		"Collaboration",
+		_("{0} {1} the collaboration request").format(
 			full_name(req.ask_user), _("accepted") if accept else _("declined")
 		),
 		reference=req,
 	)
 	activity.notify(
 		[req.requested_by] + deciders_for(task),
-		_("{0} {1} your help request on {2}").format(
+		_("{0} {1} your collaboration request on {2}").format(
 			full_name(req.ask_user), _("accepted") if accept else _("declined"), task.subject
 		),
 		doc=req,
@@ -588,7 +680,7 @@ def pending_for(user: str | None = None) -> list[dict]:
 		fields=["name", "task", "task_subject", "requested_by", "reason", "share_offered", "creation"],
 	):
 		r.update(
-			kind="help", title=_("Help on {0}").format(r.task_subject), from_name=full_name(r.requested_by)
+			kind="help", title=_("Collaboration on {0}").format(r.task_subject), from_name=full_name(r.requested_by)
 		)
 		out.append(r)
 	for r in frappe.get_all(
@@ -619,12 +711,18 @@ def approvals_for(user: str | None = None) -> list[dict]:
 		ext = frappe.get_doc("Anant Deadline Extension", name)
 		if not _can_see(user, ext):
 			continue
-		if user in step_approvers(ext) or (user == "Administrator"):
+		approvers = step_approvers(ext)
+		boss = None
+		if user not in approvers and user != "Administrator":
+			boss = _delegated_approver(user, approvers, frappe._dict(name=ext.task, company=ext.company))
+		if user in approvers or user == "Administrator" or boss:
 			step = _current_step(ext)
 			out.append(
 				{
 					"kind": "extension",
 					"actionable": 1,
+					"acting_for": boss,
+					"acting_for_name": full_name(boss),
 					"name": ext.name,
 					"task": ext.task,
 					"task_subject": ext.task_subject,
@@ -643,6 +741,7 @@ def approvals_for(user: str | None = None) -> list[dict]:
 					"creation": ext.creation,
 				}
 			)
+	own_decide = user == "Administrator" or has_duty(DUTY_DECIDE, user, own_only=True)
 	if has_duty(DUTY_DECIDE, user):
 		for ho in frappe.get_all(
 			"Anant Handover",
@@ -663,9 +762,18 @@ def approvals_for(user: str | None = None) -> list[dict]:
 		):
 			if user in (ho.from_user, ho.to_user) or not _can_see(user, ho):
 				continue
+			boss = None if own_decide else acting_for(DUTY_DECIDE, ho.company, user)
+			if not own_decide and (not boss or boss in (ho.from_user, ho.to_user)):
+				continue
+			owner = frappe.db.get_value(
+				"Anant Task Member", {"parenttype": "Task", "parent": ho.task, "member_role": "Owner"}, "user"
+			)
 			ho.update(
 				kind="handover" if ho.handover_type == "Hand over" else "leave",
 				actionable=1,
+				needs_new_owner=1 if (ho.handover_type == "Leave this task" and owner == ho.from_user) else 0,
+				acting_for=boss,
+				acting_for_name=full_name(boss),
 				from_name=full_name(ho.from_user),
 				to_name=full_name(ho.to_user),
 				checklist=frappe.get_all(
@@ -695,6 +803,9 @@ def approvals_for(user: str | None = None) -> list[dict]:
 		):
 			if not _can_see(user, req):
 				continue
+			boss = None if own_decide else acting_for(DUTY_DECIDE, req.company, user)
+			if not own_decide and (not boss or boss in (req.requested_by, req.ask_user)):
+				continue
 			waiting_on_me = req.status == "Waiting for approval" and user not in (req.requested_by, req.ask_user)
 			req.update(
 				kind="help" if waiting_on_me else "help_info",
@@ -703,6 +814,11 @@ def approvals_for(user: str | None = None) -> list[dict]:
 				from_name=full_name(req.requested_by),
 				to_user=req.ask_user,
 				to_name=full_name(req.ask_user),
+				acting_for=boss,
+				acting_for_name=full_name(boss),
 			)
 			out.append(req)
+	from anant.services import sla
+
+	sla.annotate(out, "approval", "creation")
 	return sorted(out, key=lambda r: str(r.get("creation")))

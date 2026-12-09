@@ -5,3 +5,7 @@
 # Patches added in this folder will be executed after doctypes are migrated
 anant.patches.v2_0.out_of_box_defaults
 anant.patches.v2_0.assurance_managers
+anant.patches.v2_0.rename_helper_to_contributor
+anant.patches.v2_0.remove_task_size
+anant.patches.v2_0.amendment_remarks
+anant.patches.v2_0.sync_rework_counts

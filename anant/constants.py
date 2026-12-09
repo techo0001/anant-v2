@@ -122,11 +122,11 @@ FEATURES = {
 	"enable_safety_checks": "Safety checks",
 	"enable_extensions": "Deadline extensions",
 	"enable_handover": "Hand over and leave a task",
-	"enable_collaboration": "Ask for help",
+	"enable_collaboration": "Collaboration",
 }
 
 CHECK_DOCTYPES = {"Quality": "Anant Quality Check", "Safety": "Anant Safety Check"}
-OPEN_CHECK_STATUSES = ("Planned", "Open", "Failed")
+OPEN_CHECK_STATUSES = ("Planned", "Open", "Failed", "Postponed")
 
 # Desk pages and the duties that open them. Page roles are synced from this on install and
 # whenever the Duties table changes, so custom roles get the right screens.

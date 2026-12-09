@@ -144,9 +144,9 @@ anant.ui.register("anant-setup", __("Anant Setup"), (page) => {
 	const existing = ($p, s) => {
 		const c = s.existing_tasks;
 		const body = c.no_stage || c.no_team
-			? `<p>${__("Anant lists tasks by stage and by task team. Tasks made before Anant was installed have neither yet.")}</p>
+			? `<p>${__("Anant lists tasks by stage and by task users. Tasks made before Anant was installed have neither yet.")}</p>
 				<ul>${c.no_stage ? `<li>${__("{0} tasks have no stage", [c.no_stage])}</li>` : ""}
-				${c.no_team ? `<li>${__("{0} tasks have people in Assigned To but no task team", [c.no_team])}</li>` : ""}</ul>
+				${c.no_team ? `<li>${__("{0} tasks have people in Assigned To but no task users", [c.no_team])}</li>` : ""}</ul>
 				<p class="text-muted">${__("Anant works out each stage from the task's workflow state or status, and makes the first assigned person the owner. Nothing else on the task changes.")}</p>`
 			: `<p>${__("Every task is in Anant.")}</p>`;
 		$p.html(anant.ui.section(__("Existing tasks"), body,

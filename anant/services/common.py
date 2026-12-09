@@ -35,7 +35,7 @@ def not_on_own_task(task, action: str):
 	from anant.services.team import is_member
 
 	if frappe.session.user != "Administrator" and is_member(task, frappe.session.user):
-		frappe.throw(_("You are on this task's team, so you cannot {0} it.").format(_(action)))
+		frappe.throw(_("You are one of this task's users, so you cannot {0} it.").format(_(action)))
 
 
 def full_name(user: str | None) -> str:
