@@ -54,8 +54,26 @@
 .anant-section-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--border-color); }
 .anant-section-head h3 { margin: 0; font-size: var(--text-base); font-weight: 600; }
 .anant-section-body { padding: 8px 16px 12px; }
-.anant-grid-2 { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 20px; }
+.anant-grid-2 { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 20px; align-items: start; }
 @media (max-width: 991px) { .anant-grid-2 { grid-template-columns: minmax(0, 1fr); } }
+@media (min-width: 992px) {
+	.anant-grid-2 > .anant-col-side, .anant-grid-2 > div:nth-child(2) { position: sticky; top: 64px; }
+}
+
+/* lists that scroll inside their card */
+.anant-scroll-body {
+	max-height: clamp(320px, 56vh, 560px);
+	overflow-y: auto;
+	overflow-x: hidden;
+	scrollbar-gutter: stable;
+	padding-right: 4px;
+}
+.anant-scroll-body--tall { max-height: clamp(400px, 66vh, 720px); }
+.anant-table-wrap { width: 100%; overflow-x: auto; }
+.anant-list-head { display: flex; flex-direction: column; gap: 6px; }
+.anant-search { max-width: 320px; }
+.anant-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
+.anant-toolbar .anant-search { flex: 1 1 220px; }
 
 /* tabs */
 .anant-tabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--border-color); margin-bottom: 8px; }
@@ -75,6 +93,9 @@
 	padding: 10px 0; border-bottom: 1px solid var(--border-color);
 }
 .anant-row:last-child { border-bottom: 0; }
+.anant-row.has-actions { grid-template-columns: minmax(0, 1fr) auto auto auto auto; }
+.anant-row-actions { display: flex; gap: 4px; align-items: center; justify-content: flex-end; min-width: 32px; }
+.anant-row-actions .btn { white-space: nowrap; }
 .anant-row-sub { color: var(--text-muted); font-size: var(--text-sm); }
 .anant-row-due { color: var(--text-muted); font-size: var(--text-sm); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .anant-row-due.is-late { color: var(--red-600, #c0392b); font-weight: 600; }
@@ -131,3 +152,34 @@
 	.anant-row-person, .anant-row-share, .anant-row-due { display: none; }
 }
 .anant-grid-2 > div { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+
+/* approvals */
+.anant-type-pill { white-space: nowrap; }
+.anant-approval-list { display: flex; flex-direction: column; }
+.anant-approval {
+	display: grid; grid-template-columns: 130px minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1.2fr) auto;
+	gap: 12px; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--border-color);
+}
+.anant-approval:last-child { border-bottom: 0; }
+.anant-approval-task a { font-weight: 600; color: var(--text-color); }
+.anant-approval-sub { color: var(--text-muted); font-size: var(--text-sm); }
+.anant-approval-people { display: flex; align-items: center; gap: 6px; font-size: var(--text-sm); min-width: 0; flex-wrap: wrap; }
+.anant-approval-people .anant-arrow { color: var(--text-muted); }
+.anant-detail-badge {
+	display: inline-block; padding: 2px 8px; border-radius: var(--border-radius); background: var(--subtle-fg);
+	font-size: var(--text-sm); color: var(--text-color); font-variant-numeric: tabular-nums;
+}
+.anant-approval-actions { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
+@media (max-width: 991px) {
+	.anant-approval { grid-template-columns: minmax(0, 1fr) auto; }
+	.anant-approval-type, .anant-approval-people, .anant-approval-detail { grid-column: 1 / -1; }
+}
+.anant-summary { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; margin-bottom: 12px; font-size: var(--text-md); }
+.anant-summary dt { color: var(--text-muted); font-weight: 400; }
+.anant-summary dd { margin: 0; }
+.anant-summary-reason { white-space: pre-wrap; }
+.anant-checklist { margin: 0; padding-left: 18px; }
+
+/* check photos */
+.anant-photo { display: flex; gap: 6px; align-items: center; }
+.anant-photo img { width: 36px; height: 36px; object-fit: cover; border-radius: var(--border-radius); border: 1px solid var(--border-color); }

@@ -6,10 +6,20 @@ Every method checks access before it does anything and accepts only the HTTP met
 import frappe
 from frappe import _
 
-from anant.constants import CHECK_DOCTYPES, DUTY_DECIDE, DUTY_QUALITY, DUTY_REVIEW, DUTY_SAFETY
+from anant.constants import (
+	CHECK_DOCTYPES,
+	DUTY_DECIDE,
+	DUTY_MANAGE_QUALITY,
+	DUTY_MANAGE_SAFETY,
+	DUTY_QUALITY,
+	DUTY_REVIEW,
+	DUTY_SAFETY,
+	DUTY_SETUP,
+	MANAGE_CHECK_DUTY,
+)
 from anant.services import checks, requests, reviews, workflows
 from anant.services.common import full_name, get_task
-from anant.services.duties import get_user_duties, has_duty
+from anant.services.duties import get_user_duties, has_duty, require_access, require_duty
 from anant.services.settings import get_settings
 from anant.services.team import is_member, task_owner
 
@@ -18,6 +28,7 @@ from anant.services.team import is_member, task_owner
 def panel(task: str):
 	"""Everything the Task form needs to draw Anant's stage track, team, reviews and checks."""
 	doc = get_task(task)
+	require_access(doc)
 	settings = get_settings()
 	me = frappe.session.user
 	rounds = frappe.get_all(
@@ -65,6 +76,8 @@ def panel(task: str):
 			c.kind = kind
 			c.doctype = doctype
 			c.inspector_name = full_name(c.inspector)
+			c.can_record = c.status == "Open" and checks.can_record(c)
+			c.can_manage = checks.can_manage(kind)
 			check_rows.append(c)
 	team = [
 		{
@@ -93,7 +106,12 @@ def panel(task: str):
 		),
 	}
 	wf_map = workflows.get_map(doc.company)
+	can_decide = has_duty(DUTY_DECIDE)
+	manage = {kind: checks.can_manage(kind) for kind in CHECK_DOCTYPES}
 	return {
+		"can_decide": can_decide,
+		"is_admin": me == "Administrator" or has_duty(DUTY_SETUP),
+		"can_manage_checks": manage,
 		"stage": doc.anant_stage,
 		"workflow_state": workflows.task_state(doc),
 		"has_map": bool(wf_map),
@@ -118,10 +136,11 @@ def panel(task: str):
 			)
 		},
 		"templates": frappe.get_all(
-			"Anant Check Template", filters={"enabled": 1}, fields=["name", "check_type"], order_by="name asc"
-		)
-		if has_duty(DUTY_DECIDE)
-		else [],
+			"Anant Check Template",
+			filters={"enabled": 1, "check_type": ["in", [k for k, ok in manage.items() if ok] or [""]]},
+			fields=["name", "check_type"],
+			order_by="name asc",
+		),
 		"exit_checklist": [
 			line.strip() for line in (settings.exit_checklist or "").splitlines() if line.strip()
 		],
@@ -130,10 +149,15 @@ def panel(task: str):
 
 @frappe.whitelist(methods=["POST"])
 def move(task: str, action: str, notes: str | None = None):
-	"""Apply a workflow action. notes are kept on the review round the move opens."""
+	"""Apply a workflow action. notes are kept on the review round the move opens.
+
+	On a site with no active Task workflow, the action is one of Anant's own steps (Start, Submit
+	for Review, Approve, ...) and moves the task's stage and ERPNext status.
+	"""
 	from frappe.model.workflow import apply_workflow
 
 	doc = get_task(task, "write")
+	require_access(doc)
 	wf_name = frappe.get_all(
 		"Workflow", filters={"document_type": "Task", "is_active": 1}, pluck="name", limit=1
 	)
@@ -146,9 +170,15 @@ def move(task: str, action: str, notes: str | None = None):
 			).format(wf_name[0]),
 			title=_("Workflow needs a working copy"),
 		)
-	if notes:
-		frappe.flags.anant_submission_notes = notes
-	apply_workflow({"doctype": "Task", "name": doc.name}, action)
+	frappe.flags.anant_submission_notes = notes or None
+	try:
+		if workflows.state_field():
+			apply_workflow({"doctype": "Task", "name": doc.name}, action)
+		else:
+			step = workflows.no_workflow_step(doc, action)
+			workflows.apply_to_stage(doc, step["stage"])
+	finally:
+		frappe.flags.anant_submission_notes = None
 	return {"stage": frappe.db.get_value("Task", doc.name, "anant_stage")}
 
 
@@ -192,12 +222,16 @@ def _check_doctype(kind_or_doctype: str) -> str:
 def check_list(kind: str, everyone: int = 0):
 	from anant.services.duties import require_duty
 
+	if kind not in CHECK_DOCTYPES:
+		frappe.throw(_("Unknown check type."))
 	duty = DUTY_QUALITY if kind == "Quality" else DUTY_SAFETY
-	require_duty(duty, DUTY_DECIDE)
-	decider = has_duty(DUTY_DECIDE)
-	include_all = bool(int(everyone)) and decider
-	out = checks.inspector_list(kind, include_all=include_all, include_planned=decider)
+	require_duty(duty, DUTY_DECIDE, MANAGE_CHECK_DUTY[kind])
+	manager = checks.can_manage(kind)
+	include_all = bool(int(everyone)) and manager
+	out = checks.inspector_list(kind, include_all=include_all, include_planned=manager)
 	out["templates"] = frappe.db.count("Anant Check Template", {"check_type": kind, "enabled": 1})
+	out["can_manage"] = manager
+	out["can_edit_templates"] = bool(frappe.has_permission("Anant Check Template", "create"))
 	return out
 
 
@@ -213,6 +247,7 @@ def check_detail(doctype: str, name: str):
 	doc = frappe.get_doc(doctype, name)
 	if not (doc.inspector == frappe.session.user or doc.has_permission("read")):
 		frappe.throw(_("Not permitted"), frappe.PermissionError)
+	require_access(frappe.get_doc("Task", doc.task))
 	out = doc.as_dict()
 	out.inspector_name = full_name(doc.inspector)
 	if doc.recheck_of:
@@ -269,8 +304,10 @@ def assign_check(doctype: str, name: str, inspector: str, due_date: str | None =
 @frappe.whitelist(methods=["GET"])
 def inspector_options(doctype: str, name: str):
 	doctype = _check_doctype(doctype)
+	require_duty(DUTY_DECIDE, DUTY_MANAGE_QUALITY, DUTY_MANAGE_SAFETY)
 	doc = frappe.get_doc(doctype, name)
-	task = frappe.get_doc("Task", doc.task)
+	task = get_task(doc.task)
+	require_access(task)
 	return [{"user": u, "name": full_name(u)} for u in checks.inspector_candidates(doc, task)]
 
 
@@ -314,6 +351,30 @@ def ask_for_help(
 	task: str, ask_user: str, reason: str, share_offered: float = 0, department: str | None = None
 ):
 	return requests.ask_for_help(task, ask_user, reason, share_offered, department).as_dict()
+
+
+@frappe.whitelist(methods=["POST"])
+def decide_help(name: str, approve: int, notes: str | None = None):
+	return requests.decide_help(name, bool(int(approve)), notes).as_dict()
+
+
+@frappe.whitelist(methods=["GET"])
+def fix_list(quality_action: str):
+	"""Open fixes on a corrective action, for the 'Mark fixed' dialog."""
+	qa = frappe.get_doc("Quality Action", quality_action)
+	qa.check_permission("read")
+	if qa.get("anant_task"):
+		require_access(frappe.get_doc("Task", qa.anant_task))
+	return {
+		"name": qa.name,
+		"status": qa.status,
+		"task": qa.get("anant_task"),
+		"rows": [
+			{"name": r.name, "problem": r.problem, "status": r.status, "responsible": r.responsible,
+			 "responsible_name": full_name(r.responsible), "resolution": r.resolution}
+			for r in qa.resolutions
+		],
+	}
 
 
 @frappe.whitelist(methods=["POST"])

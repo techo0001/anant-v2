@@ -165,10 +165,10 @@ anant.ui.register("anant-setup", __("Anant Setup"), (page) => {
 			? `<p>${__("This site has records from Anant v1. Run a dry run first: it reads everything and writes nothing, then shows what would come in.")}</p>`
 			: `<p class="text-muted">${__("No Anant v1 records were found on this site.")}</p>`;
 		const rows = r && r.sections
-			? `<table class="table table-sm"><thead><tr><th>${__("Records")}</th><th>${__("Found in v1")}</th>
+			? `<div class="anant-table-wrap"><table class="table table-sm"><thead><tr><th>${__("Records")}</th><th>${__("Found in v1")}</th>
 				<th>${r.dry_run ? __("Would come in") : __("Came in")}</th><th>${__("Already in")}</th><th>${__("Skipped")}</th><th>${__("Still open")}</th></tr></thead>
 				<tbody>${Object.values(r.sections).map((x) => `<tr><td>${anant.esc(__(x.label))}</td><td>${x.found}</td><td>${x.new}</td>
-				<td>${x.already}</td><td>${x.skipped}</td><td>${x.open}</td></tr>`).join("")}</tbody></table>`
+				<td>${x.already}</td><td>${x.skipped}</td><td>${x.open}</td></tr>`).join("")}</tbody></table></div>`
 			: "";
 		const notes = r
 			? [...(r.attention || []), ...Object.values(r.sections || {}).flatMap((x) => x.notes)]

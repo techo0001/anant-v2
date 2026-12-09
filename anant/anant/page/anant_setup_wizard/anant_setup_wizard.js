@@ -161,10 +161,20 @@ anant.ui.register("anant-setup-wizard", __("Anant Setup Wizard"), (page) => {
 			<div class="anant-problems"></div>`);
 	};
 
-	const finish = (btn) => {
+	// Someone who jumps straight to "Review and finish" never opened the Workflow step: load the
+	// suggested stage map for the chosen workflow so Finish still maps and switches it on.
+	const ensure_rows = () => {
+		const wf = choice.workflow;
+		if (!wf.name || (wf.rows.length && wf.rows[0].__wf === wf.name)) return Promise.resolve();
+		return anant.get("setup.workflow_preview", { workflow: wf.name }).then((pv) => {
+			wf.rows = (pv.rows || []).map((r) => ({ ...r, __wf: pv.workflow }));
+		});
+	};
+
+	const finish = (btn) => ensure_rows().then(() => {
 		const payload = { ...choice, workflow: { ...choice.workflow, rows: (choice.workflow.rows || []).map(({ __wf, ...r }) => r) } };
-		if (!payload.workflow.rows.length) payload.workflow = null; // workflow step skipped
-		anant.call("setup.apply_wizard", { payload }, btn).then((r) => {
+		if (!payload.workflow.rows.length) payload.workflow = null; // no workflow picked
+		return anant.call("setup.apply_wizard", { payload }, btn).then((r) => {
 			if (r.workflow_problems && r.workflow_problems.length) {
 				anant.setup.show_problems(page.$body.find(".anant-problems"), r.workflow_problems);
 				frappe.msgprint(__("Setup is saved, but the workflow was not switched on because of the problems listed. Fix them in Anant Setup."));
@@ -174,6 +184,6 @@ anant.ui.register("anant-setup-wizard", __("Anant Setup Wizard"), (page) => {
 			if (frappe.boot.anant) frappe.boot.anant.setup_complete = true;
 			frappe.set_route(r.home || "anant-setup");
 		});
-	};
+	});
 	return render;
 });

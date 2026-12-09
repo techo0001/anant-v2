@@ -12,10 +12,14 @@ from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
 from anant.constants import (
 	ANANT_ROLES,
 	DEFAULT_DUTY_ROLES,
+	ERP_QUALITY_MGR,
+	ERP_SAFETY_MGR,
 	FEATURES,
 	PAGE_DUTIES,
 	ROLE_QUALITY,
+	ROLE_QUALITY_MGR,
 	ROLE_SAFETY,
+	ROLE_SAFETY_MGR,
 )
 
 SUPPORTED_MAJOR = 16
@@ -128,7 +132,12 @@ QUALITY_ACTION_FIELDS = [
 CUSTOM_FIELDS = {"Task": TASK_FIELDS, "Quality Action": QUALITY_ACTION_FIELDS}
 
 # Roles that may create and edit Quality Actions, shipped as Custom DocPerm rows.
-QUALITY_ACTION_ROLES = (ROLE_QUALITY, ROLE_SAFETY)
+QUALITY_ACTION_ROLES = (ROLE_QUALITY, ROLE_SAFETY, ROLE_QUALITY_MGR, ROLE_SAFETY_MGR, ERP_QUALITY_MGR, ERP_SAFETY_MGR)
+
+# "Safety Manager" is not an ERPNext role, so it cannot be in the doctype files. When a site has
+# it, it gets the same rights as Anant Safety Manager through Custom DocPerm rows.
+SITE_ROLE_PERMS = {ERP_SAFETY_MGR: ("Anant Safety Check", "Anant Check Template")}
+FULL_PTYPES = ("read", "write", "create", "report", "print")
 
 WORKFLOW_STATES = {
 	"To Do": "",
@@ -189,8 +198,10 @@ def _bring_in_tasks():
 
 def setup():
 	create_custom_fields(CUSTOM_FIELDS, ignore_validate=True)
+	ensure_roles()
 	setup_settings()
 	setup_quality_action_permissions()
+	setup_site_role_permissions()
 	setup_project_access()
 	setup_workflow_templates()
 	sync_page_roles()
@@ -208,6 +219,30 @@ def adopt_workflow():
 	except Exception:
 		frappe.db.rollback()
 		frappe.log_error(title="Anant could not set up the task workflow on its own")
+
+
+def ensure_roles():
+	"""Anant's roles also ship as fixtures; create any that are missing so the duties and
+	permissions below always have them, whatever order install steps run in."""
+	for role in ANANT_ROLES:
+		if not frappe.db.exists("Role", role):
+			frappe.get_doc({"doctype": "Role", "role_name": role, "desk_access": 1}).insert(
+				ignore_permissions=True
+			)
+
+
+def setup_site_role_permissions():
+	from frappe.permissions import add_permission, update_permission_property
+
+	for role, doctypes in SITE_ROLE_PERMS.items():
+		if not frappe.db.exists("Role", role):
+			continue
+		for doctype in doctypes:
+			if frappe.db.exists("Custom DocPerm", {"parent": doctype, "role": role, "permlevel": 0}):
+				continue
+			add_permission(doctype, role, 0)
+			for ptype in FULL_PTYPES:
+				update_permission_property(doctype, role, 0, ptype, 1, validate=False)
 
 
 def setup_settings():
@@ -233,7 +268,7 @@ def setup_quality_action_permissions():
 		if frappe.db.exists("Custom DocPerm", {"parent": "Quality Action", "role": role, "permlevel": 0}):
 			continue
 		add_permission("Quality Action", role, 0)
-		for ptype in ("read", "write", "create", "report", "print"):
+		for ptype in FULL_PTYPES:
 			update_permission_property("Quality Action", role, 0, ptype, 1, validate=False)
 
 
@@ -274,8 +309,27 @@ def setup_workflow_templates():
 			)
 	for name, spec in workflow_templates().items():
 		if frappe.db.exists("Workflow", name):
-			# a reinstall finds the templates already there; make sure their state column is too
-			frappe.get_doc("Workflow", name).create_custom_field_for_workflow_state()
+			# a reinstall finds the templates already there; make sure their state column is too,
+			# and that steps added in later versions (more roles) are there
+			wf = frappe.get_doc("Workflow", name)
+			have = {(t.state, t.action, t.next_state, t.allowed) for t in wf.transitions}
+			missing = [t for t in spec["transitions"] if t not in have and frappe.db.exists("Role", t[3])]
+			for state, action, next_state, role in missing:
+				wf.append(
+					"transitions",
+					{
+						"state": state,
+						"action": action,
+						"next_state": next_state,
+						"allowed": role,
+						"allow_self_approval": 1,
+					},
+				)
+			if missing:
+				wf.flags.ignore_permissions = True
+				wf.save()
+			else:
+				wf.create_custom_field_for_workflow_state()
 			continue
 		wf = frappe.get_doc(
 			{
@@ -300,6 +354,8 @@ def setup_workflow_templates():
 				},
 			)
 		for state, action, next_state, role in spec["transitions"]:
+			if not frappe.db.exists("Role", role):
+				continue
 			wf.append(
 				"transitions",
 				{
@@ -315,6 +371,8 @@ def setup_workflow_templates():
 
 
 def workflow_templates() -> dict:
+	"""Each step is listed once per role that may take it (that is how ERPNext workflows give a
+	step to more than one role): Anant's own roles and ERPNext's Projects User / Projects Manager."""
 	tm, pm = "Anant Team Member", "Anant Project Manager"
 	states_simple = [
 		("To Do", "Open"),
@@ -357,10 +415,15 @@ def workflow_templates() -> dict:
 		("To Do", "Cancel Task", "Cancelled", pm),
 		("Working", "Cancel Task", "Cancelled", pm),
 	]
+	erp = {tm: "Projects User", pm: "Projects Manager"}
+
+	def with_erp_roles(steps):
+		return [row for s in steps for row in (s, (*s[:3], erp[s[3]]))]
+
 	return {
-		"Anant Simple": {"states": states_simple, "transitions": t_simple},
-		"Anant With Review": {"states": states_review, "transitions": t_review},
-		"Anant With Review and Checks": {"states": states_checks, "transitions": t_checks},
+		"Anant Simple": {"states": states_simple, "transitions": with_erp_roles(t_simple)},
+		"Anant With Review": {"states": states_review, "transitions": with_erp_roles(t_review)},
+		"Anant With Review and Checks": {"states": states_checks, "transitions": with_erp_roles(t_checks)},
 	}
 
 

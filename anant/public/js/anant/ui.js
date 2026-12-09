@@ -20,6 +20,8 @@ anant.DUTY = {
 	SAFETY: "Carry out safety checks",
 	WORK: "Work on tasks",
 	REPORTS: "View reports",
+	MANAGE_QUALITY: "Manage quality checks",
+	MANAGE_SAFETY: "Manage safety checks",
 };
 
 // Screens in sidebar order, with the duties that show them.
@@ -28,9 +30,9 @@ anant.SCREENS = [
 	{ route: "anant-team-board", label: __("Team Board"), icon: "layout-dashboard", duties: ["DECIDE"] },
 	{ route: "anant-approvals", label: __("Approvals"), icon: "inbox", duties: ["DECIDE"] },
 	{ route: "anant-review-queue", label: __("Review Queue"), icon: "clipboard-check", duties: ["REVIEW", "DECIDE"] },
-	{ route: "anant-quality-checks", label: __("Quality checks"), icon: "badge-check", duties: ["QUALITY", "DECIDE"] },
-	{ route: "anant-safety-checks", label: __("Safety checks"), icon: "shield-check", duties: ["SAFETY", "DECIDE"] },
-	{ route: "anant-reports", label: __("Reports"), icon: "chart-column", duties: ["REPORTS", "DECIDE"] },
+	{ route: "anant-quality-checks", label: __("Quality checks"), icon: "badge-check", duties: ["QUALITY", "MANAGE_QUALITY", "DECIDE"] },
+	{ route: "anant-safety-checks", label: __("Safety checks"), icon: "shield-check", duties: ["SAFETY", "MANAGE_SAFETY", "DECIDE"] },
+	{ route: "anant-reports", label: __("Reports"), icon: "chart-column", duties: ["REPORTS", "DECIDE", "MANAGE_QUALITY", "MANAGE_SAFETY"] },
 	{ route: "anant-setup", label: __("Anant Setup"), icon: "settings", duties: ["SETUP"] },
 ];
 
@@ -100,6 +102,28 @@ anant.ui.cards = (items) =>
 		)
 		.join("")}</div>`;
 
+// Only same-site paths and http(s) links become links; anything else (javascript:, data:) is dropped.
+anant.ui.safe_url = (url) => {
+	const u = String(url || "").trim();
+	return /^(\/(?!\/)|https?:\/\/)/i.test(u) ? u : null;
+};
+
+// A list that scrolls inside its card instead of stretching the page.
+anant.ui.scroll = (html, tall = false) =>
+	`<div class="anant-scroll-body ${tall ? "anant-scroll-body--tall" : ""}">${html}</div>`;
+anant.ui.table_wrap = (html) => `<div class="anant-table-wrap">${html}</div>`;
+
+// Search box that filters the rows of a list as you type (matches task, subject and project).
+anant.ui.search = (placeholder) =>
+	`<div class="anant-search"><input type="search" class="form-control input-sm" data-anant-search
+		placeholder="${anant.esc(placeholder || __("Search tasks"))}" aria-label="${anant.esc(placeholder || __("Search tasks"))}"></div>`;
+anant.ui.matches = (row, q) => {
+	if (!q) return true;
+	const hay = [row.name, row.subject, row.task, row.task_subject, row.project, row.owner_name, row.from_name, row.to_name]
+		.filter(Boolean).join(" ").toLowerCase();
+	return q.toLowerCase().split(/\s+/).every((w) => hay.includes(w));
+};
+
 anant.ui.section = (title, body, extra = "") => `<section class="anant-section">
 	<div class="anant-section-head"><h3>${anant.esc(title)}</h3>${extra}</div>
 	<div class="anant-section-body">${body}</div></section>`;
@@ -133,12 +157,60 @@ anant.ui.page = (wrapper, title, opts = {}) => {
 	return page;
 };
 
+// The step to show as the main button: the first one that moves the work forward.
+anant.ui.forward_step = (transitions) =>
+	(transitions || []).find((t) => !["Changes needed", "Cancelled"].includes(t.stage));
+
+// Buttons for a task's workflow steps: the forward step as a button, the rest in a small menu.
+anant.ui.task_actions = (t, opts = {}) => {
+	const steps = t.transitions || [];
+	const forward = anant.ui.forward_step(steps);
+	const others = steps.filter((x) => x !== forward);
+	const open = !["Done", "Cancelled"].includes(t.anant_stage);
+	const parts = [];
+	if (forward) {
+		parts.push(`<button class="btn btn-xs btn-primary" data-step="${anant.esc(forward.action)}" data-task="${anant.esc(t.name)}"
+			data-review="${forward.open_review ? 1 : 0}">${anant.esc(__(forward.action))}</button>`);
+	}
+	const menu = others.map((x) => `<li><a class="dropdown-item" href="#" data-step="${anant.esc(x.action)}" data-task="${anant.esc(t.name)}"
+		data-review="${x.open_review ? 1 : 0}">${anant.esc(__(x.action))}</a></li>`);
+	if (opts.help && open && anant.feature("enable_collaboration")) {
+		menu.push(`<li><a class="dropdown-item" href="#" data-help="${anant.esc(t.name)}" data-share="${t.my_share || 0}">${__("Ask for help")}</a></li>`);
+	}
+	if (menu.length) {
+		parts.push(`<div class="dropdown anant-more">
+			<button class="btn btn-xs btn-default" data-toggle="dropdown" data-bs-toggle="dropdown" aria-haspopup="true"
+				aria-expanded="false" aria-label="${__("More steps for {0}", [anant.esc(t.subject || t.name)])}"><span aria-hidden="true">&#8943;</span></button>
+			<ul class="dropdown-menu dropdown-menu-right dropdown-menu-end">${menu.join("")}</ul></div>`);
+	}
+	return parts.length ? `<div class="anant-row-actions">${parts.join("")}</div>` : `<div class="anant-row-actions"></div>`;
+};
+
+// Wire the step and help buttons drawn by task_actions inside $el; refresh() runs after a change.
+anant.ui.bind_task_actions = ($el, refresh) => {
+	$el.off("click.anant-steps").on("click.anant-steps", "[data-step]", function (e) {
+		e.preventDefault();
+		const $b = $(this);
+		const task = $b.data("task");
+		const action = String($b.data("step"));
+		if (Number($b.data("review"))) return anant.dialogs.submit_for_review(task, action).then(refresh);
+		anant.call("task.move", { task, action }, $b.is("button") ? $b : null).then((r) => {
+			frappe.show_alert({ message: __("{0}: done", [__(action)]), indicator: "green" });
+			refresh(r);
+		});
+	});
+	$el.off("click.anant-help").on("click.anant-help", "[data-help]", function (e) {
+		e.preventDefault();
+		anant.dialogs.ask_for_help($(this).data("help"), $(this).data("share")).then(refresh);
+	});
+};
+
 // Render a list of task rows.
 anant.ui.task_rows = (tasks, opts = {}) => {
 	if (!tasks || !tasks.length) return anant.ui.empty(opts.empty || __("Nothing in this stage right now."));
 	return `<div class="anant-rows">${tasks
 		.map(
-			(t) => `<div class="anant-row">
+			(t) => `<div class="anant-row ${opts.actions ? "has-actions" : ""}">
 			<div class="anant-row-main">
 				${anant.ui.task_link(t.name, t.subject)}
 				<div class="anant-row-sub">${anant.esc(t.project || "")}${
@@ -146,34 +218,47 @@ anant.ui.task_rows = (tasks, opts = {}) => {
 			}</div>
 			</div>
 			${opts.owner ? `<div class="anant-row-person">${anant.ui.avatar(t.owner_user)} ${anant.esc(t.owner_name || "")}</div>` : ""}
-			${opts.share ? `<div class="anant-row-share">${anant.esc(t.my_role || "")} · ${t.my_share || 0}%</div>` : ""}
+			${opts.share ? `<div class="anant-row-share">${anant.esc(__(t.my_role || ""))} · ${t.my_share || 0}%</div>` : ""}
 			<div class="anant-row-due ${t.overdue ? "is-late" : ""}">${
 				t.exp_end_date ? (t.overdue ? __("Late") + " · " : "") + anant.ui.date(t.exp_end_date) : ""
 			}</div>
 			<div class="anant-row-stage">${anant.ui.pill(t.anant_stage)}</div>
+			${opts.actions ? anant.ui.task_actions(t, opts) : ""}
 		</div>`
 		)
 		.join("")}</div>`;
 };
 
-// Stage tabs: one tab per stage with counts.
+// Stage tabs: one tab per stage with counts, an optional search box above, and a list that
+// scrolls inside the card. Tabs and search stay put while the list scrolls.
 anant.ui.stage_tabs = ($el, by_stage, render_list, opts = {}) => {
 	const stages = anant.STAGES.filter((s) => by_stage[s.key] !== undefined);
 	let active = opts.active || (stages.find((s) => (by_stage[s.key] || []).length) || stages[0]).key;
-	const draw = () => {
-		$el.html(`<div class="anant-tabs" role="tablist">${stages
+	let query = "";
+	const rows_for = (key) => (by_stage[key] || []).filter((r) => anant.ui.matches(r, query));
+	const draw_list = () => $el.find(".anant-tab-panel").html(anant.ui.scroll(render_list(rows_for(active)), true));
+	const draw_tabs = () =>
+		$el.find(".anant-tabs").html(stages
 			.map(
 				(s) => `<button role="tab" class="anant-tab ${s.key === active ? "active" : ""}" data-stage="${s.key}"
 				aria-selected="${s.key === active}"><span class="anant-dot is-${s.css}"></span>${__(s.key)}
-				<span class="anant-count">${(by_stage[s.key] || []).length}</span></button>`
+				<span class="anant-count">${rows_for(s.key).length}</span></button>`
 			)
-			.join("")}</div><div class="anant-tab-panel" role="tabpanel">${render_list(by_stage[active] || [])}</div>`);
-		$el.find(".anant-tab").on("click", function () {
-			active = $(this).data("stage");
-			draw();
-		});
-	};
-	draw();
+			.join(""));
+	$el.html(`<div class="anant-list-head">${opts.search !== false ? anant.ui.search(opts.search_label) : ""}
+		<div class="anant-tabs" role="tablist"></div></div><div class="anant-tab-panel" role="tabpanel"></div>`);
+	$el.on("click", ".anant-tab", function () {
+		active = $(this).data("stage");
+		draw_tabs();
+		draw_list();
+	});
+	$el.find("[data-anant-search]").on("input", frappe.utils.debounce(function () {
+		query = $(this).val() || "";
+		draw_tabs();
+		draw_list();
+	}, 200));
+	draw_tabs();
+	draw_list();
 };
 
 // Shared screen loader: shows a skeleton, then the body or an error.

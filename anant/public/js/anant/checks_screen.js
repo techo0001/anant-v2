@@ -4,9 +4,12 @@ frappe.provide("anant.checks");
 anant.checks.screen = (page, kind) => {
 	const safety = kind === "Safety";
 	const doctype = safety ? "Anant Safety Check" : "Anant Quality Check";
-	// project managers see every open check by default; inspectors see their own
-	let everyone = anant.has_duty("DECIDE") ? 1 : 0;
-	if (anant.has_duty("DECIDE")) {
+	// project managers and the quality / safety manager see every open check by default;
+	// inspectors see their own
+	const manager = anant.has_duty("DECIDE") || anant.has_duty(safety ? "MANAGE_SAFETY" : "MANAGE_QUALITY");
+	const can_stop = anant.has_duty("SAFETY") || anant.has_duty("MANAGE_SAFETY");
+	let everyone = manager ? 1 : 0;
+	if (manager) {
 		page.add_field({
 			fieldtype: "Check", fieldname: "everyone", label: __("Show everyone's checks"), default: 1,
 			change() { everyone = this.get_value() ? 1 : 0; render(); },
@@ -33,15 +36,15 @@ anant.checks.screen = (page, kind) => {
 					{ label: __("Due today or late"), value: due_today.length, tone: due_today.some((c) => c.overdue) ? "late" : "" },
 					{ label: __("Coming up"), value: later.length },
 					{ label: safety ? __("Open safety actions") : __("Open quality actions"), value: d.actions.length },
-				].concat(anant.has_duty("DECIDE") ? [{ label: __("Planned"), value: d.planned.length }] : []).concat(safety ? [{ label: __("Tasks stopped"), value: d.stopped.length, tone: d.stopped.length ? "late" : "" }] : []))}
+				].concat(manager ? [{ label: __("Planned"), value: d.planned.length }] : []).concat(safety ? [{ label: __("Tasks stopped"), value: d.stopped.length, tone: d.stopped.length ? "late" : "" }] : []))}
 				<div class="anant-grid-2"><div>
-					${anant.ui.section(__("Due today"), list(due_today, __("Nothing due today.")))}
-					${anant.ui.section(__("Coming up"), list(later, everyone ? __("No other open checks.") : __("No other checks assigned to you.")))}
-					${anant.ui.section(__("Recent results"), recent(d.recent))}
+					${anant.ui.section(__("Due today"), anant.ui.scroll(list(due_today, __("Nothing due today."))))}
+					${anant.ui.section(__("Coming up"), anant.ui.scroll(list(later, everyone ? __("No other open checks.") : __("No other checks assigned to you."))))}
+					${anant.ui.section(__("Recent results"), anant.ui.scroll(recent(d.recent)))}
 				</div><div>
-					${anant.has_duty("DECIDE") ? anant.ui.section(__("Planned"), planned(d.planned)) : ""}
-					${safety ? anant.ui.section(__("Stopped tasks"), stopped(d.stopped)) : ""}
-					${anant.ui.section(safety ? __("Open safety actions") : __("Open quality actions"), actions(d.actions))}
+					${manager ? anant.ui.section(__("Planned"), anant.ui.scroll(planned(d.planned))) : ""}
+					${safety ? anant.ui.section(__("Stopped tasks"), anant.ui.scroll(stopped(d.stopped))) : ""}
+					${anant.ui.section(safety ? __("Open safety actions") : __("Open quality actions"), anant.ui.scroll(actions(d.actions)))}
 				</div></div>`);
 			page.$body.find("[data-act]").on("click", function () {
 				const $b = $(this);
@@ -65,6 +68,21 @@ anant.checks.screen = (page, kind) => {
 						}, 7);
 						render();
 					});
+				if (act === "fixes") return anant.dialogs.fixes(name).then(render);
+				if (act === "assign")
+					return anant.get("task.inspector_options", { doctype, name }).then((opts) => {
+						if (!opts.length) return frappe.msgprint(__("No one with this duty can see the project."));
+						frappe.prompt(
+							[
+								{ fieldtype: "Select", fieldname: "inspector", label: __("Person"), reqd: 1,
+									options: opts.map((o) => ({ value: o.user, label: o.name })) },
+								{ fieldtype: "Date", fieldname: "due_date", label: __("Due") },
+							],
+							(v) => anant.call("task.assign_check", { doctype, name, ...v }).then(render),
+							__("Who carries out this check?"),
+							__("Save")
+						);
+					});
 				if (act === "recheck") return anant.call("task.recheck", { doctype, name }, $b).then(render);
 				if (act === "action")
 					return anant.call("task.corrective_action", { doctype, name }, $b).then((r) => frappe.set_route("Form", "Quality Action", r.name));
@@ -81,8 +99,9 @@ anant.checks.screen = (page, kind) => {
 					${c.due_date ? ` · <span class="${c.overdue ? "text-danger" : ""}">${__("Due {0}", [anant.ui.date(c.due_date)])}</span>` : ""}
 					${everyone && c.inspector !== frappe.session.user ? ` · ${c.inspector ? anant.esc(frappe.user.full_name(c.inspector)) : `<span class="text-warning">${__("No inspector yet")}</span>`}` : ""}</div></div>
 					<div class="anant-item-actions">
-						${c.inspector === frappe.session.user ? `<button class="btn btn-xs btn-primary" data-act="record" data-name="${c.name}">${safety ? __("Answer") : __("Record readings")}</button>` : ""}
-						${safety && !c.stop_work && anant.has_duty("SAFETY") ? `<button class="btn btn-xs btn-danger" data-act="stop" data-name="${c.name}">${__("Stop work")}</button>` : ""}
+						${c.can_record ? `<button class="btn btn-xs btn-primary" data-act="record" data-name="${c.name}">${safety ? __("Answer") : __("Record readings")}</button>` : ""}
+						${manager ? `<button class="btn btn-xs btn-default" data-act="assign" data-name="${c.name}">${__("Change person")}</button>` : ""}
+						${safety && !c.stop_work && can_stop ? `<button class="btn btn-xs btn-danger" data-act="stop" data-name="${c.name}">${__("Stop work")}</button>` : ""}
 					</div></div>`)
 					.join("")
 			: anant.ui.empty(empty);
@@ -93,7 +112,8 @@ anant.checks.screen = (page, kind) => {
 				rows.map((c) => `<div class="anant-item"><div class="anant-item-main">
 					<div class="anant-item-title">${anant.esc(c.template)}</div>
 					<div class="anant-item-meta">${anant.ui.task_link(c.task, c.task_subject)} · ${anant.esc(c.project || "")}</div></div>
-					<div class="anant-item-actions"><button class="btn btn-xs btn-default" data-act="open" data-name="${c.name}">${__("Open now")}</button></div></div>`).join("")
+					<div class="anant-item-actions"><button class="btn btn-xs btn-default" data-act="assign" data-name="${c.name}">${__("Pick person")}</button>
+					<button class="btn btn-xs btn-default" data-act="open" data-name="${c.name}">${__("Open now")}</button></div></div>`).join("")
 			: anant.ui.empty(__("No planned checks."));
 
 	const recent = (rows) =>
@@ -108,7 +128,7 @@ anant.checks.screen = (page, kind) => {
 							? `<button class="btn btn-xs btn-default" data-act="recheck" data-name="${c.name}">${__("Re-check")}</button>
 							${c.quality_action ? `<a class="btn btn-xs btn-default" href="/app/quality-action/${c.quality_action}">${__("Corrective action")}</a>`
 								: `<button class="btn btn-xs btn-default" data-act="action" data-name="${c.name}">${__("Raise corrective action")}</button>`}
-							${safety && !c.stop_work ? `<button class="btn btn-xs btn-danger" data-act="stop" data-name="${c.name}">${__("Stop work")}</button>` : ""}`
+							${safety && !c.stop_work && can_stop ? `<button class="btn btn-xs btn-danger" data-act="stop" data-name="${c.name}">${__("Stop work")}</button>` : ""}`
 							: ""
 					}</div></div>`)
 					.join("")
@@ -129,7 +149,8 @@ anant.checks.screen = (page, kind) => {
 			? rows
 					.map((a) => `<div class="anant-item"><div class="anant-item-main">
 					<div class="anant-item-title"><a href="/app/quality-action/${a.name}">${anant.esc(a.name)}</a></div>
-					<div class="anant-item-meta">${a.anant_task ? anant.ui.task_link(a.anant_task, a.anant_task) : ""} · ${anant.ui.date(a.date)}</div></div></div>`)
+					<div class="anant-item-meta">${a.anant_task ? anant.ui.task_link(a.anant_task, a.anant_task) : ""} · ${anant.ui.date(a.date)}</div></div>
+					<div class="anant-item-actions"><button class="btn btn-xs btn-default" data-act="fixes" data-name="${a.name}">${__("Mark fixes done")}</button></div></div>`)
 					.join("")
 			: anant.ui.empty(__("No open corrective actions."));
 	return render;

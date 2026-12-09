@@ -18,11 +18,14 @@
   "department",
   "cb2",
   "share_offered",
+  "share_giver",
   "reason_section",
   "reason",
   "answer_section",
   "responded_on",
-  "response_notes"
+  "response_notes",
+  "approved_by",
+  "approved_on"
  ],
  "fields": [
   {
@@ -81,7 +84,7 @@
    "in_list_view": 1,
    "in_standard_filter": 1,
    "label": "Status",
-   "options": "Waiting for answer\nAccepted\nDeclined\nWithdrawn",
+   "options": "Waiting for approval\nWaiting for answer\nAccepted\nDeclined\nWithdrawn",
    "read_only": 1
   },
   {
@@ -122,6 +125,13 @@
    "label": "Share of work offered"
   },
   {
+   "fieldname": "share_giver",
+   "fieldtype": "Link",
+   "options": "User",
+   "label": "Share comes from",
+   "read_only": 1
+  },
+  {
    "fieldname": "reason_section",
    "fieldtype": "Section Break",
    "label": "What help is needed"
@@ -148,11 +158,24 @@
    "fieldtype": "Small Text",
    "label": "Notes",
    "read_only": 1
+  },
+  {
+   "fieldname": "approved_by",
+   "fieldtype": "Link",
+   "options": "User",
+   "label": "Approved by",
+   "read_only": 1
+  },
+  {
+   "fieldname": "approved_on",
+   "fieldtype": "Datetime",
+   "label": "Approved on",
+   "read_only": 1
   }
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-08 09:00:00.000000",
+ "modified": "2026-12-09 10:00:00.000000",
  "modified_by": "Administrator",
  "module": "Anant",
  "name": "Anant Collaboration Request",

@@ -21,7 +21,7 @@ from anant.constants import (
 )
 from anant.services import activity, workflows
 from anant.services.common import deciders_for, full_name, not_on_own_task, people_with_duty_on
-from anant.services.duties import has_duty, require_duty
+from anant.services.duties import has_duty, require_access, require_duty, user_can_access_project
 from anant.services.settings import feature_on
 from anant.services.team import team_users
 
@@ -36,9 +36,13 @@ def open_round(task_name: str) -> str | None:
 
 def on_enter_review_state(task):
 	"""Called from the Task dispatcher when the task enters a state with open_review ticked."""
-	if not feature_on("enable_reviews") or open_round(task.name):
+	if not feature_on("enable_reviews"):
 		return None
-	round_no = cint(frappe.db.get_value("Task", task.name, "anant_review_round")) + 1
+	# lock the task row so two saves at once cannot open two rounds with the same number
+	current = frappe.db.get_value("Task", task.name, "anant_review_round", for_update=True)
+	if open_round(task.name):
+		return None
+	round_no = cint(current) + 1
 	rnd = frappe.get_doc(
 		{
 			"doctype": "Anant Review Round",
@@ -105,10 +109,11 @@ def recommend(round_name: str, recommendation: str, notes: str | None = None):
 	require_duty(DUTY_REVIEW, DUTY_DECIDE)
 	if recommendation not in ("Approve", "Changes needed"):
 		frappe.throw(_("Pick Approve or Changes needed."))
-	rnd = frappe.get_doc("Anant Review Round", round_name)
+	rnd = _lock_round(round_name)
 	if rnd.status not in OPEN:
 		frappe.throw(_("This review round is already closed."))
 	task = frappe.get_doc("Task", rnd.task)
+	require_access(task)
 	not_on_own_task(task, "review")
 	if recommendation == "Changes needed" and not (notes or "").strip():
 		frappe.throw(_("Say what needs to change."))
@@ -137,11 +142,18 @@ def decide(round_name: str, decision: str, notes: str | None = None):
 	require_duty(DUTY_DECIDE)
 	if decision not in ("Approved", "Sent back"):
 		frappe.throw(_("Pick Approve or Send back."))
-	rnd = frappe.get_doc("Anant Review Round", round_name)
+	rnd = _lock_round(round_name)
 	if rnd.status not in OPEN:
 		frappe.throw(_("This review round is already closed."))
 	task = frappe.get_doc("Task", rnd.task)
+	require_access(task)
 	not_on_own_task(task, "decide on")
+	me = frappe.session.user
+	if rnd.reviewer and rnd.reviewer == me and me != "Administrator":
+		frappe.throw(
+			_("You recommended on this round, so someone else has to make the decision."),
+			frappe.PermissionError,
+		)
 	if decision == "Sent back" and not (notes or "").strip():
 		frappe.throw(_("Add notes so the team knows what to change."))
 	_set_decision(rnd, decision, notes)
@@ -165,6 +177,12 @@ def decide(round_name: str, decision: str, notes: str | None = None):
 		message=notes,
 	)
 	return rnd
+
+
+def _lock_round(round_name: str):
+	if not frappe.db.get_value("Anant Review Round", round_name, "name", for_update=True):
+		frappe.throw(_("Review round {0} was not found.").format(round_name), frappe.DoesNotExistError)
+	return frappe.get_doc("Anant Review Round", round_name)
 
 
 def _set_decision(rnd, decision, notes):
@@ -206,8 +224,6 @@ def _apply(task, action):
 
 def queue(user: str | None = None) -> list[dict]:
 	"""Open rounds the user can act on: not their own tasks, and projects they may see."""
-	from anant.services.duties import user_can_access_project
-
 	user = user or frappe.session.user
 	rounds = frappe.get_all(
 		"Anant Review Round",
@@ -217,6 +233,7 @@ def queue(user: str | None = None) -> list[dict]:
 			"task",
 			"task_subject",
 			"project",
+			"company",
 			"round_no",
 			"status",
 			"submitted_by",
@@ -231,7 +248,7 @@ def queue(user: str | None = None) -> list[dict]:
 	)
 	out = []
 	for r in rounds:
-		if not user_can_access_project(user, r.project):
+		if not user_can_access_project(user, r.project, r.company):
 			continue
 		team = frappe.get_all(
 			"Anant Task Member", filters={"parenttype": "Task", "parent": r.task}, pluck="user"

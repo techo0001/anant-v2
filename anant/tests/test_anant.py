@@ -21,6 +21,9 @@ USERS = {
 	"qi": ("anant.qi@example.com", ["Anant Quality Inspector"]),
 	"so": ("anant.so@example.com", ["Anant Safety Officer"]),
 	"sitehead": ("anant.sitehead@example.com", ["Anant Site Head (test)"]),
+	"qm": ("anant.qm@example.com", ["Anant Quality Manager"]),
+	"sm": ("anant.sm@example.com", ["Anant Safety Manager"]),
+	"pm2": ("anant.pm2@example.com", ["Anant Project Manager", "Projects User"]),
 }
 WF = "Anant With Review and Checks"
 
@@ -689,3 +692,304 @@ class TestTeamFromAssignment(AnantTestCase):
 		from anant.api.task import panel
 
 		self.assertTrue(panel(task.name)["is_member"])
+
+
+def _company():
+	return frappe.db.get_value("Company", {"name": ["!=", "Anant Test Other Co"]}, "name")
+
+
+def _project(company, label="Anant test"):
+	frappe.set_user("Administrator")
+	return frappe.get_doc(
+		{
+			"doctype": "Project",
+			"project_name": f"{label} {frappe.generate_hash(length=5)}",
+			"company": company,
+		}
+	).insert()
+
+
+def _limit(user, doctype, value):
+	frappe.get_doc(
+		{
+			"doctype": "User Permission",
+			"user": user,
+			"allow": doctype,
+			"for_value": value,
+			"apply_to_all_doctypes": 1,
+		}
+	).insert(ignore_permissions=True)
+	frappe.clear_cache(user=user)
+
+
+def _unlimit(*users):
+	for user in users:
+		frappe.db.delete("User Permission", {"user": user})
+		frappe.clear_cache(user=user)
+
+
+class TestAssuranceManagers(AnantTestCase):
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		from anant.patches.v2_0 import assurance_managers
+
+		assurance_managers.execute()
+		clear_cache()
+
+	def test_duties_and_doc_permissions(self):
+		from anant.constants import DUTY_MANAGE_QUALITY, DUTY_MANAGE_SAFETY
+
+		self.assertTrue(has_duty(DUTY_MANAGE_QUALITY, u("qm")))
+		self.assertFalse(has_duty(DUTY_MANAGE_SAFETY, u("qm")))
+		self.assertTrue(has_duty(DUTY_MANAGE_SAFETY, u("sm")))
+		for doctype in ("Anant Quality Check", "Anant Check Template", "Quality Action"):
+			self.assertTrue(frappe.has_permission(doctype, "write", user=u("qm")), doctype)
+		self.assertTrue(frappe.has_permission("Anant Safety Check", "write", user=u("sm")))
+		self.assertTrue(frappe.has_permission("Quality Action", "create", user=u("sm")))
+
+	def test_quality_manager_runs_checks(self):
+		from anant.api import home
+		from anant.api import task as task_api
+
+		task = self.make_task()
+		check = checks.plan_check(task, "Test panel check")
+		frappe.set_user(u("qm"))
+		data = task_api.check_list("Quality", everyone=1)
+		self.assertTrue(data["can_manage"])
+		self.assertIn(check.name, [c.name for c in data["planned"]])
+		# a quality manager does not manage safety checks
+		self.assertRaises(frappe.PermissionError, task_api.check_list, "Safety")
+		opened = checks.open_planned(check.doctype, check.name)
+		self.assertEqual(opened.status, "Open")
+		checks.reassign(check.doctype, check.name, u("qi"))
+		self.assertEqual(frappe.db.get_value(check.doctype, check.name, "inspector"), u("qi"))
+		# the manager may record it in place of the inspector
+		checks.save_readings(check.doctype, check.name, [{"idx": 1, "reading": "0.5"}], finish=True)
+		self.assertEqual(frappe.db.get_value(check.doctype, check.name, "status"), "Passed")
+		self.assertTrue(home.reports()["total"] >= 1)
+
+	def test_manager_cannot_record_on_own_task(self):
+		task = self.make_task(helpers=["qm"])
+		check = checks.plan_check(task, "Test panel check")
+		checks.open_check(check, u("qi"))
+		frappe.set_user(u("qm"))
+		self.assertRaises(
+			(frappe.ValidationError, frappe.PermissionError),
+			checks.save_readings,
+			check.doctype,
+			check.name,
+			[{"idx": 1, "reading": "0.5"}],
+			True,
+		)
+
+	def test_safety_manager_stops_work(self):
+		from anant.api import task as task_api
+
+		task = self.make_task()
+		sc = checks.plan_check(task, "Test height check")
+		frappe.set_user(u("sm"))
+		self.assertTrue(task_api.check_list("Safety", everyone=1)["can_manage"])
+		checks.open_planned(sc.doctype, sc.name)
+		checks.stop_work(sc.name, "No edge protection")
+		frappe.set_user("Administrator")
+		self.assertEqual(checks.stopping_check(task.name), sc.name)
+		frappe.set_user(u("sm"))
+		checks.save_readings(sc.doctype, sc.name, [{"idx": 1, "reading": "Safe"}], finish=True)
+		frappe.set_user("Administrator")
+		self.assertIsNone(checks.stopping_check(task.name))
+
+	def test_team_member_cannot_open_planned(self):
+		task = self.make_task()
+		check = checks.plan_check(task, "Test panel check")
+		frappe.set_user(u("helper"))
+		self.assertRaises(frappe.PermissionError, checks.open_planned, check.doctype, check.name)
+
+
+class TestEvaluate(AnantTestCase):
+	def row(self, reading, low=0, high=0, answer="Reading", expected=None):
+		return frappe._dict(
+			reading=reading, min_value=low, max_value=high, answer_type=answer, expected_value=expected
+		)
+
+	def test_readings(self):
+		ev = checks.evaluate
+		self.assertIsNone(ev(self.row("")))
+		self.assertEqual(ev(self.row("N/A", 0, 1)), "Not applicable")
+		self.assertEqual(ev(self.row("broken", 0, 1)), "Fail")
+		self.assertEqual(ev(self.row("   ", 0, 1)), None)
+		# min 0 is a real bound when a max is set
+		self.assertEqual(ev(self.row("-1", 0, 5)), "Fail")
+		self.assertEqual(ev(self.row("0", 0, 5)), "Pass")
+		self.assertEqual(ev(self.row("5.0 mm", 0, 5)), "Pass")
+		self.assertEqual(ev(self.row("5.1", 0, 5)), "Fail")
+		# max 0 is a real bound with a negative min
+		self.assertEqual(ev(self.row("1", -10, 0)), "Fail")
+		# a min with no max (stored as 0)
+		self.assertEqual(ev(self.row("7", 5, 0)), "Pass")
+		self.assertEqual(ev(self.row("4", 5, 0)), "Fail")
+		self.assertEqual(ev(self.row("1,200", 1000, 2000)), "Pass")
+		# no range at all: any reading passes unless an expected value is set
+		self.assertEqual(ev(self.row("anything")), "Pass")
+		self.assertEqual(ev(self.row("ok", expected="OK")), "Pass")
+		self.assertEqual(ev(self.row("bad", expected="OK")), "Fail")
+		self.assertEqual(ev(self.row("Safe", answer="Safe or not safe")), "Pass")
+		self.assertEqual(ev(self.row("no", answer="Yes or no")), "Fail")
+
+
+class TestHelpRequests(AnantTestCase):
+	def tearDown(self):
+		super().tearDown()
+		_unlimit(u("helper"), u("so"))
+
+	def test_manager_not_on_team_can_ask(self):
+		task = self.make_task()
+		frappe.set_user(u("pm"))
+		req = requests.ask_for_help(task.name, u("helper"), "Short of hands", 40)
+		self.assertEqual(req.status, "Waiting for answer")
+		self.assertEqual(req.share_giver, u("owner"))
+		frappe.set_user(u("helper"))
+		requests.respond_help(req.name, True)
+		frappe.set_user("Administrator")
+		task.reload()
+		self.assertEqual({r.user: r.share for r in task.anant_team}, {u("owner"): 60, u("helper"): 40})
+		self.assertNotIn(u("pm"), [r.user for r in task.anant_team])
+
+	def test_share_cannot_be_offered_twice(self):
+		task = self.make_task()
+		frappe.set_user(u("owner"))
+		requests.ask_for_help(task.name, u("helper"), "One", 60)
+		self.assertRaises(frappe.ValidationError, requests.ask_for_help, task.name, u("so"), "Two", 50)
+		self.assertRaises(frappe.ValidationError, requests.ask_for_help, task.name, u("helper"), "Again", 5)
+		req = requests.ask_for_help(task.name, u("so"), "Two", 40)
+		self.assertEqual(req.status, "Waiting for answer")
+
+	def test_someone_outside_the_project_needs_approval(self):
+		company = _company()
+		if not company:
+			self.skipTest("needs a company")
+		here, elsewhere = _project(company), _project(company)
+		_limit(u("helper"), "Project", elsewhere.name)
+		task = self.make_task()
+		task.project = here.name
+		task.company = company
+		task.save()
+
+		frappe.set_user(u("owner"))
+		req = requests.ask_for_help(task.name, u("helper"), "Need an electrician", 20)
+		self.assertEqual(req.status, "Waiting for approval")
+		self.assertFalse(frappe.db.exists("DocShare", {"share_name": task.name, "user": u("helper")}))
+		# the invitee cannot answer yet, and a team member cannot approve
+		frappe.set_user(u("helper"))
+		self.assertRaises(frappe.ValidationError, requests.respond_help, req.name, True)
+		frappe.set_user(u("owner"))
+		self.assertRaises(frappe.PermissionError, requests.decide_help, req.name, True)
+
+		frappe.set_user(u("pm"))
+		mine = [a for a in requests.approvals_for() if a.get("name") == req.name]
+		self.assertEqual(len(mine), 1)
+		self.assertEqual(mine[0]["kind"], "help")
+		self.assertRaises(frappe.ValidationError, requests.decide_help, req.name, False, "")
+		requests.decide_help(req.name, True, "Fine")
+		frappe.set_user("Administrator")
+		req.reload()
+		self.assertEqual(req.status, "Waiting for answer")
+		self.assertEqual(req.approved_by, u("pm"))
+		self.assertTrue(frappe.db.exists("DocShare", {"share_name": task.name, "user": u("helper"), "read": 1}))
+		self.assertTrue(
+			frappe.db.exists("User Permission", {"user": u("helper"), "allow": "Project", "for_value": here.name})
+		)
+		frappe.set_user(u("helper"))
+		requests.respond_help(req.name, True)
+		frappe.set_user("Administrator")
+		task.reload()
+		self.assertIn(u("helper"), [r.user for r in task.anant_team])
+
+	def test_manager_invite_outside_project_is_approved_at_once(self):
+		company = _company()
+		if not company:
+			self.skipTest("needs a company")
+		here, elsewhere = _project(company), _project(company)
+		_limit(u("so"), "Project", elsewhere.name)
+		task = self.make_task()
+		task.project = here.name
+		task.company = company
+		task.save()
+		frappe.set_user(u("pm"))
+		req = requests.ask_for_help(task.name, u("so"), "Site safety walk")
+		self.assertEqual(req.status, "Waiting for answer")
+		self.assertEqual(req.approved_by, u("pm"))
+		frappe.set_user("Administrator")
+		self.assertTrue(frappe.db.exists("DocShare", {"share_name": task.name, "user": u("so")}))
+
+
+class TestCompanyIsolation(AnantTestCase):
+	"""A manager limited to one company sees nothing from another company's projects."""
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		cls.company_b = "Anant Test Other Co"
+		cls.company_a = frappe.db.get_value("Company", {"name": ["!=", cls.company_b]}, "name")
+		if cls.company_a and not frappe.db.exists("Company", cls.company_b):
+			currency, country = frappe.db.get_value(
+				"Company", cls.company_a, ["default_currency", "country"]
+			)
+			frappe.get_doc(
+				{
+					"doctype": "Company",
+					"company_name": cls.company_b,
+					"abbr": "ATOC",
+					"default_currency": currency,
+					"country": country,
+				}
+			).insert()
+			frappe.db.commit()
+
+	def tearDown(self):
+		super().tearDown()
+		_unlimit(u("pm2"))
+
+	def test_lists_follow_company_permissions(self):
+		from anant.api import home
+
+		if not self.company_a:
+			self.skipTest("needs a company")
+		tasks = {}
+		for key, company in (("a", self.company_a), ("b", self.company_b)):
+			project = _project(company, f"Iso {key}")
+			task = self.make_task()
+			task.project = project.name
+			task.company = company
+			task.save()
+			tasks[key] = task
+			task = self.act("owner", task, "Start")
+			self.act("owner", task, "Submit for Review")
+			frappe.set_user(u("owner"))
+			requests.request_extension(task.name, add_days(today(), 9), "Rain")
+		frappe.set_user("Administrator")
+		_limit(u("pm2"), "Company", self.company_a)
+		a, b = tasks["a"].name, tasks["b"].name
+
+		frappe.set_user(u("pm2"))
+		board = home.team_board()
+		seen = {t.name for rows in board["by_stage"].values() for t in rows}
+		self.assertIn(a, seen)
+		self.assertNotIn(b, seen)
+		self.assertNotIn(tasks["b"].project, {p.name for p in board["projects"]})
+
+		report_projects = {p["project"] for p in home.reports()["by_project"]}
+		self.assertIn(tasks["a"].project, report_projects)
+		self.assertNotIn(tasks["b"].project, report_projects)
+
+		queue = {r.task for r in reviews.queue()}
+		self.assertIn(a, queue)
+		self.assertNotIn(b, queue)
+
+		approval_tasks = {r["task"] for r in requests.approvals_for()}
+		self.assertIn(a, approval_tasks)
+		self.assertNotIn(b, approval_tasks)
+
+		self.assertRaises(frappe.PermissionError, home.team_board, tasks["b"].project)
+		frappe.set_user(u("pm2"))
+		self.assertRaises(frappe.PermissionError, reviews.decide, reviews.open_round(b), "Approved", "")

@@ -68,7 +68,8 @@ def users_with_duty(duty: str) -> list[str]:
 		return []
 	return frappe.get_all(
 		"User",
-		filters={"name": ["in", users], "enabled": 1, "user_type": "System User"},
+		# Administrator holds every role but is not a person to give work to
+		filters={"name": ["in", [u for u in users if u not in ("Administrator", "Guest")] or [""]], "enabled": 1, "user_type": "System User"},
 		pluck="name",
 	)
 
@@ -81,14 +82,52 @@ def home_page(user: str | None = None) -> str | None:
 	return None
 
 
-def user_can_access_project(user: str, project: str | None) -> bool:
-	"""True when User Permissions do not hide the project (or the task has no project)."""
-	if not project:
-		return True
+def _allowed(user: str, doctype: str) -> list[str]:
+	"""Values a user is limited to by User Permissions on `doctype` (empty list: not limited)."""
 	from frappe.core.doctype.user_permission.user_permission import get_user_permissions
 
-	perms = get_user_permissions(user)
-	allowed = [p.get("doc") for p in perms.get("Project", [])]
-	if not allowed:
+	return [p.get("doc") for p in get_user_permissions(user).get(doctype, [])]
+
+
+def visible_companies(user: str | None = None) -> list[str] | None:
+	"""Companies the user is limited to, or None when User Permissions do not limit them."""
+	user = user or frappe.session.user
+	if user == "Administrator":
+		return None
+	return _allowed(user, "Company") or None
+
+
+def visible_projects(user: str | None = None) -> list[str] | None:
+	user = user or frappe.session.user
+	if user == "Administrator":
+		return None
+	return _allowed(user, "Project") or None
+
+
+def user_can_access_company(user: str, company: str | None) -> bool:
+	if not company or user == "Administrator":
 		return True
-	return project in allowed
+	allowed = _allowed(user, "Company")
+	return not allowed or company in allowed
+
+
+def user_can_access_project(user: str, project: str | None, company: str | None = None) -> bool:
+	"""True when User Permissions hide neither the project nor its company.
+
+	A task with no project is only limited by its own company (if one is given).
+	"""
+	if user == "Administrator":
+		return True
+	if project:
+		allowed = _allowed(user, "Project")
+		if allowed and project not in allowed:
+			return False
+		company = company or frappe.db.get_value("Project", project, "company")
+	return user_can_access_company(user, company)
+
+
+def require_access(task, user: str | None = None):
+	"""Throw PermissionError unless the user may see the task's project and company."""
+	user = user or frappe.session.user
+	if not user_can_access_project(user, task.get("project"), task.get("company")):
+		frappe.throw(_("You cannot see this task's project or company."), frappe.PermissionError)

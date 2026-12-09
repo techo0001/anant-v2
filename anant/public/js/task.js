@@ -19,7 +19,13 @@ anant.task_form.load = (frm) => {
 			anant.task_form.menu(frm, p);
 			anant.task_form.panel(frm, p);
 		})
-		.catch(() => {});
+		.catch((e) => {
+			console.error(e);
+			if (frm.__anant_section) frm.__anant_section.remove();
+			frm.__anant_section = $(`<div class="anant-form-panel"><div class="anant-banner" role="status">${__(
+				"Anant could not load its panel for this task. The form still works; reload the page to try again."
+			)}</div></div>`).prependTo(frm.layout.wrapper);
+		});
 };
 
 anant.task_form.reload = (frm) => frm.reload_doc();
@@ -48,31 +54,39 @@ anant.task_form.menu = (frm, p) => {
 	const open = !["Done", "Cancelled"].includes(p.stage);
 
 	const f = p.features;
-	if (p.is_member && open && !f.enable_collaboration && !f.enable_extensions && !f.enable_handover) {
+	const can_act = p.is_member || p.can_decide || p.is_admin;
+	if (can_act && open && !f.enable_collaboration && !f.enable_extensions && !f.enable_handover) {
 		frm.dashboard.set_headline(
 			__("Ask for help, Ask for more time, Hand over and Leave this task are switched off. An Anant administrator can turn them on in Anant Setup > Features or with the Setup Wizard."),
 			"yellow"
 		);
 	}
-	if (p.is_member && open) {
-		if (p.features.enable_collaboration)
+	if (can_act && open) {
+		// Ask for help works for the team and for managers not on it. The other requests are the
+		// team's own, so a manager who is not on the team does not see them.
+		if (f.enable_collaboration)
 			frm.add_custom_button(__("Ask for help"), () => anant.dialogs.ask_for_help(task, me && me.share).then(done), group);
-		if (p.features.enable_extensions && !p.open_requests.extension)
+		if (p.is_member && f.enable_extensions && !p.open_requests.extension)
 			frm.add_custom_button(__("Ask for more time"), () => anant.dialogs.ask_for_time(task, frm.doc.exp_end_date).then(done), group);
-		if (p.features.enable_handover && !p.open_requests.handover) {
+		if (p.is_member && f.enable_handover && !p.open_requests.handover) {
 			if (p.is_owner) frm.add_custom_button(__("Hand over task"), () => anant.dialogs.hand_over(task).then(done), group);
 			frm.add_custom_button(__("Leave this task"), () => anant.dialogs.leave(task, p.is_owner, p.exit_checklist).then(done), group);
 		}
 	}
 
-	// One primary button for the forward step; ERPNext's Actions menu still has every step.
-	const forward = (p.transitions || []).find((t) => !["Changes needed", "Cancelled"].includes(t.stage));
-	if (forward && open && !p.stopped_by && p.is_member) {
-		frm.add_custom_button(__(forward.action), () => {
-			if (forward.open_review) return anant.dialogs.submit_for_review(task, forward.action).then(done);
-			anant.call("task.move", { task, action: forward.action }).then(done);
-		}).addClass("btn-primary");
-	}
+	// The forward step as the main button, other steps under "Next step". ERPNext's own Actions
+	// menu still lists every workflow step.
+	if (!open || p.stopped_by) return;
+	const steps = p.transitions || [];
+	const forward = anant.ui.forward_step(steps);
+	const run = (t) => {
+		if (t.open_review) return anant.dialogs.submit_for_review(task, t.action).then(done);
+		anant.call("task.move", { task, action: t.action }).then(done);
+	};
+	if (forward) frm.add_custom_button(__(forward.action), () => run(forward)).addClass("btn-primary");
+	steps
+		.filter((t) => t !== forward)
+		.forEach((t) => frm.add_custom_button(__(t.action), () => run(t), __("Next step")));
 };
 
 anant.task_form.panel = (frm, p) => {
@@ -81,6 +95,7 @@ anant.task_form.panel = (frm, p) => {
 	const task = frm.doc.name;
 	const done = () => anant.task_form.reload(frm);
 	const can_decide = p.duties.includes(anant.DUTY.DECIDE);
+	const manages = (kind) => !!(p.can_manage_checks || {})[kind] || can_decide;
 
 	const rounds = p.rounds.length
 		? p.rounds
@@ -101,10 +116,11 @@ anant.task_form.panel = (frm, p) => {
 
 	const check_row = (c) => {
 		const btns = [];
-		const mine = c.inspector === frappe.session.user;
-		if (c.status === "Open" && mine) btns.push(`<button class="btn btn-xs btn-primary" data-act="record" data-dt="${c.doctype}" data-name="${c.name}">${__("Record")}</button>`);
-		if (c.status === "Planned" && can_decide) btns.push(`<button class="btn btn-xs btn-default" data-act="remove" data-dt="${c.doctype}" data-name="${c.name}">${__("Remove")}</button>`);
-		if (["Planned", "Open"].includes(c.status) && can_decide) btns.push(`<button class="btn btn-xs btn-default" data-act="assign" data-dt="${c.doctype}" data-name="${c.name}">${__("Change person")}</button>`);
+		const manager = manages(c.kind);
+		if (c.status === "Open" && c.can_record) btns.push(`<button class="btn btn-xs btn-primary" data-act="record" data-dt="${c.doctype}" data-name="${c.name}">${__("Record")}</button>`);
+		if (c.status === "Planned" && manager) btns.push(`<button class="btn btn-xs btn-default" data-act="remove" data-dt="${c.doctype}" data-name="${c.name}">${__("Remove")}</button>`);
+		if (["Planned", "Open"].includes(c.status) && manager) btns.push(`<button class="btn btn-xs btn-default" data-act="assign" data-dt="${c.doctype}" data-name="${c.name}">${__("Change person")}</button>`);
+		if (c.quality_action) btns.push(`<button class="btn btn-xs btn-default" data-act="fixes" data-name="${c.quality_action}">${__("Fixes")}</button>`);
 		const tone = { Passed: "green", Failed: "red", Open: "blue", Planned: "gray", "Re-checked": "green" }[c.status] || "gray";
 		return `<div class="anant-item"><div class="anant-item-main">
 			<div class="anant-item-title"><a href="/app/${frappe.router.slug(c.doctype)}/${c.name}">${__(c.kind === "Safety" ? "Safety check" : "Quality check")}: ${anant.esc(c.template)}</a>
@@ -114,7 +130,7 @@ anant.task_form.panel = (frm, p) => {
 			</div><div class="anant-item-actions">${btns.join("")}</div></div>`;
 	};
 	const checks_on = p.features.enable_quality_checks || p.features.enable_safety_checks;
-	const add_btn = can_decide && checks_on && p.templates.length
+	const add_btn = checks_on && p.templates.length
 		? `<button class="btn btn-xs btn-default" data-act="add">${__("Add check")}</button>` : "";
 	const checks_html = checks_on
 		? anant.ui.section(__("Checks for this task"),
@@ -133,6 +149,8 @@ anant.task_form.panel = (frm, p) => {
 		switch ($b.data("act")) {
 			case "record":
 				return anant.dialogs.record_check(dt, name).then(done);
+			case "fixes":
+				return anant.dialogs.fixes(name).then(done);
 			case "remove":
 				return anant.call("task.remove_check", { doctype: dt, name }, $b).then(done);
 			case "assign":

@@ -6,7 +6,8 @@ anant.ui.register("anant-review-queue", __("Review Queue"), (page) => {
 				page.$body.html(anant.ui.section(__("Submitted work"), anant.ui.empty(__("Nothing is waiting for review."))));
 				return;
 			}
-			page.$body.html(anant.ui.section(__("Submitted work ({0})", [d.rounds.length]), d.rounds.map((r) => item(r, d)).join("")));
+			page.$body.html(anant.ui.section(__("Submitted work ({0})", [d.rounds.length]),
+				anant.ui.scroll(d.rounds.map((r) => item(r, d)).join(""), true)));
 			page.$body.find("[data-recommend]").on("click", function () {
 				anant.dialogs.recommend($(this).data("recommend")).then(render);
 			});
