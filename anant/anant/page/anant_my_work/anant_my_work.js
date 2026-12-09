@@ -1,10 +1,9 @@
 // My Work: home for team members.
 anant.ui.register("anant-my-work", __("My Work"), (page) => {
-	if (anant.feature("enable_collaboration")) {
-		page.set_primary_action(__("Request collaboration"), () => anant.dialogs.ask_for_help(null).then(() => render()), "add");
-	}
 	if (anant.has_duty("DECIDE") || anant.has_duty("REVIEW") || anant.has_duty("MANAGE_QUALITY") || anant.has_duty("MANAGE_SAFETY")) {
-		page.add_inner_button(__("Out of office"), () => anant.dialogs.out_of_office().then(() => render()));
+		page.add_inner_button(__("Out of office"), () => {
+			anant.dialogs.out_of_office().then(() => render());
+		});
 	}
 	const render = () =>
 		anant.ui.load(page, "home.my_work", {}, (d) => {
@@ -30,7 +29,7 @@ anant.ui.register("anant-my-work", __("My Work"), (page) => {
 					</div>
 				</div>`);
 			anant.ui.stage_tabs(page.$body.find(".anant-stage-tabs"), d.by_stage, (rows) =>
-				anant.ui.task_rows(rows, { share: true, actions: true, help: true })
+				anant.ui.task_rows(rows, { share: true, actions: true })
 			);
 			anant.ui.bind_task_actions(page.$body, () => render());
 			anant.ui.bind_delegation(page.$body, render);
@@ -38,7 +37,9 @@ anant.ui.register("anant-my-work", __("My Work"), (page) => {
 				const $b = $(this);
 				const method = $b.data("answer") === "help" ? "task.answer_help" : "task.answer_handover";
 				const title = $b.data("answer") === "help" ? __("Answer collaboration request") : __("Take over this task?");
-				anant.dialogs.answer(method, $b.data("name"), title).then(render);
+				const row = (d.waiting || []).find((w) => w.name === $b.data("name"));
+				const intro = row && row.kind === "handover" ? anant.dialogs.handover_brief(row) : "";
+				anant.dialogs.answer(method, $b.data("name"), title, __("Accept"), __("Decline"), intro).then(render);
 			});
 			page.$body.find("[data-withdraw]").on("click", function () {
 				const $b = $(this);
@@ -56,7 +57,9 @@ anant.ui.register("anant-my-work", __("My Work"), (page) => {
 				<div class="anant-item-title">${anant.esc(r.title)}</div>
 				<div class="anant-item-meta">${r.from_name ? __("From {0}", [anant.esc(r.from_name)]) : anant.ui.task_link(r.task, r.task_subject)}
 				${r.share_offered ? " · " + __("{0}% share offered", [r.share_offered]) : ""}</div>
-				${r.reason ? `<div class="anant-quote">${anant.esc(r.reason)}</div>` : ""}</div>
+				${r.by_name ? `<div class="anant-item-meta">${r.level_label ? __("Asked by {0} ({1})", [anant.esc(r.by_name), anant.esc(r.level_label)]) : __("Asked by {0}", [anant.esc(r.by_name)])}</div>` : ""}
+				${r.reason ? `<div class="anant-quote">${anant.esc(r.reason)}</div>` : ""}
+				${r.note ? `<div class="anant-item-meta">${anant.esc(r.note)}</div>` : ""}</div>
 				<div class="anant-item-actions">${
 					r.kind === "help" || r.kind === "handover"
 						? `<button class="btn btn-xs btn-primary" data-answer="${r.kind}" data-name="${r.name}">${__("Answer")}</button>`

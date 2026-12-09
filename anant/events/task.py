@@ -31,6 +31,8 @@ def _owner_exempt(doc) -> bool:
 def validate(doc, method=None):
 	if doc.is_new():
 		team.fill_from_assignments(doc)
+	_check_team_change(doc)
+	if doc.is_new():
 		if not _owner_exempt(doc) and not team.task_owner(doc):
 			frappe.throw(
 				_("Assign a Task Owner in the Users tab before creating this task."),
@@ -62,7 +64,53 @@ def validate(doc, method=None):
 	doc.flags.anant_old_state = old_state
 
 
+def _team_key(task) -> list[tuple]:
+	return sorted((r.user, r.member_role, round(float(r.share or 0), 2)) for r in (task.get("anant_team") or []) if r.user)
+
+
+def _check_team_change(doc):
+	"""Picking the Task Owner and collaborators takes the "Assign task users" duty. Without it, a
+	person who makes a task owns it themselves and cannot change the task users. Anant's own flows
+	(hand over, collaboration, Assigned To) and imports are not checked here."""
+	from anant.constants import DUTY_ASSIGN
+	from anant.services.duties import has_duty
+
+	me = frappe.session.user
+	if (
+		me == "Administrator"
+		or doc.flags.get("anant_internal")
+		or _bulk_load()
+		or doc.get("is_template")
+		or doc.get("template_task")
+		or has_duty(DUTY_ASSIGN)
+	):
+		return
+	if doc.is_new():
+		rows = doc.get("anant_team") or []
+		if not rows:
+			doc.append("anant_team", {"user": me, "member_role": team.OWNER, "share": 100, "joined_via": "Assigned"})
+			return
+		if [r.user for r in rows] != [me]:
+			frappe.throw(
+				_("You can make tasks for yourself only. Ask a project manager to add a Task Owner or collaborators."),
+				frappe.PermissionError,
+				title=_("Not allowed"),
+			)
+		rows[0].member_role, rows[0].share = team.OWNER, 100
+		return
+	before = doc.get_doc_before_save()
+	if before is not None and _team_key(before) != _team_key(doc):
+		frappe.throw(
+			_("Only people with the Assign task users duty can change the Task Owner or collaborators. Use Request collaboration to ask someone to join."),
+			frappe.PermissionError,
+			title=_("Not allowed"),
+		)
+
+
 def _gate(doc, before, old_stage, new_stage, wf_map):
+	from anant.services import step_rules
+
+	step_rules.check_move(doc, before, old_stage, new_stage)
 	leaving_start = (old_stage or STAGE_NOT_STARTED) == STAGE_NOT_STARTED and new_stage not in (
 		STAGE_NOT_STARTED,
 		STAGE_CANCELLED,

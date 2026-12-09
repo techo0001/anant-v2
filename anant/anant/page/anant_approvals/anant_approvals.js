@@ -8,9 +8,6 @@ anant.ui.register("anant-approvals", __("Approvals"), (page) => {
 		fieldtype: "Link", fieldname: "project", label: __("Project"), options: "Project",
 		change: () => { state.project = project.get_value() || null; draw(); },
 	});
-	if (anant.feature("enable_collaboration")) {
-		page.set_primary_action(__("Request collaboration"), () => anant.dialogs.ask_for_help(null).then(render), "add");
-	}
 
 	const TABS = [
 		{ key: "all", label: __("All pending"), test: (r) => r.actionable },

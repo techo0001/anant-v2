@@ -594,7 +594,7 @@ def _with_reason(steps: list[dict], current_stage: str | None = None) -> list[di
 	return steps
 
 
-def no_workflow_steps(stage: str | None, member: bool, decider: bool) -> list[dict]:
+def no_workflow_steps(stage: str | None, member: bool, decider: bool, owner: bool = False) -> list[dict]:
 	"""Steps for a task on a site with no Task workflow. With reviews on, work goes through review
 	before it is done; with reviews off, the team marks it complete."""
 	from anant.services.settings import feature_on
@@ -609,7 +609,7 @@ def no_workflow_steps(stage: str | None, member: bool, decider: bool) -> list[di
 			continue
 		if action == "Mark Complete" and reviews_on:
 			continue
-		if who == "decide" and not decider:
+		if who == "decide" and not decider and not (owner and to_stage == STAGE_CANCELLED):
 			continue
 		if who == "team" and not (member or decider):
 			continue
@@ -631,7 +631,7 @@ def no_workflow_step(task, action: str) -> dict:
 	from anant.services.duties import has_duty
 	from anant.services.team import is_member
 
-	for t in no_workflow_steps(task.get("anant_stage"), is_member(task), has_duty(DUTY_DECIDE)):
+	for t in _narrow(task, no_workflow_steps(task.get("anant_stage"), is_member(task), has_duty(DUTY_DECIDE), True)):
 		if t["action"] == action:
 			return t
 	frappe.throw(
@@ -649,7 +649,7 @@ def transitions_for(task) -> list[dict]:
 		from anant.services.duties import has_duty
 		from anant.services.team import is_member
 
-		return no_workflow_steps(task.get("anant_stage"), is_member(task), has_duty(DUTY_DECIDE))
+		return _narrow(task, no_workflow_steps(task.get("anant_stage"), is_member(task), has_duty(DUTY_DECIDE), True))
 	if not task_state(task):
 		return []
 	wf_map = get_map(task.company)
@@ -670,7 +670,16 @@ def transitions_for(task) -> list[dict]:
 				"checks_must_pass": bool(row and row.checks_must_pass),
 			}
 		)
-	return _with_reason(out, task.get("anant_stage"))
+	return _with_reason(_narrow(task, out), task.get("anant_stage"))
+
+
+def _narrow(task, steps: list[dict]) -> list[dict]:
+	"""Keep only the steps this person may take on this task (see step_rules)."""
+	from anant.services import step_rules
+	from anant.services.team import is_member, task_owner
+
+	user = frappe.session.user
+	return step_rules.Rules(user).filter(task, steps, is_member(task, user), task_owner(task) == user)
 
 
 def transitions_for_many(tasks, user: str | None = None) -> dict[str, list[dict]]:
@@ -700,18 +709,24 @@ def transitions_for_many(tasks, user: str | None = None) -> dict[str, list[dict]
 	live = [t for t in tasks if t.get("anant_stage") not in CLOSED_STAGES and t.name not in stopped]
 	if not live:
 		return out
+	from anant.services import step_rules
+
 	decider = has_duty(DUTY_DECIDE, user)
 	field = state_field()
+	rules = step_rules.Rules(user)
+	mine, owned = set(), set()
+	for m in frappe.get_all(
+		"Anant Task Member",
+		filters={"parenttype": "Task", "parent": ["in", [t.name for t in live]], "user": user},
+		fields=["parent", "member_role"],
+	):
+		mine.add(m.parent)
+		if m.member_role == "Owner":
+			owned.add(m.parent)
 	if not field:
-		mine = set(
-			frappe.get_all(
-				"Anant Task Member",
-				filters={"parenttype": "Task", "parent": ["in", [t.name for t in live]], "user": user},
-				pluck="parent",
-			)
-		)
 		for t in live:
-			out[t.name] = no_workflow_steps(t.get("anant_stage"), t.name in mine, decider)
+			steps = no_workflow_steps(t.get("anant_stage"), t.name in mine, decider, t.name in owned)
+			out[t.name] = rules.filter(t, steps, t.name in mine, t.name in owned)
 		return out
 
 	wf = frappe.get_cached_doc("Workflow", active_workflow())
@@ -766,7 +781,7 @@ def transitions_for_many(tasks, user: str | None = None) -> dict[str, list[dict]
 					"checks_must_pass": bool(row and row.checks_must_pass),
 				}
 			)
-		_with_reason(out[t.name], t.get("anant_stage"))
+		out[t.name] = _with_reason(rules.filter(t, out[t.name], t.name in mine, t.name in owned, companies.get(t.name)), t.get("anant_stage"))
 	return out
 
 

@@ -263,6 +263,10 @@ def on_state_change(task, before, old_row, row, wf_map):
 		if not rnd:
 			return
 		outcome = outcome_for(action, new_level, task.anant_stage)
+		if outcome == "Recommended changes" and not notes:
+			from anant.services.reviews import amendment_remarks
+
+			notes = amendment_remarks(task) or None
 		add_step(rnd, old_level, action, outcome, notes)
 		rnd.reviewer = frappe.session.user
 		rnd.recommendation = "Changes needed" if outcome == "Recommended changes" else "Approve"
@@ -278,6 +282,8 @@ def on_state_change(task, before, old_row, row, wf_map):
 			_("{0}: {1} by {2}").format(label_of(old_level), _(outcome), full_name(frappe.session.user)),
 			reference=rnd,
 		)
+		if outcome == "Recommended changes":
+			_tell_team(task, rnd, old_level, outcome, notes)
 		_arrived(task, rnd, new_level, wf_map)
 	elif new_level:
 		# the round just opened at its first level
@@ -294,11 +300,52 @@ def on_state_change(task, before, old_row, row, wf_map):
 		if rnd and task.anant_stage != STAGE_CANCELLED:
 			outcome = "Sent back" if task.anant_stage == STAGE_CHANGES else "Approved"
 			add_step(rnd, old_level, action, outcome, notes or rnd.decision_notes)
+			if outcome == "Sent back" and (
+				frappe.flags.get("anant_level_action") or not frappe.flags.get("anant_decision_in_progress")
+			):
+				# reviews.decide tells the team itself; a step taken at a level does not
+				_tell_team(task, rnd, old_level, outcome, notes or rnd.decision_notes)
 		if rnd:
 			rnd.current_level = 0
 			rnd.current_level_label = None
 			rnd.save(ignore_permissions=True)
 		_set_via(task, [])
+
+
+def _tell_team(task, rnd, row, outcome: str, notes: str | None):
+	"""Tell the task's people that a reviewer asked for changes, with what to change."""
+	from anant.services.team import team_users
+
+	activity.notify(
+		team_users(task),
+		_("{0}: {1} asked for changes").format(task.subject, label_of(row)),
+		doc=task,
+		message=notes,
+	)
+
+
+def feedback(task, rnd=None) -> dict | None:
+	"""The latest request for changes on the task's open round, or on the round that just sent it
+	back: who asked, at which level, and what to change. For the task's own people."""
+	rnd = rnd or _round_for(task.name, open_only=False)
+	if not rnd:
+		return None
+	for st in reversed(rnd.get("steps") or []):
+		if st.outcome in ("Recommended changes", "Sent back"):
+			return {
+				"round": rnd.name,
+				"round_no": rnd.round_no,
+				"level_label": st.level_label,
+				"outcome": st.outcome,
+				"by": st.by_user,
+				"by_name": full_name(st.by_user),
+				"on": st.on,
+				"notes": st.notes,
+				"open": rnd.status in ("Waiting for review", "Recommended"),
+			}
+		if st.outcome in ("Approved", "Recommended approval"):
+			return None
+	return None
 
 
 def _move_round_to(rnd, row):
@@ -441,7 +488,7 @@ def ensure_review_duty(wf_map) -> list[str]:
 		if is_final(row, wf_map):
 			continue
 		for role in roles_at(wf_map.workflow, row.workflow_state):
-			if role not in have and role not in added and role not in ("Administrator", "System Manager", "All", "Guest"):
+			if role not in have and role not in added and role not in ("Administrator", "System Manager", "All", "Guest", "Desk User"):
 				added.append(role)
 	if added:
 		settings = frappe.get_doc("Anant Settings")

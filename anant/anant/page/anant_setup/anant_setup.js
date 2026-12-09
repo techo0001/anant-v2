@@ -9,7 +9,6 @@ anant.ui.register("anant-setup", __("Anant Setup"), (page) => {
 		["checks", __("Check templates")],
 		["companies", __("Companies")],
 		["existing", __("Existing tasks")],
-		["v1", __("Import from v1")],
 		["data", __("Sample data")],
 	];
 
@@ -40,7 +39,7 @@ anant.ui.register("anant-setup", __("Anant Setup"), (page) => {
 				render();
 			});
 			const $panel = page.$body.find(".anant-tab-panel");
-			({ workflows, duties, features, checks, companies, existing, v1, data })[tab]($panel, s);
+			({ workflows, duties, features, checks, companies, existing, data })[tab]($panel, s);
 		});
 
 	const workflows = ($p, s) => {
@@ -116,13 +115,32 @@ anant.ui.register("anant-setup", __("Anant Setup"), (page) => {
 		});
 	};
 
+	let check_filter = "";
 	const checks = ($p, s) => {
-		$p.html(anant.ui.section(__("Check templates"), s.templates.length ? s.templates.map((t) => `<div class="anant-item"><div class="anant-item-main">
-			<div class="anant-item-title"><a href="/app/anant-check-template/${encodeURIComponent(t.name)}">${anant.esc(t.name)}</a></div>
-			<div class="anant-item-meta">${__(t.check_type)} ${t.enabled ? "" : "· " + __("Switched off")}</div></div></div>`).join("")
-			: anant.ui.empty(__("No check templates yet.")),
+		const list = s.templates.filter((t) => !check_filter || t.check_type === check_filter);
+		const type_btn = (v, l) => `<button class="btn btn-xs ${check_filter === v ? "btn-primary" : "btn-default"}" data-type="${v}">${l}</button>`;
+		const rows = list.map((t) => `<div class="anant-item"><div class="anant-item-main">
+			<div class="anant-item-title"><a href="/app/anant-check-template/${encodeURIComponent(t.name)}">${anant.esc(t.name)}</a>
+			<span class="indicator-pill ${t.check_type === "Safety" ? "orange" : "blue"}">${__(t.check_type)}</span>
+			${t.enabled ? "" : `<span class="indicator-pill gray">${__("Switched off")}</span>`}</div>
+			<div class="anant-item-meta">${__("{0} points to check", [t.points])} · ${t.rules ? __("{0} rules pick it for tasks", [t.rules]) : __("Picked by hand")}
+			${t.description ? " · " + anant.esc(t.description) : ""}</div></div>
+			<div class="anant-item-actions"><button class="btn btn-xs btn-default" data-toggle="${anant.esc(t.name)}" data-on="${t.enabled ? 0 : 1}">${t.enabled ? __("Switch off") : __("Switch on")}</button>
+			<a class="btn btn-xs btn-default" href="/app/anant-check-template/${encodeURIComponent(t.name)}">${__("Edit")}</a></div></div>`).join("");
+		$p.html(anant.ui.section(__("Check templates"),
+			`<p class="text-muted">${__("A template is the list of points an inspector goes through. Rules pick templates for tasks by task type, project type or project.")}</p>
+			<div class="anant-item-actions" style="margin-bottom: var(--margin-sm)">${type_btn("", __("All"))}${type_btn("Quality", __("Quality"))}${type_btn("Safety", __("Safety"))}</div>
+			${rows || anant.ui.empty(__("No check templates yet."))}`,
 			`<div class="anant-item-actions"><button class="btn btn-xs btn-default" data-sample>${__("Load samples")}</button>
-			<a class="btn btn-xs btn-primary" href="/app/anant-check-template/new">${__("New template")}</a></div>`));
+			<button class="btn btn-xs btn-primary" data-new>${__("New template")}</button></div>`));
+		$p.find("[data-type]").on("click", function () {
+			check_filter = $(this).data("type") || "";
+			checks($p, s);
+		});
+		$p.find("[data-new]").on("click", () => frappe.new_doc("Anant Check Template", check_filter ? { check_type: check_filter } : {}));
+		$p.find("[data-toggle]").on("click", function () {
+			anant.call("setup.set_template_enabled", { name: $(this).data("toggle"), enabled: $(this).data("on") }, this).then(render);
+		});
 		$p.find("[data-sample]").on("click", function () {
 			anant.call("setup.load_sample_templates", {}, this).then(render);
 		});
@@ -156,46 +174,6 @@ anant.ui.register("anant-setup", __("Anant Setup"), (page) => {
 				frappe.show_alert({ message: __("Bringing tasks in. This runs in the background."), indicator: "blue" });
 				setTimeout(render, 3000);
 			});
-		});
-	};
-
-	const v1 = ($p, s) => {
-		const r = s.v1.report;
-		const intro = s.v1.found
-			? `<p>${__("This site has records from Anant v1. Run a dry run first: it reads everything and writes nothing, then shows what would come in.")}</p>`
-			: `<p class="text-muted">${__("No Anant v1 records were found on this site.")}</p>`;
-		const rows = r && r.sections
-			? `<div class="anant-table-wrap"><table class="table table-sm"><thead><tr><th>${__("Records")}</th><th>${__("Found in v1")}</th>
-				<th>${r.dry_run ? __("Would come in") : __("Came in")}</th><th>${__("Already in")}</th><th>${__("Skipped")}</th><th>${__("Still open")}</th></tr></thead>
-				<tbody>${Object.values(r.sections).map((x) => `<tr><td>${anant.esc(__(x.label))}</td><td>${x.found}</td><td>${x.new}</td>
-				<td>${x.already}</td><td>${x.skipped}</td><td>${x.open}</td></tr>`).join("")}</tbody></table></div>`
-			: "";
-		const notes = r
-			? [...(r.attention || []), ...Object.values(r.sections || {}).flatMap((x) => x.notes)]
-			: [];
-		const report = r
-			? `<h6>${r.dry_run ? __("Last dry run") : __("Last import")}: ${anant.esc(frappe.datetime.str_to_user(r.finished || r.started))}</h6>
-				${r.message ? `<p>${anant.esc(r.message)}</p>` : ""}${rows}
-				${notes.length ? `<details><summary>${__("{0} things to look at", [notes.length])}</summary><ul>${notes.map((n) => `<li>${anant.esc(n)}</li>`).join("")}</ul></details>` : ""}`
-			: "";
-		const ready = r && r.dry_run;
-		$p.html(anant.ui.section(__("Import from Anant v1"), intro + report,
-			s.v1.found ? `<button class="btn btn-xs btn-default" data-dry>${__("Dry run")}</button>
-				<button class="btn btn-xs btn-primary" data-run ${ready || (r && !r.dry_run) ? "" : "disabled"}>${__("Import")}</button>
-				${r && !r.dry_run ? `<button class="btn btn-xs btn-default" data-lock>${__("Make v1 records read-only")}</button>` : ""}` : ""));
-		const go = (dry_run, btn) => anant.call("setup.run_v1_import", { dry_run }, btn).then(() => {
-			frappe.show_alert({ message: __("Running in the background. The report shows here when it is done."), indicator: "blue" });
-			setTimeout(render, 5000);
-		});
-		$p.find("[data-dry]").on("click", function () { go(1, this); });
-		$p.find("[data-run]").on("click", function () {
-			frappe.confirm(__("Bring the v1 records into Anant now? v1 records are not changed."), () => go(0, this));
-		});
-		$p.find("[data-lock]").on("click", function () {
-			frappe.confirm(__("Make the v1 records read-only? People can still open and report on them."),
-				() => anant.call("setup.lock_v1_records", {}, this).then((r) => {
-					frappe.show_alert({ message: __("{0} v1 record types are read-only now.", [r.length]), indicator: "green" });
-				}));
 		});
 	};
 

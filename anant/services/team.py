@@ -198,6 +198,11 @@ def on_todo_change(todo, method=None):
 		return
 	if frappe.flags.in_import or frappe.flags.in_migrate or frappe.flags.in_install:
 		return
+	from anant.constants import DUTY_ASSIGN
+	from anant.services.duties import has_duty
+
+	if frappe.session.user != "Administrator" and not has_duty(DUTY_ASSIGN):
+		return  # assigning someone does not make them a task user without the duty
 	task = todo.reference_name
 	if not frappe.db.exists("Task", task):
 		return

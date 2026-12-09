@@ -5,7 +5,7 @@ from frappe import _
 from frappe.utils import add_days, cint, now_datetime, today
 
 from anant.constants import DUTIES, DUTY_SETUP, FEATURES, STAGES
-from anant.services import backfill, v1_import, workflows
+from anant.services import backfill, workflows
 from anant.services.duties import require_duty
 
 
@@ -46,14 +46,9 @@ def state():
 		"workflows": wfs,
 		"active_workflow": workflows.active_workflow(),
 		"needs_review": [m for m in maps if m.status == "Needs review"],
-		"templates": frappe.get_all(
-			"Anant Check Template",
-			fields=["name", "check_type", "enabled", "modified"],
-			order_by="check_type asc, name asc",
-		),
+		"templates": _templates(),
 		"demo_project": settings.demo_project,
 		"existing_tasks": backfill.pending_counts(),
-		"v1": {"found": v1_import.has_v1_data(), "report": v1_import.last_report()},
 		"erpnext_ready": {
 			"company": bool(frappe.db.count("Company")),
 			"projects": "Projects"
@@ -70,19 +65,34 @@ def bring_in_tasks():
 	return backfill.pending_counts()
 
 
-@frappe.whitelist(methods=["POST"])
-def run_v1_import(dry_run: int = 1):
-	"""Bring Anant v1 records in, in the background. A dry run only writes a report."""
-	_guard()
-	v1_import.enqueue(dry_run=bool(cint(dry_run)))
-	return {"queued": True}
+def _templates():
+	rows = frappe.get_all(
+		"Anant Check Template",
+		fields=["name", "check_type", "enabled", "description", "modified"],
+		order_by="check_type asc, name asc",
+	)
+	def counts(child):
+		return dict(
+			frappe.get_all(
+				child,
+				filters={"parenttype": "Anant Check Template"},
+				fields=["parent", {"COUNT": "*", "as": "n"}],
+				group_by="parent",
+				as_list=True,
+			)
+		)
+	points, rules = counts("Anant Check Template Item"), counts("Anant Check Template Rule")
+	for r in rows:
+		r.points, r.rules = points.get(r.name, 0), rules.get(r.name, 0)
+	return rows
 
 
 @frappe.whitelist(methods=["POST"])
-def lock_v1_records():
-	"""After the import is checked: make the v1 records read-only."""
+def set_template_enabled(name: str, enabled: int):
+	"""Switch a check template on or off from Anant Setup."""
 	_guard()
-	return v1_import.lock_v1_records()
+	frappe.db.set_value("Anant Check Template", name, "enabled", 1 if cint(enabled) else 0)
+	return _templates()
 
 
 @frappe.whitelist(methods=["POST"])

@@ -10,3 +10,4 @@ anant.patches.v2_0.remove_task_size
 anant.patches.v2_0.amendment_remarks
 anant.patches.v2_0.sync_rework_counts
 anant.patches.v2_0.review_levels
+anant.patches.v2_0.assign_and_handover_duties

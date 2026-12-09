@@ -157,7 +157,7 @@
 .anant-type-pill { white-space: nowrap; }
 .anant-approval-list { display: flex; flex-direction: column; }
 .anant-approval {
-	display: grid; grid-template-columns: 130px minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1.2fr) auto;
+	display: grid; grid-template-columns: max-content minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1.2fr) auto;
 	gap: 12px; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--border-color);
 }
 .anant-approval:last-child { border-bottom: 0; }
@@ -169,6 +169,9 @@
 	display: inline-block; padding: 2px 8px; border-radius: var(--border-radius); background: var(--subtle-fg);
 	font-size: var(--text-sm); color: var(--text-color); font-variant-numeric: tabular-nums;
 }
+.anant-approval-task, .anant-approval-sub { min-width: 0; overflow-wrap: anywhere; }
+.anant-approval-detail { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.anant-approval-detail .anant-detail-badge { max-width: 100%; overflow-wrap: anywhere; }
 .anant-approval-actions { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
 @media (max-width: 991px) {
 	.anant-approval { grid-template-columns: minmax(0, 1fr) auto; }
