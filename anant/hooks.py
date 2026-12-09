@@ -51,6 +51,8 @@ fixtures = [
 					"Anant Safety Officer",
 					"Anant Team Member",
 					"Anant Viewer",
+					"Anant Quality Manager",
+					"Anant Safety Manager",
 				],
 			]
 		],

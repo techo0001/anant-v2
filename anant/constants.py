@@ -8,7 +8,22 @@ ROLE_QUALITY = "Anant Quality Inspector"
 ROLE_SAFETY = "Anant Safety Officer"
 ROLE_MEMBER = "Anant Team Member"
 ROLE_VIEWER = "Anant Viewer"
-ANANT_ROLES = (ROLE_ADMIN, ROLE_PM, ROLE_REVIEWER, ROLE_QUALITY, ROLE_SAFETY, ROLE_MEMBER, ROLE_VIEWER)
+ROLE_QUALITY_MGR = "Anant Quality Manager"
+ROLE_SAFETY_MGR = "Anant Safety Manager"
+ANANT_ROLES = (
+	ROLE_ADMIN,
+	ROLE_PM,
+	ROLE_REVIEWER,
+	ROLE_QUALITY,
+	ROLE_SAFETY,
+	ROLE_MEMBER,
+	ROLE_VIEWER,
+	ROLE_QUALITY_MGR,
+	ROLE_SAFETY_MGR,
+)
+# ERPNext / site roles that hold the assurance-manager duties when the site has them.
+ERP_QUALITY_MGR = "Quality Manager"
+ERP_SAFETY_MGR = "Safety Manager"
 
 # Duties. The labels are what users see in Anant Settings.
 DUTY_SETUP = "Manage Anant setup"
@@ -18,16 +33,31 @@ DUTY_QUALITY = "Carry out quality checks"
 DUTY_SAFETY = "Carry out safety checks"
 DUTY_WORK = "Work on tasks"
 DUTY_REPORTS = "View reports"
-DUTIES = (DUTY_SETUP, DUTY_DECIDE, DUTY_REVIEW, DUTY_QUALITY, DUTY_SAFETY, DUTY_WORK, DUTY_REPORTS)
+DUTY_MANAGE_QUALITY = "Manage quality checks"
+DUTY_MANAGE_SAFETY = "Manage safety checks"
+DUTIES = (
+	DUTY_SETUP,
+	DUTY_DECIDE,
+	DUTY_REVIEW,
+	DUTY_QUALITY,
+	DUTY_SAFETY,
+	DUTY_WORK,
+	DUTY_REPORTS,
+	DUTY_MANAGE_QUALITY,
+	DUTY_MANAGE_SAFETY,
+)
 
 # ERPNext's own project roles are mapped too, so people who already use Projects can use Anant
 # straight after install. Administrators can change all of this in Anant Setup.
 ERPNEXT_DUTY_ROLES = {
 	DUTY_DECIDE: ["Projects Manager"],
 	DUTY_REVIEW: ["Projects Manager"],
-	DUTY_QUALITY: ["Quality Manager"],
+	DUTY_QUALITY: [ERP_QUALITY_MGR],
+	DUTY_SAFETY: [ERP_SAFETY_MGR],
 	DUTY_WORK: ["Projects User", "Projects Manager"],
-	DUTY_REPORTS: ["Projects Manager"],
+	DUTY_REPORTS: ["Projects Manager", ERP_QUALITY_MGR, ERP_SAFETY_MGR],
+	DUTY_MANAGE_QUALITY: [ERP_QUALITY_MGR],
+	DUTY_MANAGE_SAFETY: [ERP_SAFETY_MGR],
 }
 
 DEFAULT_DUTY_ROLES = {
@@ -35,10 +65,15 @@ DEFAULT_DUTY_ROLES = {
 	DUTY_DECIDE: [ROLE_PM, *ERPNEXT_DUTY_ROLES[DUTY_DECIDE]],
 	DUTY_REVIEW: [ROLE_REVIEWER, *ERPNEXT_DUTY_ROLES[DUTY_REVIEW]],
 	DUTY_QUALITY: [ROLE_QUALITY, *ERPNEXT_DUTY_ROLES[DUTY_QUALITY]],
-	DUTY_SAFETY: [ROLE_SAFETY],
+	DUTY_SAFETY: [ROLE_SAFETY, *ERPNEXT_DUTY_ROLES[DUTY_SAFETY]],
 	DUTY_WORK: [ROLE_MEMBER, ROLE_PM, *ERPNEXT_DUTY_ROLES[DUTY_WORK]],
-	DUTY_REPORTS: [ROLE_VIEWER, ROLE_PM, *ERPNEXT_DUTY_ROLES[DUTY_REPORTS]],
+	DUTY_REPORTS: [ROLE_VIEWER, ROLE_PM, ROLE_QUALITY_MGR, ROLE_SAFETY_MGR, *ERPNEXT_DUTY_ROLES[DUTY_REPORTS]],
+	DUTY_MANAGE_QUALITY: [ROLE_QUALITY_MGR, ROLE_ADMIN, "System Manager", *ERPNEXT_DUTY_ROLES[DUTY_MANAGE_QUALITY]],
+	DUTY_MANAGE_SAFETY: [ROLE_SAFETY_MGR, ROLE_ADMIN, "System Manager", *ERPNEXT_DUTY_ROLES[DUTY_MANAGE_SAFETY]],
 }
+
+# Which manager duty runs each kind of check.
+MANAGE_CHECK_DUTY = {"Quality": DUTY_MANAGE_QUALITY, "Safety": DUTY_MANAGE_SAFETY}
 
 FEATURES = (
 	"enable_reviews",
@@ -101,9 +136,9 @@ PAGE_DUTIES = {
 	"anant-team-board": (DUTY_DECIDE,),
 	"anant-approvals": (DUTY_DECIDE,),
 	"anant-review-queue": (DUTY_REVIEW, DUTY_DECIDE),
-	"anant-quality-checks": (DUTY_QUALITY, DUTY_DECIDE),
-	"anant-safety-checks": (DUTY_SAFETY, DUTY_DECIDE),
-	"anant-reports": (DUTY_REPORTS, DUTY_DECIDE),
+	"anant-quality-checks": (DUTY_QUALITY, DUTY_MANAGE_QUALITY, DUTY_DECIDE),
+	"anant-safety-checks": (DUTY_SAFETY, DUTY_MANAGE_SAFETY, DUTY_DECIDE),
+	"anant-reports": (DUTY_REPORTS, DUTY_DECIDE, DUTY_MANAGE_QUALITY, DUTY_MANAGE_SAFETY),
 	"anant-setup": (DUTY_SETUP,),
 	"anant-setup-wizard": (DUTY_SETUP,),
 }
@@ -113,6 +148,8 @@ HOME_BY_DUTY = (
 	(DUTY_SETUP, "anant-setup"),
 	(DUTY_DECIDE, "anant-team-board"),
 	(DUTY_REVIEW, "anant-review-queue"),
+	(DUTY_MANAGE_QUALITY, "anant-quality-checks"),
+	(DUTY_MANAGE_SAFETY, "anant-safety-checks"),
 	(DUTY_QUALITY, "anant-quality-checks"),
 	(DUTY_SAFETY, "anant-safety-checks"),
 	(DUTY_WORK, "anant-my-work"),

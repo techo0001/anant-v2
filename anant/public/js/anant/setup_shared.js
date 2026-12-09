@@ -14,7 +14,7 @@ anant.setup.map_editor = ($el, preview) => {
 	const rows = preview.rows.map((r) => ({ ...r }));
 	const draw = () => {
 		$el.html(`
-			<table class="table table-sm anant-map-table">
+			<div class="anant-table-wrap"><table class="table table-sm anant-map-table">
 				<thead><tr><th>${__("Workflow state")}</th><th>${__("Anant stage")}</th>
 				${anant.setup.ACTIONS.map((a) => `<th class="text-center">${a.label}</th>`).join("")}</tr></thead>
 				<tbody>${rows
@@ -30,7 +30,7 @@ anant.setup.map_editor = ($el, preview) => {
 						).join("")}
 					</tr>`
 					)
-					.join("")}</tbody></table>
+					.join("")}</tbody></table></div>
 			<details><summary class="text-muted">${__("Steps in this workflow ({0})", [preview.transitions.length])}</summary>
 				<div class="anant-rows">${preview.transitions
 					.map((t) => `<div class="anant-item-meta">${anant.esc(t.state)} → <strong>${anant.esc(t.action)}</strong> → ${anant.esc(t.next_state)} · ${anant.esc(t.allowed)}</div>`)

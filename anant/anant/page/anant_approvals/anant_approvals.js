@@ -1,49 +1,108 @@
-// Approvals: extensions, hand overs, leave requests and help requests in one list.
+// Approvals: deadline extensions, hand overs, leaving a task and help requests, in one queue.
+// A number strip on top, a search and project filter, and tabs with live counts. Each row shows
+// what the request is, who it is from and to, the key detail, and the buttons to decide it.
 anant.ui.register("anant-approvals", __("Approvals"), (page) => {
+	const state = { tab: null, query: "", project: null, rows: [] };
+
+	const project = page.add_field({
+		fieldtype: "Link", fieldname: "project", label: __("Project"), options: "Project",
+		change: () => { state.project = project.get_value() || null; draw(); },
+	});
+	if (anant.feature("enable_collaboration")) {
+		page.set_primary_action(__("Ask for help"), () => anant.dialogs.ask_for_help(null).then(render), "add");
+	}
+
+	const TABS = [
+		{ key: "all", label: __("All pending"), test: (r) => r.actionable },
+		{ key: "extension", label: __("Deadline extensions"), test: (r) => r.kind === "extension" },
+		{ key: "handover", label: __("Hand overs"), test: (r) => r.kind === "handover" },
+		{ key: "leave", label: __("Leaving a task"), test: (r) => r.kind === "leave" },
+		{ key: "help", label: __("Help requests"), test: (r) => r.kind === "help" || r.kind === "help_info" },
+	];
+
+	const visible = () =>
+		state.rows.filter((r) => (!state.project || r.project === state.project) && anant.ui.matches(r, state.query));
+
 	const render = () =>
 		anant.ui.load(page, "task.approvals", {}, (rows) => {
-			const groups = [
-				{ key: "extension", title: __("Deadline extensions") },
-				{ key: "handover", title: __("Hand overs") },
-				{ key: "leave", title: __("Leaving a task") },
-				{ key: "help_info", title: __("Help requests (for your information)") },
-			];
-			const body = groups
-				.map((g) => {
-					const items = rows.filter((r) => r.kind === g.key);
-					return anant.ui.section(`${g.title} (${items.length})`,
-						items.length ? items.map((r) => item(r)).join("") : anant.ui.empty(__("Nothing waiting.")));
-				})
-				.join("");
-			page.$body.html(body);
-			page.$body.find("[data-act]").on("click", function () {
-				const $b = $(this);
-				const method = $b.data("act");
-				anant.dialogs.answer(method, $b.data("name"), __("Your decision"), __("Approve"), __("Reject")).then(render);
+			state.rows = rows || [];
+			if (!state.tab) {
+				const first = TABS.find((t) => state.rows.some(t.test));
+				state.tab = first ? first.key : "all";
+			}
+			page.$body.html(`
+				<div class="anant-approval-cards"></div>
+				<section class="anant-section">
+					<div class="anant-section-head anant-toolbar">${anant.ui.search(__("Search by task or person"))}</div>
+					<div class="anant-section-body">
+						<div class="anant-tabs" role="tablist"></div>
+						<div class="anant-approval-panel" role="tabpanel"></div>
+					</div>
+				</section>`);
+			page.$body.find("[data-anant-search]").on("input", frappe.utils.debounce(function () {
+				state.query = $(this).val() || "";
+				draw();
+			}, 200));
+			page.$body.off(".anant-appr");
+			page.$body.on("click.anant-appr", ".anant-tab", function () {
+				state.tab = $(this).data("tab");
+				draw();
 			});
+			page.$body.on("click.anant-appr", "[data-decide]", function () {
+				const r = state.rows.find((x) => x.name === $(this).data("decide"));
+				if (r) anant.dialogs.decide_request(r).then(render);
+			});
+			draw();
 		});
 
+	const draw = () => {
+		if (!page.$body.find(".anant-approval-panel").length) return;
+		const rows = visible();
+		const pending = rows.filter((r) => r.actionable);
+		page.$body.find(".anant-approval-cards").html(anant.ui.cards([
+			{ label: __("Waiting for your decision"), value: pending.length, tone: pending.length ? "late" : "" },
+			{ label: __("Deadline extensions"), value: rows.filter((r) => r.kind === "extension").length },
+			{ label: __("Hand overs & exits"), value: rows.filter((r) => r.kind === "handover" || r.kind === "leave").length },
+			{ label: __("Help requests"), value: rows.filter((r) => r.kind === "help" || r.kind === "help_info").length },
+		]));
+		page.$body.find(".anant-tabs").html(TABS.map((t) => `<button role="tab" class="anant-tab ${t.key === state.tab ? "active" : ""}"
+			data-tab="${t.key}" aria-selected="${t.key === state.tab}">${t.label}<span class="anant-count">${rows.filter(t.test).length}</span></button>`).join(""));
+		const tab = TABS.find((t) => t.key === state.tab) || TABS[0];
+		const items = rows.filter(tab.test);
+		page.$body.find(".anant-approval-panel").html(
+			items.length
+				? anant.ui.scroll(`<div class="anant-approval-list">${items.map(item).join("")}</div>`, true)
+				: anant.ui.empty(state.query || state.project ? __("Nothing matches your search.") : __("Nothing is waiting here."))
+		);
+	};
+
+	const person = (user, name) => (user ? `<span class="anant-person">${anant.ui.avatar(user)} ${anant.esc(name || user)}</span>` : "");
+
+	const status_pill = (r) => {
+		if (r.kind === "help_info") return `<span class="indicator-pill gray">${__("Waiting for invitee")}</span>`;
+		if (r.kind === "help") return `<span class="indicator-pill orange">${__("Waiting for PM approval")}</span>`;
+		return "";
+	};
+
 	const item = (r) => {
-		let meta = "";
-		let action = "";
-		if (r.kind === "extension") {
-			meta = __("{0} asks for {1} more days, to {2}. Step {3}: {4}", [
-				anant.esc(r.from_name), r.extra_days || 0, anant.ui.date(r.new_end_date), r.step, anant.esc(r.step_label)]);
-			action = "task.decide_time";
-		} else if (r.kind === "handover" || r.kind === "leave") {
-			meta = r.to_name ? __("{0} to {1}", [anant.esc(r.from_name), anant.esc(r.to_name)]) : anant.esc(r.from_name);
-			action = "task.decide_handover";
+		const kind = anant.approval_kind(r);
+		const url = anant.ui.safe_url(r.evidence);
+		const actions = [];
+		if (url) actions.push(`<a class="btn btn-xs btn-default" href="${anant.esc(url)}" target="_blank" rel="noopener noreferrer">${__("Evidence")}</a>`);
+		if (r.actionable && kind.method) {
+			actions.push(`<button class="btn btn-xs btn-primary" data-decide="${anant.esc(r.name)}">${__("Review & decide")}</button>`);
 		} else {
-			meta = __("{0} asked {1} for help", [anant.esc(r.from_name), anant.esc(r.to_name)]);
+			actions.push(`<a class="btn btn-xs btn-default" href="/app/task/${encodeURIComponent(r.task)}">${__("Open task")}</a>`);
 		}
-		return `<div class="anant-item"><div class="anant-item-main">
-			<div class="anant-item-title">${anant.ui.task_link(r.task, r.task_subject)}</div>
-			<div class="anant-item-meta">${meta}</div>
-			${r.reason ? `<div class="anant-quote">${anant.esc(r.reason)}</div>` : ""}
-			${r.evidence ? `<div class="anant-item-meta"><a href="${encodeURI(r.evidence)}" target="_blank" rel="noopener">${__("Evidence")}</a></div>` : ""}
-			</div><div class="anant-item-actions">${
-				action ? `<button class="btn btn-xs btn-primary" data-act="${action}" data-name="${r.name}">${__("Decide")}</button>` : ""
-			}</div></div>`;
+		return `<div class="anant-approval">
+			<div class="anant-approval-type"><span class="indicator-pill ${kind.color} anant-type-pill">${anant.esc(kind.label)}</span></div>
+			<div class="anant-approval-task">${anant.ui.task_link(r.task, r.task_subject)}
+				<div class="anant-approval-sub">${anant.esc(r.task)}${r.project ? " · " + anant.esc(r.project) : ""} · ${anant.ui.ago(r.creation)}</div></div>
+			<div class="anant-approval-people">${person(r.from_user, r.from_name)}${
+				r.to_user ? `<span class="anant-arrow" aria-label="${__("to")}">→</span>${person(r.to_user, r.to_name)}` : ""}</div>
+			<div class="anant-approval-detail"><span class="anant-detail-badge">${anant.esc(anant.approval_detail(r))}</span> ${status_pill(r)}</div>
+			<div class="anant-approval-actions">${actions.join("")}</div>
+		</div>`;
 	};
 	return render;
 });

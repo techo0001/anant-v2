@@ -61,5 +61,23 @@
   "two_factor_auth": 0,
   "disabled": 0,
   "is_custom": 0
+ },
+ {
+  "doctype": "Role",
+  "name": "Anant Quality Manager",
+  "role_name": "Anant Quality Manager",
+  "desk_access": 1,
+  "two_factor_auth": 0,
+  "disabled": 0,
+  "is_custom": 0
+ },
+ {
+  "doctype": "Role",
+  "name": "Anant Safety Manager",
+  "role_name": "Anant Safety Manager",
+  "desk_access": 1,
+  "two_factor_auth": 0,
+  "disabled": 0,
+  "is_custom": 0
  }
 ]

@@ -83,23 +83,34 @@ anant.dialogs.leave = (task, is_owner, checklist) => {
 	);
 };
 
-anant.dialogs.ask_for_help = (task, my_share) =>
-	anant.dialogs._run(
+// Ask someone to join a task. Opened from a task, `task` is set; from a screen (My Work, Team
+// Board, Approvals) it is left out and the dialog starts with a task picker.
+anant.dialogs.ask_for_help = (task, my_share, opts = {}) => {
+	const fields = [];
+	if (!task) {
+		fields.push({ fieldtype: "Link", fieldname: "task", label: __("Task"), options: "Task", reqd: 1,
+			get_query: () => ({ filters: { status: ["not in", ["Completed", "Cancelled", "Template"]] } }) });
+	}
+	fields.push(
+		{ fieldtype: "Link", fieldname: "ask_user", label: __("Who do you want help from?"), options: "User", reqd: 1,
+			get_query: () => ({ filters: { enabled: 1, user_type: "System User" } }) },
+		{ fieldtype: "Link", fieldname: "department", label: __("Team"), options: "Department" },
+		{ fieldtype: "Small Text", fieldname: "reason", label: __("What do you need help with?"), reqd: 1 },
+		{ fieldtype: "Percent", fieldname: "share_offered", label: __("Share of work to offer"), default: 0,
+			description: task
+				? __("Taken from your share ({0}%) if they accept.", [my_share || 0])
+				: __("Taken from your share on the task (or the owner's, if you are a manager not on the team).") }
+	);
+	return anant.dialogs._run(
 		__("Ask for help"),
-		[
-			{ fieldtype: "Link", fieldname: "ask_user", label: __("Who do you want help from?"), options: "User", reqd: 1,
-				get_query: () => ({ filters: { enabled: 1, user_type: "System User" } }) },
-			{ fieldtype: "Link", fieldname: "department", label: __("Team"), options: "Department" },
-			{ fieldtype: "Small Text", fieldname: "reason", label: __("What do you need help with?"), reqd: 1 },
-			{ fieldtype: "Percent", fieldname: "share_offered", label: __("Share of work to offer"), default: 0,
-				description: __("Taken from your share ({0}%) if they accept.", [my_share || 0]) },
-		],
+		fields,
 		__("Send request"),
 		"task.ask_for_help",
-		(v) => ({ task, ...v }),
+		(v) => ({ ...v, task: task || v.task }),
 		{ done: __("Help request sent"),
-			intro: __("If they accept, they join the task team and the shares are adjusted. Your manager is told.") }
+			intro: __("If they accept, they join the task team and the shares are adjusted. Someone who cannot see the project yet needs a manager's approval first.") }
 	);
+};
 
 anant.dialogs.submit_for_review = (task, action) =>
 	anant.dialogs._run(
@@ -179,6 +190,136 @@ anant.dialogs.answer = (method, name, title, yes = __("Accept"), no = __("Declin
 		d.show();
 	});
 
+// One approval with everything needed to decide it, then Approve or Reject (notes needed to reject).
+const KIND = {
+	extension: { label: __("Deadline extension"), color: "blue", method: "task.decide_time" },
+	handover: { label: __("Hand over"), color: "purple", method: "task.decide_handover" },
+	leave: { label: __("Leave task"), color: "orange", method: "task.decide_handover" },
+	help: { label: __("Help request"), color: "green", method: "task.decide_help" },
+	help_info: { label: __("Help request"), color: "green", method: null },
+};
+anant.approval_kind = (r) => KIND[r.kind] || { label: r.kind, color: "gray", method: null };
+
+anant.approval_detail = (r) => {
+	if (r.kind === "extension") {
+		const step = __("Step {0}: {1}", [String(r.step || "").replace(/\s/g, ""), r.step_label || __("Project manager")]);
+		return r.extra_days > 0
+			? __("+{0} days → {1} ({2})", [r.extra_days, anant.ui.date(r.new_end_date), step])
+			: __("Due {0} ({1})", [anant.ui.date(r.new_end_date), step]);
+	}
+	if (r.kind === "leave") {
+		const items = r.checklist || [];
+		if (!items.length) return __("No exit checklist");
+		const done = items.filter((i) => i.done).length;
+		return done === items.length ? __("Exit checklist complete") : __("{0} of {1} checklist items done", [done, items.length]);
+	}
+	if (r.kind === "handover") return r.to_name ? __("New owner: {0}", [r.to_name]) : __("Hand over");
+	if (r.kind === "help" || r.kind === "help_info") {
+		return r.share_offered ? __("{0}% share offered", [r.share_offered]) : __("No share offered");
+	}
+	return "";
+};
+
+anant.dialogs.decide_request = (r) =>
+	new Promise((resolve) => {
+		const kind = anant.approval_kind(r);
+		const rows = [
+			[__("Task"), `${anant.ui.task_link(r.task, r.task_subject)}<div class="text-muted small">${anant.esc(r.task)}${r.project ? " · " + anant.esc(r.project) : ""}</div>`],
+			[__("Asked by"), `${anant.ui.avatar(r.from_user)} ${anant.esc(r.from_name || "")}`],
+		];
+		if (r.kind === "extension") {
+			rows.push([__("Now due"), anant.esc(anant.ui.date(r.current_end_date) || __("No due date"))]);
+			rows.push([__("New due date"), `${anant.esc(anant.ui.date(r.new_end_date))} ${r.extra_days > 0 ? `<span class="anant-detail-badge">+${cint(r.extra_days)} ${__("days")}</span>` : ""}`]);
+			rows.push([__("Step"), `${anant.esc(r.step || "")} · ${anant.esc(r.step_label || "")}`]);
+		}
+		if (r.kind === "handover" || r.kind === "leave") {
+			rows.push([r.kind === "leave" ? __("Who takes over") : __("New owner"),
+				r.to_user ? `${anant.ui.avatar(r.to_user)} ${anant.esc(r.to_name || "")}` : __("No one: their share goes back to the owner")]);
+			if ((r.checklist || []).length) {
+				rows.push([__("Exit checklist"), `<ul class="anant-checklist">${r.checklist
+					.map((i) => `<li>${i.done ? "✓" : "✗"} ${anant.esc(i.item)}</li>`).join("")}</ul>`]);
+			}
+		}
+		if (r.kind === "help") {
+			rows.push([__("Asked to help"), `${anant.ui.avatar(r.to_user)} ${anant.esc(r.to_name || "")}`]);
+			rows.push([__("Share offered"), `${r.share_offered || 0}%`]);
+			rows.push(["", `<span class="text-muted small">${__("{0} cannot see this project yet. Approving lets them see this task and its project.", [anant.esc(r.to_name || "")])}</span>`]);
+		}
+		if (r.reason) rows.push([__("Reason"), `<div class="anant-summary-reason">${anant.esc(r.reason)}</div>`]);
+		const url = anant.ui.safe_url(r.evidence);
+		if (url) rows.push([__("Evidence"), `<a href="${anant.esc(url)}" target="_blank" rel="noopener noreferrer">${__("Open evidence")}</a>`]);
+		const d = new frappe.ui.Dialog({
+			title: __("{0}: your decision", [kind.label]),
+			size: "large",
+			fields: [
+				{ fieldtype: "HTML", fieldname: "summary" },
+				{ fieldtype: "Small Text", fieldname: "notes", label: __("Notes"), description: __("Needed when you reject.") },
+			],
+		});
+		d.fields_dict.summary.$wrapper.html(`<dl class="anant-summary">${rows
+			.map(([k, v]) => `<dt>${anant.esc(k)}</dt><dd>${v}</dd>`).join("")}</dl>`);
+		const send = (approve, $b) => {
+			const notes = d.get_value("notes");
+			if (!approve && !(notes || "").trim()) {
+				frappe.msgprint(__("Add notes so they know why it was rejected."));
+				return;
+			}
+			anant.call(kind.method, { name: r.name, approve: approve ? 1 : 0, notes }, $b).then((res) => {
+				d.hide();
+				frappe.show_alert({ message: approve ? __("Approved") : __("Rejected"), indicator: approve ? "green" : "orange" });
+				resolve(res);
+			});
+		};
+		d.set_primary_action(__("Approve"), () => send(true, d.get_primary_btn()));
+		d.set_secondary_action_label(__("Reject"));
+		d.set_secondary_action(() => send(false, d.get_secondary_btn()));
+		d.show();
+		d.get_secondary_btn().removeClass("btn-default btn-secondary").addClass("btn-danger");
+	});
+
+// Mark the fixes on a corrective action done.
+anant.dialogs.fixes = (quality_action) =>
+	anant.get("task.fix_list", { quality_action }).then(
+		(qa) =>
+			new Promise((resolve) => {
+				const open = qa.rows.filter((r) => r.status !== "Completed");
+				const d = new frappe.ui.Dialog({
+					title: __("Fixes for {0}", [qa.name]),
+					size: "large",
+					fields: [{ fieldtype: "HTML", fieldname: "rows" }],
+				});
+				const draw = () =>
+					d.fields_dict.rows.$wrapper.html(
+						qa.rows.length
+							? `<div class="anant-table-wrap"><table class="table table-sm"><thead><tr><th>${__("Problem")}</th><th>${__("Who fixes it")}</th>
+							<th>${__("What was done")}</th><th></th></tr></thead><tbody>${qa.rows
+								.map((r) => `<tr data-row="${anant.esc(r.name)}"><td>${anant.esc(r.problem || "")}</td><td>${anant.esc(r.responsible_name || "")}</td>
+								<td>${r.status === "Completed" ? anant.esc(r.resolution || "") : `<input type="text" class="form-control input-sm" data-resolution aria-label="${__("What was done")}">`}</td>
+								<td>${r.status === "Completed" ? `<span class="indicator-pill green">${__("Fixed")}</span>`
+									: `<button class="btn btn-xs btn-primary" data-fix>${__("Mark fixed")}</button>`}</td></tr>`)
+								.join("")}</tbody></table></div>`
+							: anant.ui.empty(__("No fixes listed on this corrective action."))
+					);
+				draw();
+				d.fields_dict.rows.$wrapper.on("click", "[data-fix]", function () {
+					const $tr = $(this).closest("tr");
+					const resolution = $tr.find("[data-resolution]").val();
+					if (!(resolution || "").trim()) return frappe.msgprint(__("Say what was done to fix it."));
+					anant.call("task.complete_fix", { quality_action, row_name: $tr.data("row"), resolution }, $(this)).then((res) => {
+						const row = qa.rows.find((x) => x.name === $tr.data("row"));
+						row.status = "Completed";
+						row.resolution = resolution;
+						draw();
+						frappe.show_alert({ message: res.status === "Completed" ? __("All fixes done") : __("Fix saved"), indicator: "green" });
+						if (res.status === "Completed") { d.hide(); resolve(res); }
+					});
+				});
+				d.onhide = () => resolve();
+				d.show();
+				if (!open.length) frappe.show_alert({ message: __("Every fix is already done."), indicator: "green" });
+			})
+	);
+
 anant.dialogs.stop_work = (name) =>
 	anant.dialogs._run(
 		__("Stop work"),
@@ -205,7 +346,7 @@ anant.dialogs.record_check = (doctype, name) =>
 				const answer_input = (r) => {
 					if (r.answer_type === "Reading") {
 						return `<input type="text" class="form-control input-sm" data-f="reading" value="${anant.esc(r.reading || "")}"
-							placeholder="${r.min_value || r.max_value ? `${r.min_value || ""} – ${r.max_value || ""} ${anant.esc(r.unit || "")}` : anant.esc(r.expected_value || "")}"
+							placeholder="${r.min_value || r.max_value ? `${r.min_value ?? ""} – ${r.max_value || ""} ${anant.esc(r.unit || "")}` : anant.esc(r.expected_value || "")}"
 							aria-label="${anant.esc(r.check_point)}">`;
 					}
 					const opts = r.answer_type === "Safe or not safe" ? ["Safe", "Not safe", "N/A"] : ["Yes", "No", "N/A"];
@@ -225,14 +366,34 @@ anant.dialogs.record_check = (doctype, name) =>
 							</select></td>` : ""}
 						<td><input type="text" class="form-control input-sm" data-f="remarks" value="${anant.esc(r.remarks || "")}"
 							placeholder="${__("Remarks")}" aria-label="${__("Remarks")}"></td>
+						<td><div class="anant-photo"><input type="hidden" data-f="photo" value="${anant.esc(r.photo || "")}">
+							<span class="anant-photo-thumb">${anant.ui.safe_url(r.photo) ? `<a href="${anant.esc(r.photo)}" target="_blank" rel="noopener"><img src="${anant.esc(r.photo)}" alt="${__("Photo")}"></a>` : ""}</span>
+							<button type="button" class="btn btn-xs btn-default" data-photo>${r.photo ? __("Change") : __("Add photo")}</button></div></td>
 						<td class="anant-result">${r.result ? `<span class="indicator-pill ${r.result === "Pass" ? "green" : r.result === "Fail" ? "red" : "gray"}">${__(r.result)}</span>` : ""}</td>
 					</tr>`
 					)
 					.join("");
-				d.fields_dict.rows.$wrapper.html(`<table class="table table-sm anant-check-table">
+				d.fields_dict.rows.$wrapper.html(`<div class="anant-table-wrap"><table class="table table-sm anant-check-table">
 					<thead><tr><th>${__("Check point")}</th><th>${safety ? __("Answer") : __("Reading")}</th>
-					${safety ? `<th>${__("How serious")}</th>` : ""}<th>${__("Remarks")}</th><th>${__("Result")}</th></tr></thead>
-					<tbody>${rows}</tbody></table>`);
+					${safety ? `<th>${__("How serious")}</th>` : ""}<th>${__("Remarks")}</th><th>${__("Photo")}</th><th>${__("Result")}</th></tr></thead>
+					<tbody>${rows}</tbody></table></div>`);
+				d.fields_dict.rows.$wrapper.on("click", "[data-photo]", function () {
+					const $cell = $(this).closest(".anant-photo");
+					new frappe.ui.FileUploader({
+						doctype,
+						docname: name,
+						allow_multiple: false,
+						restrictions: { allowed_file_types: ["image/*"] },
+						on_success: (file) => {
+							const url = file.file_url;
+							$cell.find("[data-f=photo]").val(url);
+							if (anant.ui.safe_url(url)) {
+								$cell.find(".anant-photo-thumb").html(`<a href="${anant.esc(url)}" target="_blank" rel="noopener"><img src="${anant.esc(url)}" alt="${__("Photo")}"></a>`);
+							}
+							$cell.find("[data-photo]").text(__("Change"));
+						},
+					});
+				});
 				const collect = () =>
 					d.fields_dict.rows.$wrapper
 						.find("tr[data-idx]")

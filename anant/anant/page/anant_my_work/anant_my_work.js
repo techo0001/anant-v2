@@ -1,5 +1,8 @@
 // My Work: home for team members.
 anant.ui.register("anant-my-work", __("My Work"), (page) => {
+	if (anant.feature("enable_collaboration")) {
+		page.set_primary_action(__("Ask for help"), () => anant.dialogs.ask_for_help(null).then(() => render()), "add");
+	}
 	const render = () =>
 		anant.ui.load(page, "home.my_work", {}, (d) => {
 			const hour = new Date().getHours();
@@ -16,15 +19,16 @@ anant.ui.register("anant-my-work", __("My Work"), (page) => {
 				<div class="anant-grid-2">
 					<div class="anant-col-main">${anant.ui.section(__("My tasks"), '<div class="anant-stage-tabs"></div>')}</div>
 					<div class="anant-col-side">
-						${anant.ui.section(__("Waiting on you"), waiting(d.waiting))}
-						${anant.ui.section(__("My requests"), mine(d.mine))}
+						${anant.ui.section(__("Waiting on you"), anant.ui.scroll(waiting(d.waiting)))}
+						${anant.ui.section(__("My requests"), anant.ui.scroll(mine(d.mine)))}
 						<div class="anant-placeholder"><strong>${__("Performance points")}</strong><br>
 						${__("Coming later. This space is kept for points once the scoring design is ready.")}</div>
 					</div>
 				</div>`);
 			anant.ui.stage_tabs(page.$body.find(".anant-stage-tabs"), d.by_stage, (rows) =>
-				anant.ui.task_rows(rows, { share: true })
+				anant.ui.task_rows(rows, { share: true, actions: true, help: true })
 			);
+			anant.ui.bind_task_actions(page.$body, () => render());
 			page.$body.find("[data-answer]").on("click", function () {
 				const $b = $(this);
 				const method = $b.data("answer") === "help" ? "task.answer_help" : "task.answer_handover";
@@ -64,7 +68,9 @@ anant.ui.register("anant-my-work", __("My Work"), (page) => {
 			.concat(m.handovers.map((h) => ({ dt: "Anant Handover", name: h.name, title: `${__(h.handover_type)}: ${h.task_subject}`,
 				meta: h.to_name ? __("{0}: {1}", [__(h.status), h.to_name]) : __(h.status) })))
 			.concat(m.help.map((h) => ({ dt: "Anant Collaboration Request", name: h.name, title: __("Help on {0}", [h.task_subject]),
-				meta: __("Waiting on {0}", [h.to_name]) })));
+				meta: h.status === "Waiting for approval"
+					? __("Waiting for a manager to approve asking {0}", [h.to_name])
+					: __("Waiting on {0}", [h.to_name]) })));
 		if (!rows.length) return anant.ui.empty(__("You have no open requests."));
 		return rows
 			.map(

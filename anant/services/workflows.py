@@ -466,10 +466,81 @@ def on_workflow_update(doc, method=None):
 # ---------------------------------------------------------------- next transition for the UI
 
 
+# Steps Anant offers when the site has no active Task workflow: (from stages, action, to stage,
+# who may take it). "team" means the task team or a project manager; "decide" means a project
+# manager only.
+NO_WORKFLOW_STEPS = (
+	((STAGE_NOT_STARTED,), "Start", STAGE_IN_PROGRESS, "team"),
+	((STAGE_IN_PROGRESS,), "Submit for Review", STAGE_IN_REVIEW, "team"),
+	((STAGE_IN_PROGRESS,), "Mark Complete", STAGE_DONE, "team"),
+	((STAGE_IN_REVIEW,), "Approve", STAGE_DONE, "decide"),
+	((STAGE_IN_REVIEW,), "Send Back", STAGE_CHANGES, "decide"),
+	((STAGE_CHANGES,), "Resubmit", STAGE_IN_REVIEW, "team"),
+	(
+		(STAGE_NOT_STARTED, STAGE_IN_PROGRESS, STAGE_IN_REVIEW, STAGE_CHANGES),
+		"Cancel Task",
+		STAGE_CANCELLED,
+		"decide",
+	),
+)
+
+
+def no_workflow_steps(stage: str | None, member: bool, decider: bool) -> list[dict]:
+	"""Steps for a task on a site with no Task workflow. With reviews on, work goes through review
+	before it is done; with reviews off, the team marks it complete."""
+	from anant.services.settings import feature_on
+
+	reviews_on = feature_on("enable_reviews")
+	stage = stage or STAGE_NOT_STARTED
+	out = []
+	for from_stages, action, to_stage, who in NO_WORKFLOW_STEPS:
+		if stage not in from_stages:
+			continue
+		if action == "Submit for Review" and not reviews_on:
+			continue
+		if action == "Mark Complete" and reviews_on:
+			continue
+		if who == "decide" and not decider:
+			continue
+		if who == "team" and not (member or decider):
+			continue
+		out.append(
+			{
+				"action": action,
+				"next_state": None,
+				"stage": to_stage,
+				"open_review": to_stage == STAGE_IN_REVIEW and reviews_on,
+				"checks_must_pass": False,
+			}
+		)
+	return out
+
+
+def no_workflow_step(task, action: str) -> dict:
+	"""The step `action` for this task on a site with no workflow, or an error."""
+	from anant.constants import DUTY_DECIDE
+	from anant.services.duties import has_duty
+	from anant.services.team import is_member
+
+	for t in no_workflow_steps(task.get("anant_stage"), is_member(task), has_duty(DUTY_DECIDE)):
+		if t["action"] == action:
+			return t
+	frappe.throw(
+		_("'{0}' is not a step you can take on this task now.").format(_(action)),
+		title=_("Cannot move task"),
+	)
+
+
 def transitions_for(task) -> list[dict]:
 	"""Workflow actions the signed-in user can take now, with the Anant stage they lead to."""
 	from frappe.model.workflow import get_transitions
 
+	if not state_field():
+		from anant.constants import DUTY_DECIDE
+		from anant.services.duties import has_duty
+		from anant.services.team import is_member
+
+		return no_workflow_steps(task.get("anant_stage"), is_member(task), has_duty(DUTY_DECIDE))
 	if not task_state(task):
 		return []
 	wf_map = get_map(task.company)
@@ -490,6 +561,102 @@ def transitions_for(task) -> list[dict]:
 				"checks_must_pass": bool(row and row.checks_must_pass),
 			}
 		)
+	return out
+
+
+def transitions_for_many(tasks, user: str | None = None) -> dict[str, list[dict]]:
+	"""Actions the user can take on each task, for list screens (My Work, Team Board).
+
+	Loads the workflow, the maps and the user's roles once. Only transitions with a condition need
+	the full task, and those are loaded one by one (sites rarely use conditions). Closed tasks and
+	tasks stopped by a safety check get no actions.
+	"""
+	from frappe.model.workflow import is_transition_condition_satisfied
+
+	from anant.constants import CLOSED_STAGES, DUTY_DECIDE
+	from anant.services.duties import has_duty
+
+	user = user or frappe.session.user
+	names = [t.name for t in tasks]
+	out = {name: [] for name in names}
+	if not names:
+		return out
+	stopped = set(
+		frappe.get_all(
+			"Anant Safety Check",
+			filters={"task": ["in", names], "stop_work": 1, "status": ["not in", ["Passed", "Re-checked", "Cancelled"]]},
+			pluck="task",
+		)
+	)
+	live = [t for t in tasks if t.get("anant_stage") not in CLOSED_STAGES and t.name not in stopped]
+	if not live:
+		return out
+	decider = has_duty(DUTY_DECIDE, user)
+	field = state_field()
+	if not field:
+		mine = set(
+			frappe.get_all(
+				"Anant Task Member",
+				filters={"parenttype": "Task", "parent": ["in", [t.name for t in live]], "user": user},
+				pluck="parent",
+			)
+		)
+		for t in live:
+			out[t.name] = no_workflow_steps(t.get("anant_stage"), t.name in mine, decider)
+		return out
+
+	wf = frappe.get_cached_doc("Workflow", active_workflow())
+	roles = set(frappe.get_roles(user))
+	by_state: dict[str, list] = {}
+	for tr in wf.transitions:
+		if user == "Administrator" or tr.allowed in roles:
+			by_state.setdefault(tr.state, []).append(tr)
+	maps: dict = {}
+	rows_by_company: dict = {}
+	need_owner = any(not tr.allow_self_approval for trs in by_state.values() for tr in trs)
+	owners = (
+		dict(frappe.get_all("Task", filters={"name": ["in", [t.name for t in live]]}, fields=["name", "owner"], as_list=True))
+		if need_owner
+		else {}
+	)
+	companies = (
+		dict(frappe.get_all("Task", filters={"name": ["in", [t.name for t in live]]}, fields=["name", "company"], as_list=True))
+	)
+	for t in live:
+		state = t.get("workflow_state")
+		candidates = by_state.get(state) or []
+		if not candidates:
+			continue
+		company = companies.get(t.name)
+		if company not in rows_by_company:
+			maps[company] = get_map(company)
+			rows_by_company[company] = {r.workflow_state: r for r in (maps[company].states if maps[company] else [])}
+		rows = rows_by_company[company]
+		doc = None
+		seen = set()
+		for tr in candidates:
+			if not tr.allow_self_approval and user != "Administrator" and owners.get(t.name) == user:
+				continue
+			if tr.condition:
+				try:
+					doc = doc or frappe.get_doc("Task", t.name)
+					if not is_transition_condition_satisfied(tr, doc):
+						continue
+				except Exception:
+					continue
+			if tr.action in seen:
+				continue
+			seen.add(tr.action)
+			row = rows.get(tr.next_state)
+			out[t.name].append(
+				{
+					"action": tr.action,
+					"next_state": tr.next_state,
+					"stage": row.stage if row else STAGE_IN_PROGRESS,
+					"open_review": bool(row and row.open_review),
+					"checks_must_pass": bool(row and row.checks_must_pass),
+				}
+			)
 	return out
 
 

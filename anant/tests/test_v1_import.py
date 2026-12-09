@@ -3,7 +3,7 @@
 import frappe
 from frappe.utils import add_days, now_datetime, today
 
-from anant.services import v1_import
+from anant.services import reviews, v1_import
 from anant.tests.test_anant import AnantTestCase, u
 
 INT, TXT, DT, DATE, FLT = "int", "longtext", "datetime(6)", "date", "decimal(21,9)"
@@ -308,3 +308,25 @@ class TestV1Import(AnantTestCase):
 		for key, sec in again["sections"].items():
 			self.assertEqual(sec["new"], 0, key)
 		self.assertEqual(frappe.db.count("Anant Review Round", {"task": task.name}), 2)
+
+	def test_next_review_round_follows_imported_rounds(self):
+		task = self.make_task()
+		for no in (1, 2):
+			put(
+				"Anant Task Review Round",
+				task=task.name,
+				round_no=no,
+				review_status="Amendment Dispatched",
+				submitted_by=u("owner"),
+				pm_user=u("pm"),
+				pm_decision="Request Amendment",
+				pm_directive="Again",
+			)
+		v1_import.run(dry_run=0)
+		self.assertEqual(frappe.db.get_value("Task", task.name, "anant_review_round"), 2)
+		task.reload()
+		task = self.act("owner", task, "Start")
+		task = self.act("owner", task, "Submit for Review")
+		self.assertEqual(
+			frappe.db.get_value("Anant Review Round", reviews.open_round(task.name), "round_no"), 3
+		)

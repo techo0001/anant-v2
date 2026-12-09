@@ -13,5 +13,5 @@ class AnantCheckTemplate(Document):
 				frappe.throw(
 					_("Row {0}: 'Safe or not safe' answers belong in safety templates.").format(item.idx)
 				)
-			if item.min_value and item.max_value and item.min_value > item.max_value:
+			if item.min_value is not None and item.max_value and item.min_value > item.max_value:
 				frappe.throw(_("Row {0}: Min is above Max.").format(item.idx))

@@ -8,6 +8,8 @@ from anant.constants import (
 	CLOSED_STAGES,
 	DUTIES,
 	DUTY_DECIDE,
+	DUTY_MANAGE_QUALITY,
+	DUTY_MANAGE_SAFETY,
 	DUTY_REPORTS,
 	DUTY_SETUP,
 	DUTY_WORK,
@@ -18,7 +20,14 @@ from anant.constants import (
 from anant.services import requests as req_service
 from anant.services import workflows
 from anant.services.common import full_name
-from anant.services.duties import get_user_duties, home_page, require_duty, user_can_access_project
+from anant.services.duties import (
+	get_user_duties,
+	home_page,
+	require_duty,
+	user_can_access_project,
+	visible_companies,
+	visible_projects,
+)
 
 BASE_TASK_FIELDS = [
 	"name",
@@ -99,7 +108,9 @@ def _my_tasks(user):
 		limit=500,
 	)
 	_with_stage(tasks)
+	actions = workflows.transitions_for_many(tasks, user)
 	for t in tasks:
+		t.transitions = actions.get(t.name, [])
 		t.my_role = role_of[t.name].member_role
 		t.my_share = role_of[t.name].share
 		t.overdue = bool(
@@ -150,8 +161,8 @@ def my_work():
 		),
 		"help": frappe.get_all(
 			"Anant Collaboration Request",
-			filters={"requested_by": user, "status": "Waiting for answer"},
-			fields=["name", "task", "task_subject", "ask_user", "share_offered"],
+			filters={"requested_by": user, "status": ["in", ["Waiting for approval", "Waiting for answer"]]},
+			fields=["name", "task", "task_subject", "ask_user", "share_offered", "status"],
 		),
 	}
 	for h in mine["handovers"]:
@@ -182,22 +193,26 @@ def my_work():
 
 
 def _visible_projects(user):
-	from frappe.core.doctype.user_permission.user_permission import get_user_permissions
-
-	allowed = [p.get("doc") for p in get_user_permissions(user).get("Project", [])]
-	return allowed or None
+	return visible_projects(user)
 
 
-def _team_tasks(project=None, person=None):
+def _visible_companies(user):
+	return visible_companies(user)
+
+
+def _team_tasks(project=None, person=None, with_actions=False):
 	user = frappe.session.user
 	filters = {"status": ["!=", "Cancelled"], "is_template": 0}
 	projects = _visible_projects(user)
+	companies = _visible_companies(user)
 	if project:
-		if projects is not None and project not in projects:
+		if not user_can_access_project(user, project):
 			frappe.throw(_("You cannot see project {0}.").format(project), frappe.PermissionError)
 		filters["project"] = project
 	elif projects is not None:
 		filters["project"] = ["in", projects]
+	if companies is not None:
+		filters["company"] = ["in", companies]
 	if person:
 		names = frappe.get_all(
 			"Anant Task Member", filters={"parenttype": "Task", "user": person}, pluck="parent"
@@ -207,6 +222,10 @@ def _team_tasks(project=None, person=None):
 		"Task", filters=filters, fields=_task_fields(), order_by="exp_end_date asc", limit=1000
 	)
 	tasks = [t for t in _with_stage(tasks) if t.anant_stage != "Cancelled"]
+	if with_actions:
+		actions = workflows.transitions_for_many(tasks, user)
+		for t in tasks:
+			t.transitions = actions.get(t.name, [])
 	members = frappe.get_all(
 		"Anant Task Member",
 		filters={"parenttype": "Task", "parent": ["in", [t.name for t in tasks] or [""]]},
@@ -231,7 +250,7 @@ def _team_tasks(project=None, person=None):
 @frappe.whitelist(methods=["GET"])
 def team_board(project: str | None = None, person: str | None = None):
 	require_duty(DUTY_DECIDE)
-	tasks = _team_tasks(project, person)
+	tasks = _team_tasks(project, person, with_actions=True)
 	by_stage = {s: [] for s in STAGES if s != "Cancelled"}
 	for t in tasks:
 		by_stage.setdefault(t.anant_stage or STAGES[0], []).append(t)
@@ -251,6 +270,12 @@ def team_board(project: str | None = None, person: str | None = None):
 	decisions = [r for r in queue() if r.status == "Recommended"]
 	approvals = req_service.approvals_for()
 	projects = _visible_projects(frappe.session.user)
+	companies = _visible_companies(frappe.session.user)
+	project_filters = {"status": "Open"}
+	if projects is not None:
+		project_filters["name"] = ["in", projects]
+	if companies is not None:
+		project_filters["company"] = ["in", companies]
 	return {
 		"by_stage": by_stage,
 		"overdue": [t for t in tasks if t.overdue],
@@ -258,23 +283,20 @@ def team_board(project: str | None = None, person: str | None = None):
 		"decisions": decisions,
 		"approvals": approvals,
 		"projects": frappe.get_all(
-			"Project",
-			filters={"status": "Open", **({"name": ["in", projects]} if projects is not None else {})},
-			fields=["name", "project_name"],
-			limit=200,
+			"Project", filters=project_filters, fields=["name", "project_name"], limit=200
 		),
 		"counts": {
 			"open": len([t for t in tasks if t.anant_stage not in CLOSED_STAGES]),
 			"overdue": len([t for t in tasks if t.overdue]),
 			"in_review": len(by_stage.get("In review", [])),
-			"waiting": len(decisions) + len([a for a in approvals if a.get("kind") != "help_info"]),
+			"waiting": len(decisions) + len([a for a in approvals if a.get("actionable")]),
 		},
 	}
 
 
 @frappe.whitelist(methods=["GET"])
 def reports(project: str | None = None, from_date: str | None = None, to_date: str | None = None):
-	require_duty(DUTY_REPORTS, DUTY_DECIDE, DUTY_SETUP)
+	require_duty(DUTY_REPORTS, DUTY_DECIDE, DUTY_SETUP, DUTY_MANAGE_QUALITY, DUTY_MANAGE_SAFETY)
 	tasks = _team_tasks(project)
 	stage_counts = {s: 0 for s in STAGES}
 	for t in tasks:

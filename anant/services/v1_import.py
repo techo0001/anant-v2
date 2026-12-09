@@ -522,6 +522,19 @@ class Importer:
 				)
 			self.save(doc, source, row.name)
 			sec["new"] += 1
+		if not self.dry_run:
+			self.sync_round_numbers()
+
+	def sync_round_numbers(self):
+		"""Each task's round counter follows the highest imported round, so the next submission in
+		v2 opens round N+1 instead of colliding with an imported {task}-R1."""
+		for row in frappe.get_all(
+			"Anant Review Round",
+			fields=["task", {"MAX": "round_no", "as": "top"}],
+			group_by="task",
+		):
+			if row.task and cint(frappe.db.get_value("Task", row.task, "anant_review_round")) < cint(row.top):
+				frappe.db.set_value("Task", row.task, "anant_review_round", cint(row.top), update_modified=False)
 
 	# ---- quality and safety checks
 

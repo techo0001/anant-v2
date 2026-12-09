@@ -27,16 +27,16 @@ anant.ui.register("anant-reports", __("Reports"), (page) => {
 				])}
 				<div class="anant-grid-2"><div>
 					${anant.ui.section(__("Tasks by stage"), `<div class="anant-rows">${bars}</div>`)}
-					${anant.ui.section(__("Late tasks"), d.delays.length ? `<div class="anant-rows">${d.delays.map((t) => `
+					${anant.ui.section(__("Late tasks"), d.delays.length ? anant.ui.scroll(`<div class="anant-rows">${d.delays.map((t) => `
 						<div class="anant-row" style="grid-template-columns: minmax(0,1fr) auto auto">
 						<div>${anant.ui.task_link(t.name, t.subject)}<div class="anant-row-sub">${anant.esc(t.project || "")} · ${anant.esc(t.owner_name || "")}</div></div>
-						<div class="anant-row-due is-late">${__("{0} days late", [t.days_late])}</div><div>${anant.ui.pill(t.anant_stage)}</div></div>`).join("")}</div>`
+						<div class="anant-row-due is-late">${__("{0} days late", [t.days_late])}</div><div>${anant.ui.pill(t.anant_stage)}</div></div>`).join("")}</div>`)
 						: anant.ui.empty(__("Nothing is late.")))}
 				</div><div>
-					${anant.ui.section(__("By project"), d.by_project.length ? `<table class="table table-sm"><thead><tr><th>${__("Project")}</th>
+					${anant.ui.section(__("By project"), d.by_project.length ? `<div class="anant-table-wrap"><table class="table table-sm"><thead><tr><th>${__("Project")}</th>
 						<th class="text-right">${__("Open")}</th><th class="text-right">${__("Done")}</th><th class="text-right">${__("Late")}</th></tr></thead><tbody>
 						${d.by_project.map((p) => `<tr><td>${anant.esc(p.project)}</td><td class="text-right">${p.open}</td><td class="text-right">${p.done}</td>
-						<td class="text-right ${p.overdue ? "text-danger" : ""}">${p.overdue}</td></tr>`).join("")}</tbody></table>` : anant.ui.empty(__("No projects yet.")))}
+						<td class="text-right ${p.overdue ? "text-danger" : ""}">${p.overdue}</td></tr>`).join("")}</tbody></table></div>` : anant.ui.empty(__("No projects yet.")))}
 					${anant.ui.section(__("Review rounds per task"), d.review_rounds.length ? d.review_rounds.map((r) =>
 						`<div class="anant-item-meta">${__("{0} round(s): {1} task(s)", [r.rounds, r.tasks])}</div>`).join("") : anant.ui.empty(__("No reviews yet.")))}
 					${anant.ui.section(__("Check results"), `<div class="anant-item-meta">${check_cell("Quality")}</div><div class="anant-item-meta">${check_cell("Safety")}</div>`)}
