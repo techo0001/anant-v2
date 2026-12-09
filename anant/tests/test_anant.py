@@ -1371,3 +1371,177 @@ class TestDrawer(AnantTestCase):
 		self.assertFalse(d["can_handover"])
 		frappe.set_user(u("pm"))
 		self.assertTrue(task_api.drawer_detail(task.name)["can_handover"])
+
+
+LEVELS_WF = "Anant Test Two Level Review"
+
+
+class TestReviewLevels(AnantTestCase):
+	"""Tech Lead reviews first and recommends; the Team Lead makes the final decision."""
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		frappe.set_user("Administrator")
+		email = "anant.techlead@example.com"
+		if not frappe.db.exists("User", email):
+			user = frappe.get_doc(
+				{"doctype": "User", "email": email, "first_name": "Techlead", "send_welcome_email": 0, "user_type": "System User"}
+			).insert()
+			user.add_roles("Anant Reviewer", "Projects User")
+		states = ["To Do", "Working", "Tech Lead Review", "Team Lead Review", "Changes Needed", "Completed", "Cancelled"]
+		for s in states:
+			if not frappe.db.exists("Workflow State", s):
+				frappe.get_doc({"doctype": "Workflow State", "workflow_state_name": s}).insert()
+		for a in ("Start", "Submit for Review", "Recommend Approval", "Recommend Amendment", "Approve", "Request Amendment", "Resubmit", "Cancel Task"):
+			if not frappe.db.exists("Workflow Action Master", a):
+				frappe.get_doc({"doctype": "Workflow Action Master", "workflow_action_name": a}).insert()
+		if not frappe.db.exists("Workflow", LEVELS_WF):
+			tm, rv, pm = "Anant Team Member", "Anant Reviewer", "Anant Project Manager"
+			frappe.get_doc(
+				{
+					"doctype": "Workflow",
+					"workflow_name": LEVELS_WF,
+					"document_type": "Task",
+					"is_active": 0,
+					"workflow_state_field": "workflow_state",
+					"send_email_alert": 0,
+					"states": [{"state": s, "doc_status": "0", "allow_edit": tm if i < 2 else pm} for i, s in enumerate(states)],
+					"transitions": [
+						{"state": "To Do", "action": "Start", "next_state": "Working", "allowed": tm, "allow_self_approval": 1},
+						{"state": "Working", "action": "Submit for Review", "next_state": "Tech Lead Review", "allowed": tm, "allow_self_approval": 1},
+						{"state": "Tech Lead Review", "action": "Recommend Approval", "next_state": "Team Lead Review", "allowed": rv, "allow_self_approval": 1},
+						{"state": "Tech Lead Review", "action": "Recommend Amendment", "next_state": "Team Lead Review", "allowed": rv, "allow_self_approval": 1},
+						{"state": "Team Lead Review", "action": "Approve", "next_state": "Completed", "allowed": pm, "allow_self_approval": 1},
+						{"state": "Team Lead Review", "action": "Request Amendment", "next_state": "Changes Needed", "allowed": pm, "allow_self_approval": 1},
+						{"state": "Changes Needed", "action": "Resubmit", "next_state": "Tech Lead Review", "allowed": tm, "allow_self_approval": 1},
+						{"state": "Working", "action": "Cancel Task", "next_state": "Cancelled", "allowed": pm, "allow_self_approval": 1},
+					],
+				}
+			).insert()
+
+	def setUp(self):
+		frappe.set_user("Administrator")
+		rows = workflows.suggested_rows(LEVELS_WF)
+		_map, problems = workflows.save_map(LEVELS_WF, rows, None, activate=True)
+		self.assertFalse(problems, problems)
+		frappe.clear_cache()
+
+	def tearDown(self):
+		super().tearDown()
+		workflows.save_map(WF, workflows.suggested_rows(WF), None, activate=True)
+		frappe.clear_cache()
+
+	def submitted(self, project=None):
+		task = self.make_task()
+		if project:
+			frappe.db.set_value("Task", task.name, "project", project)
+			task.reload()
+		task = self.act("owner", task, "Start")
+		return self.act("owner", task, "Submit for Review")
+
+	def test_levels_are_found_in_workflow_order(self):
+		from anant.services import levels
+
+		wf_map = workflows.get_map(None)
+		found = levels.describe(wf_map)
+		self.assertEqual([(lv["level"], lv["workflow_state"], lv["final"]) for lv in found],
+			[(1, "Tech Lead Review", False), (2, "Team Lead Review", True)])
+		self.assertEqual(found[0]["roles"], ["Anant Reviewer"])
+
+	def test_tech_lead_then_team_lead(self):
+		from anant.services import levels
+
+		task = self.submitted()
+		self.assertEqual(task.anant_stage, "In review")
+		rnd = reviews.open_round(task.name)
+		self.assertEqual(frappe.db.get_value("Anant Review Round", rnd, "current_level"), 1)
+		# the Team Lead cannot decide before the Tech Lead
+		frappe.set_user(u("pm"))
+		self.assertRaises(frappe.ValidationError, reviews.decide, rnd, "Approved", "")
+		# the Tech Lead recommends with the workflow's own step
+		frappe.set_user("anant.techlead@example.com")
+		levels.act(rnd, "Recommend Approval", "Looks right")
+		frappe.set_user("Administrator")
+		task.reload()
+		self.assertEqual(task.workflow_state, "Team Lead Review")
+		self.assertEqual(task.anant_review_via, "1")
+		doc = frappe.get_doc("Anant Review Round", rnd)
+		self.assertEqual((doc.status, doc.current_level), ("Recommended", 2))
+		self.assertEqual([(s.level, s.outcome) for s in doc.steps], [(1, "Recommended approval")])
+		# the Tech Lead cannot also make the final decision
+		frappe.set_user("anant.techlead@example.com")
+		self.assertRaises(Exception, levels.act, rnd, "Approve", "")
+		frappe.set_user(u("pm"))
+		reviews.decide(rnd, "Approved", "Good")
+		frappe.set_user("Administrator")
+		task.reload()
+		self.assertEqual(task.anant_stage, "Done")
+		doc = frappe.get_doc("Anant Review Round", rnd)
+		self.assertEqual(doc.status, "Approved")
+		self.assertEqual([s.outcome for s in doc.steps], ["Recommended approval", "Approved"])
+		self.assertFalse(task.anant_review_via)
+
+	def test_recommend_at_earlier_level_moves_workflow_and_needs_reason(self):
+		task = self.submitted()
+		rnd = reviews.open_round(task.name)
+		frappe.set_user("anant.techlead@example.com")
+		self.assertRaises(frappe.ValidationError, reviews.recommend, rnd, "Changes needed", "")
+		reviews.recommend(rnd, "Changes needed", "Fix the drawing")
+		frappe.set_user("Administrator")
+		task.reload()
+		self.assertEqual(task.workflow_state, "Team Lead Review")
+		step = frappe.get_doc("Anant Review Round", rnd).steps[0]
+		self.assertEqual((step.action, step.outcome, step.notes), ("Recommend Amendment", "Recommended changes", "Fix the drawing"))
+
+	def test_team_lead_sends_back_with_reason(self):
+		from anant.services import levels
+
+		task = self.submitted()
+		rnd = reviews.open_round(task.name)
+		frappe.set_user("anant.techlead@example.com")
+		levels.act(rnd, "Recommend Approval", "")
+		frappe.set_user(u("pm"))
+		self.assertRaises(frappe.ValidationError, levels.act, rnd, "Request Amendment", "")
+		levels.act(rnd, "Request Amendment", "Wrong size")
+		frappe.set_user("Administrator")
+		task.reload()
+		self.assertEqual(task.anant_stage, "Changes needed")
+		self.assertEqual(reviews.amendment_remarks(task), "Wrong size")
+		self.assertEqual(task.anant_rework_count, 1)
+		doc = frappe.get_doc("Anant Review Round", rnd)
+		self.assertEqual(doc.status, "Sent back")
+		self.assertEqual(doc.steps[-1].outcome, "Sent back")
+
+	def test_erpnext_buttons_are_recorded(self):
+		task = self.submitted()
+		rnd = reviews.open_round(task.name)
+		frappe.set_user("anant.techlead@example.com")
+		from frappe.model.workflow import apply_workflow
+
+		apply_workflow({"doctype": "Task", "name": task.name}, "Recommend Approval")
+		frappe.set_user("Administrator")
+		doc = frappe.get_doc("Anant Review Round", rnd)
+		self.assertEqual([(s.action, s.outcome) for s in doc.steps], [("Recommend Approval", "Recommended approval")])
+
+	def test_project_can_skip_earlier_levels(self):
+		project = frappe.get_doc({"doctype": "Project", "project_name": f"Skip {frappe.generate_hash(length=5)}",
+			"anant_skip_early_review": 1}).insert()
+		task = self.submitted(project.name)
+		self.assertEqual(task.workflow_state, "Team Lead Review")
+		doc = frappe.get_doc("Anant Review Round", reviews.open_round(task.name))
+		self.assertEqual(doc.current_level, 2)
+		self.assertEqual(doc.steps[0].outcome, "Skipped")
+
+	def test_v1_conditions_are_translated(self):
+		t = workflows.translate_v1_condition
+		self.assertIsNone(t('frappe.db.get_value("Anant Task Review Round", {"task": doc.name, "review_status": \'Pending PE Review\'}, "name")'))
+		self.assertEqual(t('frappe.db.get_value("Anant Task Review Round", {"review_status": \'Pending PM Decision\'}, "name")'), "doc.anant_review_via")
+		self.assertEqual(t('not (frappe.db.get_value("Anant Task Review Round", {"review_status": ["in", ["Pending PE Review", "Pending PM Decision"]]}, "name"))'), "not doc.anant_review_via")
+		self.assertIs(t('not (doc.project == "P" and frappe.db.get_value("Project", doc.project, "custom_anant_pe_review_enabled") == 1)'), workflows._DROP)
+		self.assertIsNone(t('doc.project == "P" and frappe.db.get_value("Project", doc.project, "custom_anant_pe_review_enabled") == 1'))
+		self.assertEqual(t("doc.priority == 'High'"), "doc.priority == 'High'")
+		# a task already sent back keeps its reason: passing it on or going back to work needs none
+		steps = workflows._with_reason([{"action": "Rework", "stage": "In progress"}, {"action": "Send to Task Owner", "stage": "Changes needed"}], "Changes needed")
+		self.assertEqual([x["needs_reason"] for x in steps], [False, False])
+		self.assertTrue(workflows._with_reason([{"action": "Reject", "stage": "Changes needed"}], "In review")[0]["needs_reason"])

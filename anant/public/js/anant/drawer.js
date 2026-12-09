@@ -107,7 +107,8 @@ anant.drawer.render = (d, $root, changed) => {
 	const reviews = (d.rounds || []).map((r) => `<div class="anant-item"><div class="anant-item-main">
 		<div class="anant-item-title">${__("Review round {0}", [r.round_no])} · <span class="indicator-pill ${r.status === "Approved" ? "green" : r.status === "Sent back" ? "orange" : "purple"}">${__(r.status)}</span></div>
 		${r.submission_notes ? `<div class="anant-quote">${anant.esc(r.submission_notes)}</div>` : ""}
-		${r.decision_notes ? `<div class="anant-item-meta">${__("{0} decided: {1}", [anant.esc(r.decided_by_name), __(r.decision || "")])}</div><div class="anant-quote">${anant.esc(r.decision_notes)}</div>` : ""}
+		${anant.ui.review_steps(r.steps)}
+		${r.decision_notes && !(r.steps || []).length ? `<div class="anant-item-meta">${__("{0} decided: {1}", [anant.esc(r.decided_by_name), __(r.decision || "")])}</div><div class="anant-quote">${anant.esc(r.decision_notes)}</div>` : ""}
 		</div></div>`).join("");
 	const checks = (d.checks || []).map((c) => `<div class="anant-item"><div class="anant-item-main">
 		<div class="anant-item-title">${__(c.kind === "Safety" ? "Safety check" : "Quality check")}: ${anant.esc(c.template)}
@@ -134,7 +135,7 @@ anant.drawer.render = (d, $root, changed) => {
 					${d.project ? `<span class="anant-badge">${anant.esc(d.project)}</span>` : ""}
 					${anant.ui.pill(d.stage)}
 					${d.exp_end_date ? `<span class="${overdue ? "anant-late" : "text-muted"}">${__("Due {0}", [anant.ui.date(d.exp_end_date)])}</span>` : ""}
-					${anant.ui.rework_badge(d.rework_count)} ${anant.ui.blocked_badge(d.blocked_by)}</div>
+					${anant.ui.level_badge(d.review_level)} ${anant.ui.rework_badge(d.rework_count)} ${anant.ui.blocked_badge(d.blocked_by)}</div>
 			</div>
 			<button class="btn btn-xs btn-default anant-drawer-close" data-close aria-label="${__("Close")}">&times;</button>
 		</div>

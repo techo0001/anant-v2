@@ -9,6 +9,9 @@
   "stage",
   "start_timer",
   "open_review",
+  "review_level",
+  "level_label",
+  "final_level",
   "checks_must_pass",
   "freeze_points",
   "notify_manager"
@@ -36,7 +39,6 @@
    "columns": 1,
    "fieldname": "start_timer",
    "fieldtype": "Check",
-   "in_list_view": 1,
    "label": "Start the clock"
   },
   {
@@ -45,6 +47,33 @@
    "fieldtype": "Check",
    "in_list_view": 1,
    "label": "Open a review round"
+  },
+  {
+   "columns": 1,
+   "depends_on": "open_review",
+   "fieldname": "review_level",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "label": "Review level",
+   "description": "Order of this review in the chain: 1 is the first reviewer. Filled in when the workflow is loaded."
+  },
+  {
+   "columns": 2,
+   "depends_on": "open_review",
+   "fieldname": "level_label",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Level name",
+   "description": "Your company's name for this review, for example Tech Lead review."
+  },
+  {
+   "columns": 1,
+   "depends_on": "open_review",
+   "fieldname": "final_level",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Final decision",
+   "description": "The approval at this level ends the review round."
   },
   {
    "columns": 1,
@@ -64,14 +93,13 @@
    "columns": 1,
    "fieldname": "notify_manager",
    "fieldtype": "Check",
-   "in_list_view": 1,
    "label": "Tell the manager"
   }
  ],
  "index_web_pages_for_search": 0,
  "istable": 1,
  "links": [],
- "modified": "2026-12-08 09:00:00.000000",
+ "modified": "2026-12-09 14:00:00.000000",
  "modified_by": "Administrator",
  "module": "Anant",
  "name": "Anant Workflow Map State",
