@@ -1494,6 +1494,23 @@ class TestReviewLevels(AnantTestCase):
 		step = frappe.get_doc("Anant Review Round", rnd).steps[0]
 		self.assertEqual((step.action, step.outcome, step.notes), ("Recommend Amendment", "Recommended changes", "Fix the drawing"))
 
+	def test_owner_sees_tech_lead_changes(self):
+		from anant.api.home import my_work
+		from anant.services import levels
+
+		task = self.submitted()
+		rnd = reviews.open_round(task.name)
+		frappe.set_user("anant.techlead@example.com")
+		reviews.recommend(rnd, "Changes needed", "Fix the cable schedule")
+		frappe.set_user("Administrator")
+		task.reload()
+		fb = levels.feedback(task)
+		self.assertEqual((fb["outcome"], fb["notes"], fb["open"]), ("Recommended changes", "Fix the cable schedule", True))
+		frappe.set_user(u("owner"))
+		waiting = [w for w in my_work()["waiting"] if w.get("task") == task.name]
+		frappe.set_user("Administrator")
+		self.assertEqual(waiting[0]["reason"], "Fix the cable schedule")
+
 	def test_team_lead_sends_back_with_reason(self):
 		from anant.services import levels
 
@@ -1545,3 +1562,101 @@ class TestReviewLevels(AnantTestCase):
 		steps = workflows._with_reason([{"action": "Rework", "stage": "In progress"}, {"action": "Send to Task Owner", "stage": "Changes needed"}], "Changes needed")
 		self.assertEqual([x["needs_reason"] for x in steps], [False, False])
 		self.assertTrue(workflows._with_reason([{"action": "Reject", "stage": "Changes needed"}], "In review")[0]["needs_reason"])
+
+
+class TestStepRules(AnantTestCase):
+	"""Roles alone are not enough: a task user cannot cancel someone else's task, and people take
+	only the steps that are theirs on the task."""
+
+	CANCEL = ("Working", "Cancel Task", "Cancelled", "Anant Team Member")
+
+	def setUp(self):
+		frappe.set_user("Administrator")
+		wf = frappe.get_doc("Workflow", WF)
+		if not [t for t in wf.transitions if (t.state, t.action, t.next_state, t.allowed) == self.CANCEL]:
+			wf.append("transitions", dict(zip(("state", "action", "next_state", "allowed"), self.CANCEL), allow_self_approval=1))
+			wf.save()
+		frappe.clear_cache()
+
+	def tearDown(self):
+		frappe.set_user("Administrator")
+		wf = frappe.get_doc("Workflow", WF)
+		wf.transitions = [t for t in wf.transitions if (t.state, t.action, t.next_state, t.allowed) != self.CANCEL]
+		wf.save()
+		frappe.clear_cache()
+		super().tearDown()
+
+	def test_only_owner_or_manager_cancels(self):
+		from frappe.model.workflow import apply_workflow
+
+		task = self.make_task(helpers=["helper"])
+		task = self.act("owner", task, "Start")
+		frappe.set_user(u("helper"))
+		self.assertNotIn("Cancel Task", [t["action"] for t in workflows.transitions_for(frappe.get_doc("Task", task.name))])
+		self.assertRaises(frappe.PermissionError, apply_workflow, {"doctype": "Task", "name": task.name}, "Cancel Task")
+		frappe.set_user(u("owner"))
+		self.assertIn("Cancel Task", [t["action"] for t in workflows.transitions_for(frappe.get_doc("Task", task.name))])
+		frappe.set_user("Administrator")
+
+	def test_steps_follow_the_task(self):
+		from anant.services.step_rules import Rules
+
+		frappe.set_user(u("owner"))
+		rules = Rules()
+		common = dict(company=None, state="Working", stage="In progress")
+		self.assertTrue(rules.allows(**common, to_stage="In review", member=True, owner=False))
+		self.assertFalse(rules.allows(**common, to_stage="In review", member=False, owner=False))
+		self.assertFalse(rules.allows(**common, to_stage="Done", member=True, owner=True))
+		self.assertFalse(rules.allows(company=None, state="Submitted for Review", stage="In review", to_stage="Done", member=True, owner=True))
+		frappe.set_user(u("pm"))
+		self.assertTrue(Rules().allows(**common, to_stage="Cancelled", member=False, owner=False))
+		frappe.set_user("Administrator")
+
+
+class TestAssignAndHandoverDuties(AnantTestCase):
+	def test_without_assign_duty_you_own_what_you_make(self):
+		from anant.constants import DUTY_ASSIGN
+		from anant.services.duties import has_duty
+
+		self.assertFalse(has_duty(DUTY_ASSIGN, u("owner")))
+		self.assertTrue(has_duty(DUTY_ASSIGN, u("pm")))
+		frappe.set_user(u("owner"))
+		task = frappe.get_doc({"doctype": "Task", "subject": "Own task", "exp_end_date": add_days(today(), 3)})
+		task.insert(ignore_permissions=True)
+		self.assertEqual([(r.user, r.member_role) for r in task.anant_team], [(u("owner"), "Owner")])
+		other = frappe.get_doc(
+			{"doctype": "Task", "subject": "For someone else", "anant_team": [{"user": u("helper"), "member_role": "Owner", "share": 100}]}
+		)
+		self.assertRaises(frappe.PermissionError, other.insert, ignore_permissions=True)
+		task.append("anant_team", {"user": u("helper"), "member_role": "Contributor", "share": 0})
+		self.assertRaises(frappe.PermissionError, task.save, ignore_permissions=True)
+		frappe.set_user(u("pm"))
+		task.reload()
+		task.append("anant_team", {"user": u("helper"), "member_role": "Contributor", "share": 0})
+		task.save(ignore_permissions=True)
+		frappe.set_user("Administrator")
+		self.assertEqual(len(task.anant_team), 2)
+
+	def test_handover_needs_duty_and_carries_instructions_and_files(self):
+		from anant.services import requests
+
+		task = self.make_task()
+		frappe.set_user(u("owner"))
+		self.assertRaises(
+			frappe.PermissionError, requests.start_handover, task.name, "Hand over", "Leaving", u("helper")
+		)
+		frappe.set_user(u("pm"))
+		f = frappe.get_doc({"doctype": "File", "file_name": "handover-notes.txt", "content": b"site notes", "is_private": 1}).insert()
+		ho = requests.start_handover(
+			task.name, "Hand over", "Moving to another site", u("helper"),
+			instructions="Panel B is half wired. Talk to the site head.", files=[f.file_url],
+		)
+		frappe.set_user("Administrator")
+		self.assertEqual(ho.instructions, "Panel B is half wired. Talk to the site head.")
+		self.assertEqual([r.file for r in ho.files], [f.file_url])
+		self.assertEqual(frappe.db.get_value("File", f.name, "attached_to_name"), ho.name)
+		frappe.set_user(u("helper"))
+		row = next(r for r in requests.pending_for() if r.name == ho.name)
+		self.assertEqual(row.files[0].file, f.file_url)
+		self.assertTrue(frappe.has_permission("File", "read", frappe.get_doc("File", f.name)))
+		frappe.set_user("Administrator")

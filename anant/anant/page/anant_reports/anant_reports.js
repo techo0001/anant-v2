@@ -1,5 +1,5 @@
 // Reports: home for viewers. Tasks by stage, delays, first-pass yield, cycle time, rework and checks,
-// with a date range and a CSV download of what is on screen.
+// with a date range and a download (CSV, Excel or PDF) of what is on screen.
 anant.ui.register("anant-reports", __("Reports"), (page) => {
 	const filters = { project: null, from_date: null, to_date: null };
 	const field = (fieldtype, fieldname, label, options) => {
@@ -18,7 +18,9 @@ anant.ui.register("anant-reports", __("Reports"), (page) => {
 	field("Date", "from_date", __("From"));
 	field("Date", "to_date", __("To"));
 	let last = null;
-	page.add_inner_button(__("Download CSV"), () => last && download(last));
+	page.add_inner_button(__("CSV"), () => { if (last) download(last, "csv"); }, __("Download"));
+	page.add_inner_button(__("Excel"), () => { if (last) download(last, "xlsx"); }, __("Download"));
+	page.add_inner_button(__("PDF"), () => { if (last) download(last, "pdf"); }, __("Download"));
 
 	// Horizontal bars drawn as inline SVG (no chart library): label, bar, value.
 	const bars = (rows, tone = "") => {
@@ -92,8 +94,9 @@ anant.ui.register("anant-reports", __("Reports"), (page) => {
 				</div></div>`);
 		});
 
-	// One CSV with a section per table, built in the browser from the figures on screen.
-	const download = (d) => {
+	// One file with a section per table, from the figures on screen. CSV is built in the browser;
+	// Excel and PDF are made on the server from the same rows.
+	const download = (d, fmt) => {
 		const rows = [];
 		const range = [filters.project || __("All projects"), filters.from_date || "", filters.to_date || ""];
 		rows.push([__("Anant report"), ...range], []);
@@ -111,6 +114,10 @@ anant.ui.register("anant-reports", __("Reports"), (page) => {
 		(d.failing_points || []).forEach((f) => rows.push([f.check_point, f.failures]));
 		rows.push([], [__("Late task"), __("Subject"), __("Project"), __("Owner"), __("Days late"), __("Stage")]);
 		d.delays.forEach((t) => rows.push([t.name, t.subject, t.project || "", t.owner_name || "", t.days_late, t.anant_stage]));
+		if (fmt !== "csv") {
+			open_url_post("/api/method/anant.api.home.export_report", { rows: JSON.stringify(rows), fmt });
+			return;
+		}
 		const cell = (v) => {
 			let s = v == null ? "" : String(v);
 			if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; // keep spreadsheet apps from running it as a formula

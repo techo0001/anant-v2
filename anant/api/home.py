@@ -159,10 +159,15 @@ def my_work():
 	for t in tasks:
 		by_stage.setdefault(t.anant_stage or STAGES[0], []).append(t)
 	waiting = req_service.pending_for(user)
-	# work sent back to me
+	# work sent back to me, and changes a reviewer at an earlier level asked for
+	from anant.services import levels
+
 	for t in tasks:
-		if t.anant_stage == "Changes needed" and t.my_role == "Owner":
-			notes = frappe.db.get_value(
+		if t.my_role != "Owner" or t.anant_stage not in ("Changes needed", "In review"):
+			continue
+		fb = levels.feedback(t)
+		if t.anant_stage == "Changes needed":
+			notes = (fb or {}).get("notes") or frappe.db.get_value(
 				"Anant Review Round",
 				{"task": t.name, "status": "Sent back"},
 				"decision_notes",
@@ -175,6 +180,21 @@ def my_work():
 					"task_subject": t.subject,
 					"title": _("Changes needed on {0}").format(t.subject),
 					"reason": notes,
+					"by_name": (fb or {}).get("by_name"),
+					"level_label": (fb or {}).get("level_label"),
+				}
+			)
+		elif fb and fb["open"] and fb["outcome"] == "Recommended changes":
+			waiting.append(
+				{
+					"kind": "changes",
+					"task": t.name,
+					"task_subject": t.subject,
+					"title": _("{0} asked for changes on {1}").format(fb["level_label"] or _("A reviewer"), t.subject),
+					"reason": fb["notes"],
+					"by_name": fb["by_name"],
+					"level_label": fb["level_label"],
+					"note": _("The review goes on to the next approver, who decides. You can start on the changes now."),
 				}
 			)
 	mine = {
@@ -324,6 +344,67 @@ def team_board(project: str | None = None, person: str | None = None):
 			"waiting": len(decisions) + len([a for a in approvals if a.get("actionable")]),
 		},
 	}
+
+
+@frappe.whitelist(methods=["POST"])
+def export_report(rows: str | list, fmt: str = "xlsx"):
+	"""The Reports screen as an Excel or PDF file. rows are the tables on screen, one list per line
+	(empty lines between tables), as the screen's CSV download builds them."""
+	import html
+
+	from frappe.utils import cstr, today
+
+	require_duty(DUTY_REPORTS, DUTY_DECIDE, DUTY_SETUP, DUTY_MANAGE_QUALITY, DUTY_MANAGE_SAFETY)
+	rows = frappe.parse_json(rows) if isinstance(rows, str) else rows
+	if not isinstance(rows, list) or len(rows) > 20000:
+		frappe.throw(_("Nothing to download."))
+	rows = [[cstr(c)[:2000] if not isinstance(c, (int, float)) else c for c in (r or [])][:50] for r in rows]
+	name = f"anant-report-{today()}"
+	if fmt == "xlsx":
+		from frappe.utils.xlsxutils import make_xlsx
+
+		safe = [[("'" + c) if isinstance(c, str) and c[:1] in ("=", "+", "-", "@") else c for c in r] for r in rows]
+		frappe.response["filename"] = f"{name}.xlsx"
+		frappe.response["filecontent"] = make_xlsx(safe, "Anant report").getvalue()
+		frappe.response["type"] = "binary"
+		return
+	if fmt != "pdf":
+		frappe.throw(_("Pick CSV, Excel or PDF."))
+	from frappe.utils.pdf import get_pdf
+
+	parts, table = [], []
+
+	def flush():
+		if not table:
+			return
+		head, *body = table
+		parts.append(
+			"<table><thead><tr>"
+			+ "".join(f"<th>{html.escape(cstr(c))}</th>" for c in head)
+			+ "</tr></thead><tbody>"
+			+ "".join("<tr>" + "".join(f"<td>{html.escape(cstr(c))}</td>" for c in r) + "</tr>" for r in body)
+			+ "</tbody></table>"
+		)
+		table.clear()
+
+	title, *rest = rows or [[]]
+	for r in rest:
+		if not r:
+			flush()
+		else:
+			table.append(r)
+	flush()
+	doc = f"""<html><head><meta charset="utf-8"><style>
+		body {{ font-family: sans-serif; font-size: 10px; }}
+		h1 {{ font-size: 16px; margin: 0 0 4px; }} .sub {{ color: #666; margin-bottom: 12px; }}
+		table {{ width: 100%; border-collapse: collapse; margin-bottom: 14px; page-break-inside: auto; }}
+		th, td {{ border: 1px solid #ddd; padding: 4px 6px; text-align: left; }} th {{ background: #f3f3f3; }}
+		tr {{ page-break-inside: avoid; }}
+	</style></head><body><h1>{html.escape(cstr(title[0] if title else _("Anant report")))}</h1>
+	<div class="sub">{html.escape(" · ".join(cstr(c) for c in title[1:] if cstr(c)))}</div>{"".join(parts)}</body></html>"""
+	frappe.local.response.filename = f"{name}.pdf"
+	frappe.local.response.filecontent = get_pdf(doc, {"orientation": "Landscape"})
+	frappe.local.response.type = "pdf"
 
 
 @frappe.whitelist(methods=["GET"])

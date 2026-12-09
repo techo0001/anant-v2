@@ -11,15 +11,11 @@ anant.ui.register("anant-team-board", __("Team Board"), (page) => {
 	});
 	page.set_primary_action(__("New task"), () => quick_create(), "add");
 	page.add_inner_button(__("Open as Kanban"), () => frappe.set_route("List", "Task", "Kanban", "Anant Stages"));
-	if (anant.feature("enable_collaboration")) {
-		page.add_inner_button(__("Request collaboration"), () => anant.dialogs.ask_for_help(null).then(() => render()));
-	}
 
-	if (anant.has_duty("DECIDE")) page.add_inner_button(__("Out of office"), () => anant.dialogs.out_of_office().then(() => render()));
 
 	// Selected task names for the bulk bar. Kept across stage tabs and searches, cleared on reload.
 	const selected = new Set();
-	const row_opts = (extra = {}) => ({ owner: true, actions: true, help: true, handover: true, select: true, selected, ...extra });
+	const row_opts = (extra = {}) => ({ owner: true, actions: true, handover: true, select: true, selected, ...extra });
 
 	const render = () =>
 		anant.ui.load(page, "home.team_board", filters, (d) => {

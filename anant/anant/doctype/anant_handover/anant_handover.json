@@ -17,6 +17,8 @@
   "to_user",
   "reason_section",
   "reason",
+  "instructions",
+  "files",
   "checklist_section",
   "checklist",
   "outcome_section",
@@ -123,6 +125,18 @@
    "reqd": 1
   },
   {
+   "description": "What the new owner needs to know to carry on: where things stand, what is left, who to talk to.",
+   "fieldname": "instructions",
+   "fieldtype": "Text",
+   "label": "Hand over instructions"
+  },
+  {
+   "fieldname": "files",
+   "fieldtype": "Table",
+   "label": "Documents and images",
+   "options": "Anant Handover File"
+  },
+  {
    "depends_on": "eval:doc.handover_type=='Leave this task'",
    "fieldname": "checklist_section",
    "fieldtype": "Section Break",
@@ -171,7 +185,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-08 09:00:00.000000",
+ "modified": "2026-12-10 09:00:00.000000",
  "modified_by": "Administrator",
  "module": "Anant",
  "name": "Anant Handover",

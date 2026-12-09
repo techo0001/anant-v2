@@ -9,6 +9,7 @@ from frappe import _
 from anant.constants import (
 	CHECK_DOCTYPES,
 	DUTY_DECIDE,
+	DUTY_HANDOVER,
 	DUTY_MANAGE_QUALITY,
 	DUTY_MANAGE_SAFETY,
 	DUTY_QUALITY,
@@ -141,6 +142,7 @@ def panel(task: str):
 		"blocked_by": blocked_by([doc.name]).get(doc.name, []),
 		"has_owner": bool(task_owner(doc)),
 		"can_decide": can_decide,
+		"can_handover": has_duty(DUTY_HANDOVER),
 		"is_admin": me == "Administrator" or has_duty(DUTY_SETUP),
 		"can_manage_checks": manage,
 		"stage": doc.anant_stage,
@@ -152,6 +154,7 @@ def panel(task: str):
 		"is_owner": task_owner(doc) == me,
 		"rounds": rounds,
 		"review_level": review_level,
+		"feedback": levels.feedback(doc) if doc.anant_stage in ("In review", "Changes needed") else None,
 		"checks": check_rows,
 		"stopped_by": checks.stopping_check(doc.name),
 		"open_requests": open_requests,
@@ -177,6 +180,14 @@ def panel(task: str):
 			line.strip() for line in (settings.exit_checklist or "").splitlines() if line.strip()
 		],
 	}
+
+
+@frappe.whitelist(methods=["GET"])
+def allowed_steps(task: str) -> list[str]:
+	"""Names of the workflow steps the signed-in user may take on this task now (for the
+	Actions menu of ERPNext's own Task form)."""
+	doc = get_task(task)
+	return [t["action"] for t in workflows.transitions_for(doc)]
 
 
 @frappe.whitelist(methods=["POST"])
@@ -293,7 +304,7 @@ def check_list(kind: str, everyone: int = 0):
 	duty = DUTY_QUALITY if kind == "Quality" else DUTY_SAFETY
 	require_duty(duty, DUTY_DECIDE, MANAGE_CHECK_DUTY[kind])
 	manager = checks.can_manage(kind)
-	include_all = bool(int(everyone)) and manager
+	include_all = True  # anyone with the duty may carry out any open check on projects they can see
 	out = checks.inspector_list(kind, include_all=include_all, include_planned=manager)
 	from anant.services import sla
 
@@ -407,11 +418,16 @@ def hand_over(
 	to_user: str | None = None,
 	checklist: str | list | None = None,
 	from_user: str | None = None,
+	instructions: str | None = None,
+	files: str | list | None = None,
 ):
 	checklist = frappe.parse_json(checklist) if isinstance(checklist, str) else checklist
+	files = frappe.parse_json(files) if isinstance(files, str) else files
 	if handover_type == "Leave this task":
 		to_user = None  # the project manager picks who takes over when approving
-	return requests.start_handover(task, handover_type, reason, to_user, checklist, from_user).as_dict()
+	return requests.start_handover(
+		task, handover_type, reason, to_user, checklist, from_user, instructions=instructions, files=files
+	).as_dict()
 
 
 @frappe.whitelist(methods=["POST"])
@@ -520,7 +536,7 @@ def drawer_detail(task: str):
 	for a in out["activity"]:
 		a.user_name = full_name(a.user)
 	out["can_handover"] = (
-		has_duty(DUTY_DECIDE)
+		has_duty(DUTY_HANDOVER)
 		and bool(get_settings().enable_handover)
 		and not out["open_requests"]["handover"]
 		and out["stage"] not in ("Done", "Cancelled")
@@ -708,3 +724,34 @@ def check_templates():
 		fields=["name", "check_type"],
 		order_by="name asc",
 	)
+
+
+@frappe.whitelist(methods=["GET"])
+def check_certificate(doctype: str, name: str):
+	"""The finished check's certificate as a PDF. Anant checks access (the task, or the check
+	duties) itself, because the people who need the certificate (project managers, the task's
+	users) often have no ERPNext print permission on Anant's check doctypes."""
+	from frappe.utils.print_utils import get_print
+
+	doctype = _check_doctype(doctype)
+	check = frappe.get_doc(doctype, name)
+	task = frappe.get_doc("Task", check.task)
+	kind = checks.kind_of(doctype)
+	if not (checks.can_record(check) or has_duty(DUTY_DECIDE)):
+		require_access(task)
+	elif frappe.session.user != "Administrator":
+		from anant.services.duties import user_can_access_project
+
+		if not user_can_access_project(frappe.session.user, task.project, task.company):
+			frappe.throw(_("You cannot see this task's project."), frappe.PermissionError)
+	if check.status not in ("Passed", "Failed", "Re-checked", "Waived"):
+		frappe.throw(_("A certificate is made once the check is finished."))
+	fmt = "Anant Safety Certificate" if kind == "Safety" else "Anant Quality Certificate"
+	frappe.flags.ignore_print_permissions = True
+	try:
+		pdf = get_print(doctype, name, fmt, as_pdf=True, no_letterhead=0)
+	finally:
+		frappe.flags.ignore_print_permissions = False
+	frappe.local.response.filename = f"{name}.pdf"
+	frappe.local.response.filecontent = pdf
+	frappe.local.response.type = "pdf"

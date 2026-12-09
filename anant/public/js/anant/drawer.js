@@ -54,8 +54,6 @@ anant.drawer.render = (d, $root, changed) => {
 
 	// quick actions
 	const quick = [];
-	if (open && f.enable_collaboration && (d.is_member || d.can_decide || d.is_admin))
-		quick.push(["help", __("Request collaboration")]);
 	if (open && d.is_member && f.enable_extensions && !d.open_requests.extension) quick.push(["time", __("Ask for more time")]);
 	if (open && d.is_member && f.enable_handover && !d.open_requests.handover) quick.push(["leave", __("Leave this task")]);
 	if (d.can_handover) quick.push(["handover", __("Hand over task")]);
@@ -73,7 +71,7 @@ anant.drawer.render = (d, $root, changed) => {
 	const stopped = d.stopped_by
 		? `<div class="anant-banner is-red" role="alert">${__("Work is stopped by safety check {0}.", [anant.esc(d.stopped_by)])}</div>`
 		: "";
-	const remarks = d.amendment_remarks
+	const remarks = d.amendment_remarks && !d.feedback
 		? `<div class="anant-callout is-amber"><div class="anant-callout-title">${__("Amendment Remarks")}</div>
 			<div>${anant.esc(d.amendment_remarks)}</div></div>`
 		: "";
@@ -141,6 +139,7 @@ anant.drawer.render = (d, $root, changed) => {
 		</div>
 		${stopped}${blocked}
 		${anant.ui.track(d.stage)}
+		${anant.ui.feedback(d.feedback)}
 		<div class="anant-drawer-actions">
 			${forward ? step_btn(forward, true) : ""}
 			${steps.filter((t) => t !== forward).map((t) => step_btn(t, false)).join("")}

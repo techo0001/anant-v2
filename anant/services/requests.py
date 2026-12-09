@@ -8,7 +8,7 @@ import frappe
 from frappe import _
 from frappe.utils import date_diff, flt, get_datetime, getdate, now_datetime
 
-from anant.constants import DUTY_DECIDE, DUTY_SETUP, DUTY_WORK
+from anant.constants import DUTY_DECIDE, DUTY_HANDOVER, DUTY_SETUP, DUTY_WORK
 from anant.services import activity
 from anant.services.common import deciders_for, full_name, get_task
 from anant.services.duties import (
@@ -219,12 +219,14 @@ def start_handover(
 	to_user: str | None = None,
 	checklist: list[dict] | None = None,
 	from_user: str | None = None,
+	instructions: str | None = None,
+	files: list | None = None,
 ):
-	"""Hand over (project managers only) or Leave this task (anyone on the task).
+	"""Hand over (people with the "Nominate hand over" duty) or Leave this task (anyone on the task).
 
-	Hand over: a project manager moves the task from its owner (or from_user) to to_user. to_user
-	accepts, and that completes it: the manager who started it is recorded as the decider, so there
-	is no second approval.
+	Hand over: the nominator moves the task from its owner (or from_user) to to_user, with hand over
+	instructions and documents or images. to_user accepts, and that completes it: the nominator is
+	recorded as the decider, so there is no second approval.
 
 	Leave this task: the person leaving gives a reason and ticks the exit checklist. It goes to a
 	project manager, who picks the new owner when the person leaving owns the task.
@@ -234,7 +236,7 @@ def start_handover(
 	require_access(task)
 	me = frappe.session.user
 	if handover_type == "Hand over":
-		return _manager_handover(task, reason, to_user, from_user)
+		return _manager_handover(task, reason, to_user, from_user, instructions, files)
 	if handover_type != "Leave this task":
 		frappe.throw(_("Unknown request type."))
 	if not is_member(task, me):
@@ -276,8 +278,32 @@ def start_handover(
 	return ho
 
 
-def _manager_handover(task, reason, to_user, from_user):
-	require_duty(DUTY_DECIDE)
+def _attach_files(ho, files: list | None):
+	"""Files the nominator uploaded for this hand over (private, not attached to anything yet)
+	become the hand over's documents and images."""
+	for url in files or []:
+		url = url.get("file_url") if isinstance(url, dict) else url
+		name = frappe.db.get_value(
+			"File", {"file_url": url, "owner": frappe.session.user, "is_folder": 0}, ["name", "file_name", "attached_to_name"], as_dict=True
+		) if url else None
+		if not name:
+			frappe.throw(_("The file {0} was not found. Upload it again.").format(url or ""))
+		if name.attached_to_name:
+			frappe.throw(_("{0} is already attached to another record. Upload it again.").format(name.file_name))
+		ho.append("files", {"file": url, "file_name": name.file_name})
+
+
+def _link_files(ho):
+	for row in ho.files:
+		frappe.db.set_value(
+			"File",
+			{"file_url": row.file, "owner": ho.owner, "attached_to_name": ["is", "not set"]},
+			{"attached_to_doctype": "Anant Handover", "attached_to_name": ho.name, "attached_to_field": "files"},
+		)
+
+
+def _manager_handover(task, reason, to_user, from_user, instructions=None, files=None):
+	require_duty(DUTY_HANDOVER)
 	me = frappe.session.user
 	from_user = from_user or task_owner(task)
 	if not from_user or not is_member(task, from_user):
@@ -303,13 +329,19 @@ def _manager_handover(task, reason, to_user, from_user):
 			"from_user": from_user,
 			"to_user": to_user,
 			"reason": reason,
+			"instructions": (instructions or "").strip() or None,
 			"decided_by": me,
 			"decided_on": now_datetime(),
 		}
 	)
-	# the new owner accepts, unless the manager hands the task to themselves
+	_attach_files(ho, files)
+	# the new owner accepts, unless the nominator hands the task to themselves
 	ho.status = "Done" if to_user == me else "Waiting for new owner"
 	ho.insert(ignore_permissions=True)
+	_link_files(ho)
+	# the new owner (and the person handing over) can open the hand over and its files
+	for user in {to_user, from_user} - {me}:
+		frappe.share.add_docshare("Anant Handover", ho.name, user, read=1, flags={"ignore_share_permission": True}, notify=0)
 	activity.log(
 		task,
 		"Hand over",
@@ -686,10 +718,19 @@ def pending_for(user: str | None = None) -> list[dict]:
 	for r in frappe.get_all(
 		"Anant Handover",
 		filters={"to_user": user, "status": "Waiting for new owner"},
-		fields=["name", "task", "task_subject", "from_user", "reason", "handover_type", "creation"],
+		fields=["name", "task", "task_subject", "from_user", "reason", "instructions", "handover_type", "creation", "decided_by"],
 	):
 		r.update(
-			kind="handover", title=_("Take over {0}").format(r.task_subject), from_name=full_name(r.from_user)
+			kind="handover",
+			title=_("Take over {0}").format(r.task_subject),
+			from_name=full_name(r.from_user),
+			nominated_by=full_name(r.decided_by) if r.decided_by else None,
+			files=frappe.get_all(
+				"Anant Handover File",
+				filters={"parenttype": "Anant Handover", "parent": r.name},
+				fields=["file", "file_name"],
+				order_by="idx asc",
+			),
 		)
 		out.append(r)
 	return out

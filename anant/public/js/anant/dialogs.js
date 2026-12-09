@@ -24,6 +24,7 @@ anant.dialogs._run = (title, fields, primary, method, build_args, opts = {}) =>
 		});
 		if (opts.intro) d.$body.prepend(`<p class="text-muted anant-dialog-intro">${opts.intro}</p>`);
 		d.show();
+		if (opts.on_show) opts.on_show(d);
 	});
 
 anant.dialogs.ask_for_time = (task, current_end) =>
@@ -46,7 +47,33 @@ anant.dialogs.ask_for_time = (task, current_end) =>
 // new. The new owner accepts and that completes it: the manager starting it is the approval.
 anant.dialogs.hand_over = (task, team = []) => {
 	const owner = (team.find((m) => m.member_role === "Owner") || {}).user;
-	return anant.dialogs._run(
+	const files = [];
+	let d;
+	const draw_files = () => {
+		const $w = d.get_field("files_html").$wrapper;
+		$w.html(`<div class="anant-handover-files">${files.length
+			? `<ul class="list-unstyled">${files.map((f, i) => `<li>${anant.esc(f.file_name)}
+				<button class="btn btn-xs btn-link" data-remove="${i}" aria-label="${__("Remove {0}", [anant.esc(f.file_name)])}">${__("Remove")}</button></li>`).join("")}</ul>`
+			: `<p class="text-muted small">${__("No documents or images added.")}</p>`}
+			<button class="btn btn-xs btn-default" data-add-files>${__("Add documents or images")}</button></div>`);
+		$w.find("[data-remove]").on("click", function (e) {
+			e.preventDefault();
+			files.splice(Number($(this).data("remove")), 1);
+			draw_files();
+		});
+		$w.find("[data-add-files]").on("click", (e) => {
+			e.preventDefault();
+			new frappe.ui.FileUploader({
+				allow_multiple: true,
+				make_attachments_public: false,
+				on_success: (f) => {
+					if (f && f.file_url) files.push({ file_url: f.file_url, file_name: f.file_name || f.file_url });
+					draw_files();
+				},
+			});
+		});
+	};
+	const p = anant.dialogs._run(
 		__("Hand over task"),
 		[
 			{ fieldtype: "Select", fieldname: "from_user", label: __("Hand over from"), reqd: 1,
@@ -55,13 +82,19 @@ anant.dialogs.hand_over = (task, team = []) => {
 			{ fieldtype: "Link", fieldname: "to_user", label: __("New owner"), options: "User", reqd: 1,
 				get_query: () => ({ filters: { enabled: 1, user_type: "System User" } }) },
 			{ fieldtype: "Small Text", fieldname: "reason", label: __("Why is it handed over?"), reqd: 1 },
+			{ fieldtype: "Text", fieldname: "instructions", label: __("Hand over instructions"),
+				description: __("Where things stand, what is left to do, who to talk to.") },
+			{ fieldtype: "HTML", fieldname: "files_html", label: __("Documents and images") },
 		],
 		__("Send to new owner"),
 		"task.hand_over",
-		(v) => ({ task, handover_type: "Hand over", ...v }),
-		{ done: __("Hand over sent"),
-			intro: __("The new owner has to accept. When they do, the hand over is done; it needs no other approval.") }
+		(v) => ({ task, handover_type: "Hand over", from_user: v.from_user, to_user: v.to_user, reason: v.reason,
+			instructions: v.instructions, files: files.map((f) => f.file_url) }),
+		{ done: __("Hand over sent"), size: "large",
+			intro: __("The new owner sees your instructions and files and accepts. When they do, the hand over is done; it needs no other approval."),
+			on_show: (dlg) => { d = dlg; draw_files(); } }
 	);
+	return p;
 };
 
 // Leave this task: the person leaving gives a reason and ticks the exit checklist. A project
@@ -251,11 +284,15 @@ anant.dialogs.decide = (round_name) =>
 		d.show();
 	});
 
-anant.dialogs.answer = (method, name, title, yes = __("Accept"), no = __("Decline")) =>
+anant.dialogs.answer = (method, name, title, yes = __("Accept"), no = __("Decline"), intro = "") =>
 	new Promise((resolve) => {
 		const d = new frappe.ui.Dialog({
 			title,
-			fields: [{ fieldtype: "Small Text", fieldname: "notes", label: __("Notes") }],
+			size: intro ? "large" : "small",
+			fields: [
+				...(intro ? [{ fieldtype: "HTML", fieldname: "intro", options: intro }] : []),
+				{ fieldtype: "Small Text", fieldname: "notes", label: __("Notes") },
+			],
 		});
 		const key = method.includes("decide") ? "approve" : "accept";
 		const send = (val, $b) =>
@@ -278,6 +315,22 @@ const KIND = {
 	help: { label: __("Collaboration request"), color: "green", method: "task.decide_help" },
 	help_info: { label: __("Collaboration request"), color: "green", method: null },
 };
+// What the new owner sees before accepting a hand over: why, the instructions and the files.
+anant.dialogs.handover_brief = (r) => {
+	const rows = [];
+	if (r.nominated_by) rows.push([__("Nominated by"), anant.esc(r.nominated_by)]);
+	rows.push([__("From"), anant.esc(r.from_name || "")]);
+	if (r.reason) rows.push([__("Reason"), `<div class="anant-summary-reason">${anant.esc(r.reason)}</div>`]);
+	rows.push([__("Instructions"), r.instructions ? `<div class="anant-summary-reason">${anant.esc(r.instructions)}</div>` : `<span class="text-muted">${__("None given")}</span>`]);
+	if ((r.files || []).length) {
+		rows.push([__("Documents and images"), `<ul class="list-unstyled">${r.files.map((f) => {
+			const url = anant.ui.safe_url(f.file);
+			return url ? `<li><a href="${anant.esc(url)}" target="_blank" rel="noopener noreferrer">${anant.esc(f.file_name || f.file)}</a></li>` : "";
+		}).join("")}</ul>`]);
+	}
+	return `<dl class="anant-summary">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>`;
+};
+
 anant.approval_kind = (r) => KIND[r.kind] || { label: r.kind, color: "gray", method: null };
 
 anant.approval_detail = (r) => {

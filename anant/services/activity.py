@@ -59,7 +59,7 @@ def notify(users, subject: str, doc=None, doctype=None, name=None, message: str 
 
 	if isinstance(users, str):
 		users = [users]
-	users = sorted({u for u in users if u and u not in ("Guest", frappe.session.user)})
+	users = sorted({u for u in (users or []) if u and u not in ("Guest", frappe.session.user)})
 	if not users:
 		return
 	doctype = doc.doctype if doc else doctype

@@ -4,12 +4,30 @@
 frappe.ui.form.on("Task", {
 	refresh(frm) {
 		if (!window.anant) return;
-		if (frm.is_new()) return anant.task_form.new_notice(frm);
+		// Picking the Task Owner and collaborators takes the "Assign task users" duty.
+		const may_assign = anant.has_duty("ASSIGN") || frappe.session.user === "Administrator";
+		frm.set_df_property("anant_team", "read_only", may_assign ? 0 : 1);
+		if (frm.is_new()) return anant.task_form.new_notice(frm, may_assign);
 		anant.task_form.load(frm);
 	},
 });
 
 frappe.provide("anant.task_form");
+
+// ERPNext's Actions menu lists every workflow step the person's roles allow. Anant narrows that to
+// the steps that are theirs on this task (a task user cannot cancel someone else's task or approve
+// their own work). Only Task is affected; the server checks the same rules on save.
+if (frappe.workflow && !frappe.workflow.__anant_wrapped) {
+	const base = frappe.workflow.get_transitions;
+	frappe.workflow.get_transitions = function (doc) {
+		const all = base.apply(this, arguments);
+		if (!doc || doc.doctype !== "Task" || doc.__islocal || !window.anant) return all;
+		return Promise.all([all, anant.get("task.allowed_steps", { task: doc.name }).catch(() => null)]).then(
+			([list, allowed]) => (allowed ? (list || []).filter((t) => allowed.includes(t.action)) : list)
+		);
+	};
+	frappe.workflow.__anant_wrapped = true;
+}
 
 anant.task_form.load = (frm) => {
 	anant
@@ -32,12 +50,13 @@ anant.task_form.load = (frm) => {
 anant.task_form.reload = (frm) => frm.reload_doc();
 
 // A new task needs a Task Owner before it can be saved (copies from templates and imports are exempt).
-anant.task_form.new_notice = (frm) => {
+anant.task_form.new_notice = (frm, may_assign = true) => {
 	if (frm.__anant_section) frm.__anant_section.remove();
 	if (frm.doc.is_template) return;
-	frm.__anant_section = $(`<div class="anant-form-panel"><div class="anant-banner" role="status">${__(
-		"Set a Task Owner before saving: open the Users tab and add a row with role Owner. Anant needs an owner to track this task."
-	)}</div></div>`).prependTo(frm.layout.wrapper);
+	const text = may_assign
+		? __("Set a Task Owner before saving: open the Users tab and add a row with role Owner. Anant needs an owner to track this task.")
+		: __("You will be the Task Owner of this task. A project manager can add other people later.");
+	frm.__anant_section = $(`<div class="anant-form-panel"><div class="anant-banner" role="status">${text}</div></div>`).prependTo(frm.layout.wrapper);
 };
 
 anant.task_form.track = (frm, p) => {
@@ -47,7 +66,9 @@ anant.task_form.track = (frm, p) => {
 				[`<a href="/app/anant-safety-check/${p.stopped_by}">${p.stopped_by}</a>`]
 		  )}</div>`
 		: "";
-	const remarks = p.amendment_remarks
+	const remarks = p.feedback
+		? anant.ui.feedback(p.feedback)
+		: p.amendment_remarks
 		? `<div class="anant-callout is-amber"><div class="anant-callout-title">${__("Amendment Remarks")}</div><div>${anant.esc(p.amendment_remarks)}</div></div>`
 		: "";
 	const no_owner = !p.has_owner && p.stage === "Not started"
@@ -75,7 +96,7 @@ anant.task_form.menu = (frm, p) => {
 	const open = !["Done", "Cancelled"].includes(p.stage);
 
 	const f = p.features;
-	const can_act = p.is_member || p.can_decide || p.is_admin;
+	const can_act = p.is_member || p.can_decide || p.can_handover || p.is_admin;
 	if (can_act && open && !f.enable_collaboration && !f.enable_extensions && !f.enable_handover) {
 		frm.dashboard.set_headline(
 			__("Collaboration, Ask for more time, Hand over and Leave this task are switched off. An Anant administrator can turn them on in Anant Setup > Features or with the Setup Wizard."),
@@ -86,14 +107,14 @@ anant.task_form.menu = (frm, p) => {
 		// Request collaboration works for the team and for managers not on it. The other requests are the
 		// team's own, so a manager who is not on the team does not see them.
 		if (f.enable_collaboration)
-			frm.add_custom_button(__("Request collaboration"), () => anant.dialogs.ask_for_help(task, me && me.share).then(done), group);
+			frm.add_custom_button(__("Request collaboration"), () => { anant.dialogs.ask_for_help(task, me && me.share).then(done); }, group);
 		if (p.is_member && f.enable_extensions && !p.open_requests.extension)
-			frm.add_custom_button(__("Ask for more time"), () => anant.dialogs.ask_for_time(task, frm.doc.exp_end_date).then(done), group);
+			frm.add_custom_button(__("Ask for more time"), () => { anant.dialogs.ask_for_time(task, frm.doc.exp_end_date).then(done); }, group);
 		if (p.is_member && f.enable_handover && !p.open_requests.handover)
-			frm.add_custom_button(__("Leave this task"), () => anant.dialogs.leave(task, p.exit_checklist).then(done), group);
-		// Only a project manager hands a task over to someone else.
-		if (p.can_decide && f.enable_handover && !p.open_requests.handover)
-			frm.add_custom_button(__("Hand over task"), () => anant.dialogs.hand_over(task, p.team).then(done), group);
+			frm.add_custom_button(__("Leave this task"), () => { anant.dialogs.leave(task, p.exit_checklist).then(done); }, group);
+		// Only people with the "Nominate hand over" duty hand a task over to someone else.
+		if (p.can_handover && f.enable_handover && !p.open_requests.handover)
+			frm.add_custom_button(__("Hand over task"), () => { anant.dialogs.hand_over(task, p.team).then(done); }, group);
 	}
 
 	// The forward step as the main button, other steps under "Next step". ERPNext's own Actions
@@ -102,10 +123,10 @@ anant.task_form.menu = (frm, p) => {
 	const steps = p.transitions || [];
 	const forward = anant.ui.forward_step(steps);
 	const run = (t) => anant.dialogs.run_step(task, t).then(done);
-	if (forward) frm.add_custom_button(__(forward.action), () => run(forward)).addClass("btn-primary");
+	if (forward) frm.add_custom_button(__(forward.action), () => { run(forward); }).addClass("btn-primary");
 	steps
 		.filter((t) => t !== forward)
-		.forEach((t) => frm.add_custom_button(__(t.action), () => run(t), __("Next step")));
+		.forEach((t) => frm.add_custom_button(__(t.action), () => { run(t); }, __("Next step")));
 };
 
 anant.task_form.panel = (frm, p) => {
@@ -140,7 +161,6 @@ anant.task_form.panel = (frm, p) => {
 		const manager = manages(c.kind);
 		if (["Open", "Postponed"].includes(c.status) && c.can_record) btns.push(`<button class="btn btn-xs btn-primary" data-act="record" data-dt="${c.doctype}" data-name="${c.name}">${__("Record")}</button>`);
 		if (c.status === "Planned" && manager) btns.push(`<button class="btn btn-xs btn-default" data-act="remove" data-dt="${c.doctype}" data-name="${c.name}">${__("Remove")}</button>`);
-		if (["Planned", "Open"].includes(c.status) && manager) btns.push(`<button class="btn btn-xs btn-default" data-act="assign" data-dt="${c.doctype}" data-name="${c.name}">${__("Change person")}</button>`);
 		if (["Open", "Postponed"].includes(c.status) && manager) {
 			if (c.status === "Open") btns.push(`<button class="btn btn-xs btn-default" data-act="postpone" data-dt="${c.doctype}" data-name="${c.name}">${__("Postpone")}</button>`);
 			btns.push(`<button class="btn btn-xs btn-default" data-act="waive" data-dt="${c.doctype}" data-name="${c.name}">${__("Waive")}</button>`);

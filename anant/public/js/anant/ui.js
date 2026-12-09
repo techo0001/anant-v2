@@ -22,6 +22,8 @@ anant.DUTY = {
 	REPORTS: "View reports",
 	MANAGE_QUALITY: "Manage quality checks",
 	MANAGE_SAFETY: "Manage safety checks",
+	ASSIGN: "Assign task users",
+	HANDOVER: "Nominate hand over",
 };
 
 // Screens in sidebar order, with the duties that show them.
@@ -130,6 +132,18 @@ anant.ui.level_badge = (v) =>
 		? `<span class="anant-badge anant-badge-level" title="${anant.esc(v.levels.map((l) => `${l.level}. ${l.label}`).join("  ·  "))}">${__(
 				"Level {0} of {1}: {2}", [v.current_level, v.levels.length, anant.esc(v.current_label)])}</span>`
 		: "";
+// What a reviewer asked to change, for the task's own people (any review level).
+anant.ui.feedback = (fb) => {
+	if (!fb) return "";
+	const who = fb.level_label ? `${anant.esc(fb.by_name)} (${anant.esc(fb.level_label)})` : anant.esc(fb.by_name);
+	const title = fb.outcome === "Sent back" ? __("Sent back for changes by {0}", [who]) : __("{0} asked for changes", [who]);
+	const next = fb.open && fb.outcome === "Recommended changes"
+		? `<div class="small text-muted">${__("The review goes on to the next approver, who decides. You can start on the changes now.")}</div>` : "";
+	return `<div class="anant-callout is-amber" role="status"><div class="anant-callout-title">${title}
+		${fb.on ? `<span class="text-muted small"> · ${anant.ui.date(fb.on)}</span>` : ""}</div>
+		<div>${fb.notes ? anant.esc(fb.notes) : __("No notes were given.")}</div>${next}</div>`;
+};
+
 anant.ui.review_steps = (steps) =>
 	(steps || []).length
 		? `<ol class="anant-level-steps">${steps
@@ -153,8 +167,7 @@ anant.ui.blocked_badge = (blocked) => {
 // Printable certificate for a finished check (standard Print Format, so Print and PDF work as usual).
 anant.ui.certificate_url = (c) => {
 	const dt = c.doctype || (c.kind === "Safety" ? "Anant Safety Check" : "Anant Quality Check");
-	const format = dt === "Anant Safety Check" ? "Anant Safety Certificate" : "Anant Quality Certificate";
-	return `/printview?doctype=${encodeURIComponent(dt)}&name=${encodeURIComponent(c.name)}&format=${encodeURIComponent(format)}&trigger_print=1`;
+	return `/api/method/anant.api.task.check_certificate?doctype=${encodeURIComponent(dt)}&name=${encodeURIComponent(c.name)}`;
 };
 
 anant.ui.empty = (text, action_html = "") => `<div class="anant-empty">
@@ -251,7 +264,7 @@ anant.ui.task_actions = (t, opts = {}) => {
 	if (opts.help && open && anant.feature("enable_collaboration")) {
 		menu.push(`<li><a class="dropdown-item" href="#" data-help="${anant.esc(t.name)}" data-share="${t.my_share || 0}">${__("Request collaboration")}</a></li>`);
 	}
-	if (opts.handover && open && anant.feature("enable_handover")) {
+	if (opts.handover && open && anant.feature("enable_handover") && anant.has_duty("HANDOVER")) {
 		menu.push(`<li><a class="dropdown-item" href="#" data-handover="${anant.esc(t.name)}">${__("Hand over task")}</a></li>`);
 	}
 	if (menu.length) {

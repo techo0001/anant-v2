@@ -339,19 +339,21 @@ def reading_bounds(row) -> tuple[float | None, float | None]:
 
 
 def can_record(check, user: str | None = None) -> bool:
-	"""The assigned inspector, or the manager of this kind of check (never on their own task)."""
+	"""Anyone who carries out or manages this kind of check may record it (never on their own
+	task; the screens only list checks on projects the person may see)."""
 	user = user or frappe.session.user
 	if user == "Administrator":
 		return True
 	kind = kind_of(check.doctype)
-	if check.inspector == user and (has_duty(DUTY[kind], user) or can_manage(kind, user)):
-		return True
-	return has_duty(MANAGE_CHECK_DUTY[kind], user)
+	return has_duty(DUTY[kind], user) or has_duty(MANAGE_CHECK_DUTY[kind], user) or can_manage(kind, user)
 
 
 def _can_record(check):
 	if not can_record(check):
-		frappe.throw(_("Only the assigned person can record this check."), frappe.PermissionError)
+		kind = kind_of(check.doctype)
+		frappe.throw(
+			_("You need the duty '{0}' to record this check.").format(_(DUTY[kind])), frappe.PermissionError
+		)
 
 
 def save_readings(
@@ -364,6 +366,14 @@ def save_readings(
 	if check.status == "Postponed":
 		check.status = "Open"
 	not_on_own_task(task, "check")
+	from anant.services.duties import user_can_access_project
+
+	if frappe.session.user != "Administrator" and not user_can_access_project(
+		frappe.session.user, task.get("project"), task.get("company")
+	):
+		frappe.throw(_("You cannot see this task's project."), frappe.PermissionError)
+	if check.inspector != frappe.session.user:
+		check.inspector = frappe.session.user  # the person who records the check is its inspector
 	by_idx = {cint(r.get("idx")): r for r in readings or []}
 	for row in check.readings:
 		data = by_idx.get(row.idx)
@@ -676,8 +686,17 @@ def inspector_list(
 	if kind == "Safety":
 		fields += ["stop_work"]
 	open_checks = _visible_rows(user, doctype, filters=filters, fields=fields, order_by="due_date asc", limit=200)
+	own = set(
+		frappe.get_all(
+			"Anant Task Member",
+			filters={"parenttype": "Task", "parent": ["in", [r.task for r in open_checks] or [""]], "user": user},
+			pluck="parent",
+		)
+	)
+	allowed = can_record(frappe._dict(doctype=doctype), user)
 	for row in open_checks:
-		row.can_record = can_record(frappe._dict(doctype=doctype, inspector=row.inspector), user)
+		row.on_own_task = row.task in own and user != "Administrator"
+		row.can_record = allowed and not row.on_own_task
 	recent = _visible_rows(user, 
 		doctype,
 		filters={
