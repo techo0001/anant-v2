@@ -79,6 +79,16 @@ TASK_FIELDS = [
 		"no_copy": 1,
 	},
 	{
+		"fieldname": "anant_review_via",
+		"label": "Review levels passed",
+		"fieldtype": "Data",
+		"insert_after": "anant_review_round",
+		"read_only": 1,
+		"hidden": 1,
+		"no_copy": 1,
+		"description": "Levels the open review round has passed, for example 1. Workflow conditions can read doc.anant_review_via.",
+	},
+	{
 		"fieldname": "anant_rework_count",
 		"label": "Rework count",
 		"fieldtype": "Int",
@@ -143,7 +153,17 @@ QUALITY_ACTION_FIELDS = [
 	},
 ]
 
-CUSTOM_FIELDS = {"Task": TASK_FIELDS, "Quality Action": QUALITY_ACTION_FIELDS}
+PROJECT_FIELDS = [
+	{
+		"fieldname": "anant_skip_early_review",
+		"label": "Final approver only (skip earlier review levels)",
+		"fieldtype": "Check",
+		"insert_after": "is_active",
+		"description": "Anant: tasks of this project go straight to the final review level of the task workflow.",
+	},
+]
+
+CUSTOM_FIELDS = {"Task": TASK_FIELDS, "Quality Action": QUALITY_ACTION_FIELDS, "Project": PROJECT_FIELDS}
 
 # Roles that may create and edit Quality Actions, shipped as Custom DocPerm rows.
 QUALITY_ACTION_ROLES = (ROLE_QUALITY, ROLE_SAFETY, ROLE_QUALITY_MGR, ROLE_SAFETY_MGR, ERP_QUALITY_MGR, ERP_SAFETY_MGR)

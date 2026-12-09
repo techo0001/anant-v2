@@ -17,7 +17,7 @@ from anant.constants import (
 	STAGE_IN_REVIEW,
 	STAGE_NOT_STARTED,
 )
-from anant.services import activity, checks, reviews, team, workflows
+from anant.services import activity, checks, levels, reviews, team, workflows
 from anant.services.common import deciders_for, full_name
 from anant.services.settings import company_settings, get_settings
 
@@ -208,6 +208,7 @@ def on_update(doc, method=None):
 		reviews.on_leave_review_state(doc, doc.anant_stage)
 	if opens_review and not was_review:
 		reviews.on_enter_review_state(doc)
+	levels.on_state_change(doc, before, old_row, row, wf_map)
 	if row and row.checks_must_pass:
 		checks.on_enter_checks_state(doc)
 	elif (

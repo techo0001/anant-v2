@@ -124,6 +124,22 @@ anant.ui.bind_delegation = ($el, refresh) =>
 		);
 	});
 
+// Review levels: where a round is in the chain, and what each level did.
+anant.ui.level_badge = (v) =>
+	v && v.multi_level && v.current_level
+		? `<span class="anant-badge anant-badge-level" title="${anant.esc(v.levels.map((l) => `${l.level}. ${l.label}`).join("  ·  "))}">${__(
+				"Level {0} of {1}: {2}", [v.current_level, v.levels.length, anant.esc(v.current_label)])}</span>`
+		: "";
+anant.ui.review_steps = (steps) =>
+	(steps || []).length
+		? `<ol class="anant-level-steps">${steps
+				.map((s) => `<li><span class="anant-level-name">${anant.esc(s.level_label || "")}</span>
+				<span class="indicator-pill ${{ "Recommended approval": "blue", "Approved": "green", "Recommended changes": "orange", "Sent back": "orange", "Skipped": "gray" }[s.outcome] || "gray"}">${__(s.outcome)}</span>
+				${s.outcome === "Skipped" ? "" : `<span class="anant-item-meta">${anant.esc(s.by_name || "")}${s.acting_for_name ? " " + __("(acting for {0})", [anant.esc(s.acting_for_name)]) : ""} · ${anant.ui.ago(s.on)}</span>`}
+				${s.notes ? `<div class="anant-quote">${anant.esc(s.notes)}</div>` : ""}</li>`)
+				.join("")}</ol>`
+		: "";
+
 anant.ui.rework_badge = (n) =>
 	Number(n) > 0 ? `<span class="anant-badge anant-badge-rework" title="${__("Times sent back for amendment")}">${__("Rework {0}", [cint(n)])}</span>` : "";
 

@@ -99,6 +99,19 @@ anant.dialogs.request_amendment = (task, action) =>
 	);
 
 // Run one workflow step from any screen: the right dialog for steps that need words.
+// A workflow step at a review level (for example Recommend Approval, or Request Amendment).
+// Steps that send work back need the reason; the others take optional notes.
+anant.dialogs.level_action = (round_name, step) =>
+	anant.dialogs._run(
+		__(step.action),
+		[{ fieldtype: "Small Text", fieldname: "notes", reqd: step.needs_reason ? 1 : 0,
+			label: step.needs_reason ? __("Reason for amendment") : __("Notes for the next level") }],
+		__(step.action),
+		"task.review_action",
+		(v) => ({ round_name, action: step.action, notes: v.notes }),
+		{ done: __("{0}: done", [__(step.action)]) }
+	);
+
 anant.dialogs.run_step = (task, step) => {
 	if (step.needs_reason) return anant.dialogs.request_amendment(task, step.action);
 	if (step.open_review) return anant.dialogs.submit_for_review(task, step.action);

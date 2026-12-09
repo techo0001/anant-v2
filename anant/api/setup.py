@@ -120,6 +120,9 @@ def workflow_preview(workflow: str, company: str | None = None):
 				"stage",
 				"start_timer",
 				"open_review",
+				"review_level",
+				"level_label",
+				"final_level",
 				"checks_must_pass",
 				"freeze_points",
 				"notify_manager",
@@ -127,11 +130,15 @@ def workflow_preview(workflow: str, company: str | None = None):
 		}
 		for r in rows
 	]
+	from anant.services import levels
+
+	clean = levels.detect(workflow, clean)
 	probe = frappe.new_doc("Anant Workflow Map")
 	probe.workflow = workflow
 	for r in clean:
 		probe.append("states", r)
 	return {
+		"levels": levels.describe(probe),
 		"workflow": workflow,
 		"is_active": wf.is_active,
 		"status": status,

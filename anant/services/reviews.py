@@ -121,6 +121,10 @@ def on_enter_review_state(task):
 	task.anant_review_round = round_no
 	activity.log(task, "Review", _("Review round {0} opened").format(round_no), reference=rnd)
 	exclude = team_users(task)
+	from anant.services import levels
+
+	if levels.is_multi(workflows.get_map(task.get("company"))):
+		return rnd  # the levels module tells the people at the first level
 	reviewers = people_with_duty_on(task, DUTY_REVIEW, exclude)
 	from anant.services.team import share_read
 
@@ -145,6 +149,17 @@ def validate_stage_move(task, old_stage: str, new_stage: str, old_row):
 		return
 	if frappe.flags.get("anant_decision_in_progress"):
 		return
+	from anant.services import levels
+
+	wf_map = workflows.get_map(task.get("company"))
+	if (
+		old_row is not None
+		and cint(old_row.get("review_level"))
+		and levels.is_multi(wf_map)
+		and not levels.is_final(old_row, wf_map)
+		and new_stage == STAGE_CHANGES
+	):
+		return  # a reviewer at an earlier level may send work back when the workflow lets them
 	if not has_duty(DUTY_DECIDE):
 		frappe.throw(_("Only a project manager can decide on a submitted task."), frappe.PermissionError)
 	not_on_own_task(task, "decide on")
@@ -181,6 +196,20 @@ def recommend(round_name: str, recommendation: str, notes: str | None = None):
 	check_delegation(task, DUTY_REVIEW, DUTY_DECIDE)
 	if recommendation == "Changes needed" and not (notes or "").strip():
 		frappe.throw(_("Say what needs to change."))
+	from anant.services import levels
+
+	wf_map = workflows.get_map(task.get("company"))
+	row = levels.level_row(task, wf_map)
+	if row is not None and levels.is_multi(wf_map) and not levels.is_final(row, wf_map):
+		# an earlier level: the recommendation is the workflow step that passes the task on
+		steps = levels.actions_for(task, wf_map)
+		want_reason = recommendation == "Changes needed"
+		step = next(
+			(t for t in steps if t["stage"] == STAGE_IN_REVIEW and bool(t.get("needs_reason")) == want_reason),
+			None,
+		) or next((t for t in steps if t["stage"] == STAGE_IN_REVIEW), None)
+		if step:
+			return levels.act(round_name, step["action"], notes)
 	rnd.reviewer = frappe.session.user
 	rnd.recommendation = recommendation
 	rnd.reviewer_notes = notes
@@ -212,6 +241,15 @@ def decide(round_name: str, decision: str, notes: str | None = None):
 	task = frappe.get_doc("Task", rnd.task)
 	require_access(task)
 	not_on_own_task(task, "decide on")
+	from anant.services import levels
+
+	wf_map = workflows.get_map(task.get("company"))
+	row = levels.level_row(task, wf_map)
+	if row is not None and levels.is_multi(wf_map) and not levels.is_final(row, wf_map):
+		frappe.throw(
+			_("This task is at {0}. The final decision comes after that level.").format(levels.label_of(row)),
+			title=_("Not at the final level yet"),
+		)
 	boss = check_delegation(task, DUTY_DECIDE)
 	me = frappe.session.user
 	if boss and rnd.reviewer == boss:
@@ -297,6 +335,8 @@ def _apply(task, action):
 
 def queue(user: str | None = None) -> list[dict]:
 	"""Open rounds the user can act on: not their own tasks, and projects they may see."""
+	from anant.services import levels
+
 	user = user or frappe.session.user
 	rounds = frappe.get_all(
 		"Anant Review Round",
@@ -340,6 +380,10 @@ def queue(user: str | None = None) -> list[dict]:
 		r.acting_for_name = full_name(boss)
 		r.submitted_by_name = full_name(r.submitted_by)
 		r.reviewer_name = full_name(r.reviewer)
+		task_doc = frappe.get_doc("Task", r.task)
+		wf_map = workflows.get_map(r.company)
+		r.update(levels.round_view(frappe.get_doc("Anant Review Round", r.name), task_doc, wf_map,
+			levels.actions_for(task_doc, wf_map) if levels.is_multi(wf_map) else []))
 		r.earlier = frappe.get_all(
 			"Anant Review Round",
 			filters={"task": r.task, "round_no": ["<", r.round_no]},

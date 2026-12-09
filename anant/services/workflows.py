@@ -240,6 +240,13 @@ def suggested_rows(workflow: str) -> list[dict]:
 	return rows
 
 
+def suggested_rows_with_levels(workflow: str) -> list[dict]:
+	"""Suggested rows with the review levels numbered (for setup screens)."""
+	from anant.services import levels
+
+	return levels.detect(workflow, suggested_rows(workflow))
+
+
 def check_map(wf_map) -> list[str]:
 	"""Problems with a map, in plain words. An empty list means it can be used."""
 	problems = []
@@ -327,36 +334,12 @@ def working_copy(workflow: str) -> str:
 	- A state that loses every way out keeps its old steps out (without conditions) for tasks
 	  already in it, and no step leads into it any more. Every state is kept, so no task is left
 	  in a state the copy does not know.
+	- Anant v1 review conditions are rewritten for review levels (see translate_v1_condition).
 	"""
 	src = frappe.get_doc("Workflow", workflow)
 	if src.document_type != "Task":
 		frappe.throw(_("Workflow {0} is not for Tasks.").format(workflow))
-	transitions = []
-	for t in src.transitions:
-		row = t.as_dict()
-		if condition_problem(t.condition):
-			if t.condition.strip().lower().startswith("not"):
-				row["condition"] = None
-			else:
-				continue
-		transitions.append(row)
-	# States that only the dropped steps led out of: tasks already there keep a way out (the old
-	# steps without their conditions), but no step leads into them any more.
-	had_exit = {t.state for t in src.transitions}
-	dead = had_exit - {t["state"] for t in transitions}
-	transitions = [t for t in transitions if t["next_state"] not in dead]
-	for t in src.transitions:
-		if t.state in dead and t.next_state not in dead:
-			row = t.as_dict()
-			row["condition"] = None
-			transitions.append(row)
-	seen = set()
-	unique = []
-	for t in transitions:
-		key = (t["state"], t["action"], t["allowed"], t.get("condition") or "")
-		if key not in seen:
-			seen.add(key)
-			unique.append(t)
+	unique = copied_transitions(src)
 	name = f"{workflow} (working copy)"
 	n = 2
 	while frappe.db.exists("Workflow", name):
@@ -391,6 +374,107 @@ def working_copy(workflow: str) -> str:
 	return copy.name
 
 
+# Anant v1 kept its two-level review (project engineer, then project manager) in its own records
+# and read them in workflow conditions. Anant v2 keeps the levels itself, so those conditions are
+# rewritten: the state already says which level the task is at, and doc.anant_review_via says
+# whether the open round came through an earlier level.
+_DROP = object()
+_V1_ROUND = "Anant Task Review Round"
+_V1_ROUTE = "custom_anant_pe_review_enabled"
+
+
+def translate_v1_condition(condition: str | None):
+	"""The v2 form of a v1 review condition: a new condition (None for none), _DROP to leave the
+	step out, or the condition unchanged when it is not a v1 review condition."""
+	cond = (condition or "").strip()
+	if not cond:
+		return condition
+	negated = cond.lower().startswith("not")
+	if _V1_ROUND in cond:
+		if "Pending PM Decision" in cond:
+			return "not doc.anant_review_via" if negated else "doc.anant_review_via"
+		if "Pending PE Review" in cond or "Pending PE Dispatch" in cond:
+			return None
+		return condition
+	if _V1_ROUTE in cond:
+		# routing into the engineer review: always go to the first level; projects that want the
+		# final approver only tick "Final approver only" on the Project
+		return _DROP if negated else None
+	return condition
+
+
+def copied_transitions(src) -> list[dict]:
+	"""The steps a working copy of `src` gets (see working_copy)."""
+	transitions = []
+	has_v1 = any(_V1_ROUND in (t.condition or "") for t in src.transitions)
+	for t in src.transitions:
+		row = t.as_dict()
+		if has_v1:
+			new = translate_v1_condition(t.condition)
+			if new is _DROP:
+				continue
+			if new != t.condition:
+				row["condition"] = new
+				transitions.append(row)
+				continue
+		if condition_problem(t.condition):
+			if t.condition.strip().lower().startswith("not"):
+				row["condition"] = None
+			else:
+				continue
+		transitions.append(row)
+	# States that only the dropped steps led out of: tasks already there keep a way out (the old
+	# steps without their conditions), but no step leads into them any more.
+	had_exit = {t.state for t in src.transitions}
+	dead = had_exit - {t["state"] for t in transitions}
+	transitions = [t for t in transitions if t["next_state"] not in dead]
+	for t in src.transitions:
+		if t.state in dead and t.next_state not in dead:
+			row = t.as_dict()
+			row["condition"] = None
+			transitions.append(row)
+	seen = set()
+	unique = []
+	for t in transitions:
+		key = (t["state"], t["action"], t["allowed"], t.get("condition") or "")
+		if key not in seen:
+			seen.add(key)
+			unique.append(t)
+	return unique
+
+
+def repair_v1_copy() -> str | None:
+	"""If the task workflow in use is a working copy made before Anant kept review levels, and its
+	original has v1 review conditions, make a new working copy that keeps the review levels, carry
+	the stage map over and use it. Returns the new workflow's name, or None when nothing changed."""
+	active = active_workflow()
+	if not active or not active.endswith(")") or " (working copy" not in active:
+		return None
+	original = active.rsplit(" (working copy", 1)[0]
+	if not frappe.db.exists("Workflow", original):
+		return None
+	src = frappe.get_doc("Workflow", original)
+	if not any(_V1_ROUND in (t.condition or "") for t in src.transitions):
+		return None
+	sig = lambda rows: sorted(  # noqa: E731
+		f"{t['state']}|{t['action']}|{t['next_state']}|{t['allowed']}|{t.get('condition') or ''}" for t in rows
+	)
+	current = [t.as_dict() for t in frappe.get_doc("Workflow", active).transitions]
+	if sig(current) == sig(copied_transitions(src)):
+		return None
+	new = working_copy(original)
+	maps = frappe.get_all("Anant Workflow Map", filters={"workflow": active}, fields=["name", "company", "status"])
+	for m in maps:
+		rows = [r.as_dict() for r in frappe.get_doc("Anant Workflow Map", m.name).states]
+		for r in rows:
+			r["review_level"] = 0  # number the levels again for the copy
+		save_map(new, rows, m.company, activate=m.status == "Active" and not m.company)
+	if not maps:
+		save_map(new, suggested_rows(new), None, activate=True)
+	set_workflow_active(new)
+	return new
+
+
 def save_map(workflow: str, rows: list[dict], company: str | None = None, activate: bool = False):
 	"""Create or update the map for (workflow, company). Returns (map, problems)."""
 	name = frappe.db.get_value(
@@ -401,6 +485,9 @@ def save_map(workflow: str, rows: list[dict], company: str | None = None, activa
 	wf_map.company = company
 	wf_map.flags.all_companies = not company
 	wf_map.set("states", [])
+	from anant.services import levels
+
+	rows = levels.detect(workflow, [dict(r) for r in rows])
 	for r in rows:
 		wf_map.append(
 			"states",
@@ -411,6 +498,9 @@ def save_map(workflow: str, rows: list[dict], company: str | None = None, activa
 					"stage",
 					"start_timer",
 					"open_review",
+					"review_level",
+					"level_label",
+					"final_level",
 					"checks_must_pass",
 					"freeze_points",
 					"notify_manager",
@@ -429,6 +519,9 @@ def save_map(workflow: str, rows: list[dict], company: str | None = None, activa
 	if activate and not problems:
 		set_workflow_active(workflow)
 	if wf_map.status == "Active":
+		from anant.services import levels as review_levels
+
+		review_levels.ensure_review_duty(wf_map)
 		from anant.services import backfill
 
 		backfill.enqueue(force=True)  # existing tasks take their stage from the new map
@@ -493,9 +586,11 @@ def needs_reason(action: str | None, stage: str | None) -> bool:
 	return stage == STAGE_CHANGES or bool(_REASON_WORDS.search((action or "").lower()))
 
 
-def _with_reason(steps: list[dict]) -> list[dict]:
+def _with_reason(steps: list[dict], current_stage: str | None = None) -> list[dict]:
+	"""Mark the steps that need a reason. A task already in Changes needed has its reason, so
+	steps out of it (passing the amendment on, or going back to work) need none."""
 	for t in steps:
-		t["needs_reason"] = needs_reason(t.get("action"), t.get("stage"))
+		t["needs_reason"] = current_stage != STAGE_CHANGES and needs_reason(t.get("action"), t.get("stage"))
 	return steps
 
 
@@ -527,7 +622,7 @@ def no_workflow_steps(stage: str | None, member: bool, decider: bool) -> list[di
 				"checks_must_pass": False,
 			}
 		)
-	return _with_reason(out)
+	return _with_reason(out, stage)
 
 
 def no_workflow_step(task, action: str) -> dict:
@@ -575,7 +670,7 @@ def transitions_for(task) -> list[dict]:
 				"checks_must_pass": bool(row and row.checks_must_pass),
 			}
 		)
-	return _with_reason(out)
+	return _with_reason(out, task.get("anant_stage"))
 
 
 def transitions_for_many(tasks, user: str | None = None) -> dict[str, list[dict]]:
@@ -671,7 +766,7 @@ def transitions_for_many(tasks, user: str | None = None) -> dict[str, list[dict]
 					"checks_must_pass": bool(row and row.checks_must_pass),
 				}
 			)
-		_with_reason(out[t.name])
+		_with_reason(out[t.name], t.get("anant_stage"))
 	return out
 
 

@@ -16,6 +16,7 @@ from anant.constants import (
 	DUTY_SAFETY,
 	DUTY_SETUP,
 	MANAGE_CHECK_DUTY,
+	STAGE_CANCELLED,
 )
 from anant.services import checks, requests, reviews, workflows
 from anant.services.common import full_name, get_task
@@ -51,10 +52,22 @@ def panel(task: str):
 		],
 		order_by="round_no desc",
 	)
+	from anant.services import levels
+
+	wf_map = workflows.get_map(doc.company)
+	review_level = None
 	for r in rounds:
 		r.submitted_by_name = full_name(r.submitted_by)
 		r.reviewer_name = full_name(r.reviewer)
 		r.decided_by_name = full_name(r.decided_by)
+		rnd = frappe.get_doc("Anant Review Round", r.name)
+		is_open = r.status in reviews.OPEN
+		view = levels.round_view(
+			rnd, doc, wf_map, levels.actions_for(doc, wf_map) if is_open and levels.is_multi(wf_map) else []
+		)
+		r.steps = view["steps"]
+		if is_open:
+			review_level = view
 	check_rows = []
 	for kind, doctype in CHECK_DOCTYPES.items():
 		for c in frappe.get_all(
@@ -138,6 +151,7 @@ def panel(task: str):
 		"is_member": is_member(doc, me),
 		"is_owner": task_owner(doc) == me,
 		"rounds": rounds,
+		"review_level": review_level,
 		"checks": check_rows,
 		"stopped_by": checks.stopping_check(doc.name),
 		"open_requests": open_requests,
@@ -192,7 +206,21 @@ def move(task: str, action: str, notes: str | None = None):
 		step = next((t for t in workflows.transitions_for(doc) if t["action"] == action), None)
 	else:
 		step = workflows.no_workflow_step(doc, action)
-	sends_back = bool(step and step.get("needs_reason")) or workflows.needs_reason(action, None)
+	from anant.services import levels
+
+	wf_map = workflows.get_map(doc.company)
+	rnd = reviews.open_round(doc.name)
+	if (
+		rnd
+		and step
+		and step["stage"] != STAGE_CANCELLED
+		and levels.is_multi(wf_map)
+		and levels.level_row(doc, wf_map) is not None
+	):
+		# at a review level: the step is kept on the review round, with its reason
+		levels.act(rnd, action, notes)
+		return {"stage": frappe.db.get_value("Task", doc.name, "anant_stage")}
+	sends_back = bool(step.get("needs_reason")) if step else workflows.needs_reason(action, None)
 	if sends_back and not (notes or "").strip():
 		frappe.throw(_("Please enter the reason for amendment."), title=_("Reason for amendment needed"))
 	frappe.flags.anant_submission_notes = None if sends_back else (notes or None)
@@ -216,12 +244,23 @@ def move(task: str, action: str, notes: str | None = None):
 def review_queue():
 	from anant.services.duties import require_duty
 
+	from anant.services import levels
+
 	require_duty(DUTY_REVIEW, DUTY_DECIDE)
 	return {
 		"rounds": reviews.queue(),
+		"waiting_steps": levels.waiting_steps(),
 		"can_decide": has_duty(DUTY_DECIDE),
 		"can_recommend": has_duty(DUTY_REVIEW),
 	}
+
+
+@frappe.whitelist(methods=["POST"])
+def review_action(round_name: str, action: str, notes: str | None = None):
+	"""Take a workflow step at the task's current review level (multi-level review chains)."""
+	from anant.services import levels
+
+	return levels.act(round_name, action, notes).as_dict()
 
 
 @frappe.whitelist(methods=["POST"])

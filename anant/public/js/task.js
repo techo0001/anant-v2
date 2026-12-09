@@ -56,7 +56,7 @@ anant.task_form.track = (frm, p) => {
 	const html = `<div class="anant-form-panel">${stopped}${no_owner}
 		<div class="anant-form-bar"><div>${anant.ui.pill(p.stage)}
 		${p.workflow_state ? `<span class="text-muted small"> ${anant.esc(p.workflow_state)}</span>` : ""}
-		${anant.ui.rework_badge(p.rework_count)} ${anant.ui.blocked_badge(p.blocked_by)}</div>
+		${anant.ui.level_badge(p.review_level)} ${anant.ui.rework_badge(p.rework_count)} ${anant.ui.blocked_badge(p.blocked_by)}</div>
 		<button class="btn btn-xs btn-default" data-anant-drawer>${__("Quick view")}</button></div>
 		${anant.ui.track(p.stage)}${remarks}</div>`;
 	frm.dashboard.clear_headline && frm.dashboard.clear_headline();
@@ -124,10 +124,12 @@ anant.task_form.panel = (frm, p) => {
 					<span class="indicator-pill ${r.status === "Approved" ? "green" : r.status === "Sent back" ? "orange" : "purple"}">${__(r.status)}</span></div>
 				<div class="anant-item-meta">${__("Submitted by {0}", [anant.esc(r.submitted_by_name)])} ${anant.ui.ago(r.submitted_on)}</div>
 				${r.submission_notes ? `<div class="anant-quote">${anant.esc(r.submission_notes)}</div>` : ""}
+				${anant.ui.review_steps(r.steps)}
+				${(r.steps || []).length ? "" : `
 				${r.recommendation ? `<div class="anant-item-meta">${__("{0} recommended: {1}", [anant.esc(r.reviewer_name), __(r.recommendation)])}</div>` : ""}
 				${r.reviewer_notes ? `<div class="anant-quote">${anant.esc(r.reviewer_notes)}</div>` : ""}
 				${r.decision ? `<div class="anant-item-meta">${__("{0} decided: {1}", [anant.esc(r.decided_by_name), __(r.decision)])}</div>` : ""}
-				${r.decision_notes ? `<div class="anant-quote">${anant.esc(r.decision_notes)}</div>` : ""}
+				${r.decision_notes ? `<div class="anant-quote">${anant.esc(r.decision_notes)}</div>` : ""}`}
 			</div></div>`
 				)
 				.join("")
