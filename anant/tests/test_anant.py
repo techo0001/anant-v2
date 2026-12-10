@@ -1877,3 +1877,177 @@ class TestAuditStateMachine(AnantTestCase):
 		)
 		task.reload()
 		self.assertNotIn(u("helper"), [r.user for r in task.anant_team])
+
+
+class TestAuditPackaging(AnantTestCase):
+	"""Batch 3 of the audit: packaging and scheduled jobs."""
+
+	def test_role_profiles_made_in_code(self):
+		import anant.hooks
+
+		self.assertFalse(getattr(anant.hooks, "fixtures", None))
+		for name in ("Anant Quality Manager", "Anant Safety Manager", "Anant Administrator"):
+			self.assertTrue(frappe.db.exists("Role Profile", name))
+
+	def test_activity_indexes(self):
+		for name in ("anant_activity_type_reference_doctype_reference_name", "anant_activity_type_user_on"):
+			self.assertTrue(frappe.db.has_index("tabAnant Activity", name))
+
+	def test_breach_job_skips_deleted_tasks(self):
+		from frappe.utils import add_to_date, now_datetime
+
+		from anant.services import sla
+
+		task = self.make_task()
+		task = self.act("owner", task, "Start")
+		task = self.act("owner", task, "Submit for Review")
+		rnd = reviews.open_round(task.name)
+		frappe.db.set_value("Anant Review Round", rnd, "submitted_on", add_to_date(now_datetime(), days=-10))
+		frappe.db.delete("Task", task.name)  # an orphan left behind by a direct delete
+		sla.check_breaches()  # must not fail
+		self.assertFalse(
+			frappe.db.exists("Anant Activity", {"activity_type": "Escalation", "reference_name": rnd})
+		)
+
+	def test_queue_is_empty_without_a_review_duty(self):
+		frappe.set_user(u("owner"))
+		self.assertEqual(reviews.queue(), [])
+
+
+CUSTOM_WF = "Anant Test Custom Flow"
+CLIENT_ROLE, DIRECTOR_ROLE = "Anant Test Client", "Anant Test Director"
+
+
+class TestCustomWorkflows(AnantTestCase):
+	"""A customer's own workflow: custom reviewer and approver roles without Task write, an
+	"Approved" state before Completed, and unusual button names."""
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		frappe.set_user("Administrator")
+		for role in (CLIENT_ROLE, DIRECTOR_ROLE):
+			if not frappe.db.exists("Role", role):
+				frappe.get_doc({"doctype": "Role", "role_name": role, "desk_access": 1}).insert()
+		for email, role in (("anant.client@example.com", CLIENT_ROLE), ("anant.director@example.com", DIRECTOR_ROLE)):
+			if not frappe.db.exists("User", email):
+				user = frappe.get_doc(
+					{"doctype": "User", "email": email, "first_name": email.split("@")[0].split(".")[1].title(),
+					 "send_welcome_email": 0, "user_type": "System User"}
+				).insert()
+				user.add_roles(role)
+		states = ["To Do", "Working", "Client Review", "Director Review", "Approved", "Changes Needed", "Completed", "Cancelled"]
+		for s in states:
+			if not frappe.db.exists("Workflow State", s):
+				frappe.get_doc({"doctype": "Workflow State", "workflow_state_name": s}).insert()
+		actions = ("Start", "Submit for Review", "Looks Good", "Request Revision", "Approve", "Needs Work",
+			"Complete Task", "Resubmit", "Start Over")
+		for a in actions:
+			if not frappe.db.exists("Workflow Action Master", a):
+				frappe.get_doc({"doctype": "Workflow Action Master", "workflow_action_name": a}).insert()
+		if not frappe.db.exists("Workflow", CUSTOM_WF):
+			tm = "Anant Team Member"
+
+			def t(state, action, nxt, allowed, self_ok=1):
+				return {"state": state, "action": action, "next_state": nxt, "allowed": allowed, "allow_self_approval": self_ok}
+
+			frappe.get_doc(
+				{
+					"doctype": "Workflow",
+					"workflow_name": CUSTOM_WF,
+					"document_type": "Task",
+					"is_active": 0,
+					"workflow_state_field": "workflow_state",
+					"send_email_alert": 0,
+					"states": [{"state": s, "doc_status": "0", "allow_edit": tm} for s in states],
+					"transitions": [
+						t("To Do", "Start", "Working", tm),
+						t("Working", "Submit for Review", "Client Review", tm),
+						t("Working", "Start Over", "To Do", tm, 0),
+						t("Client Review", "Looks Good", "Director Review", CLIENT_ROLE),
+						t("Client Review", "Request Revision", "Director Review", CLIENT_ROLE),
+						t("Director Review", "Approve", "Approved", DIRECTOR_ROLE),
+						t("Director Review", "Needs Work", "Changes Needed", DIRECTOR_ROLE),
+						t("Approved", "Complete Task", "Completed", tm),
+						t("Changes Needed", "Resubmit", "Client Review", tm),
+					],
+				}
+			).insert()
+
+	@classmethod
+	def tearDownClass(cls):
+		frappe.set_user("Administrator")
+		settings = frappe.get_doc("Anant Settings")
+		settings.set("duties", [r for r in settings.duties if r.role not in (CLIENT_ROLE, DIRECTOR_ROLE)])
+		settings.save()
+		frappe.db.delete("Anant Workflow Map", {"workflow": CUSTOM_WF})
+		super().tearDownClass()
+
+	def rows(self):
+		rows = workflows.suggested_rows(CUSTOM_WF)
+		for r in rows:
+			if r["workflow_state"] == "Approved":
+				r["stage"] = "In progress"
+			if r["workflow_state"] in ("Client Review", "Director Review"):
+				r["stage"], r["open_review"] = "In review", 1
+		return rows
+
+	def setUp(self):
+		frappe.set_user("Administrator")
+		self.wf_map, problems = workflows.save_map(CUSTOM_WF, self.rows(), None, activate=True)
+		self.assertFalse(problems, problems)
+		frappe.clear_cache()
+
+	def tearDown(self):
+		super().tearDown()
+		workflows.save_map(WF, workflows.suggested_rows(WF), None, activate=True)
+		frappe.local.anant_changes_actions = None
+		frappe.clear_cache()
+
+	def test_map_accepts_approved_state_and_gives_duties(self):
+		from anant.services.duties import get_duty_roles
+
+		held = get_duty_roles()
+		self.assertIn(DIRECTOR_ROLE, held[DUTY_DECIDE])
+		self.assertIn(CLIENT_ROLE, held["Review submitted work"])
+		self.assertIn("Approved", workflows.gated_states(frappe.get_doc("Workflow", CUSTOM_WF), self.wf_map))
+		warnings = workflows.check_map_warnings(self.wf_map)
+		self.assertTrue(any("Start Over" in w for w in warnings))
+		# "Approved" with a step on to "Completed" is suggested as In progress, not Done
+		suggested = {r["workflow_state"]: r["stage"] for r in workflows.suggested_rows(CUSTOM_WF)}
+		self.assertEqual(suggested["Approved"], "In progress")
+		self.assertEqual(suggested["Completed"], "Done")
+
+	def test_custom_roles_without_task_write_take_their_steps(self):
+		from anant.api.task import move
+
+		task = self.make_task()
+		task = self.act("owner", task, "Start")
+		task = self.act("owner", task, "Submit for Review")
+		self.assertEqual(workflows.task_state(task), "Client Review")
+		frappe.set_user("anant.client@example.com")
+		self.assertFalse(frappe.has_permission("Task", "write", task.name))
+		move(task.name, "Looks Good", "Fine by us")
+		frappe.set_user("anant.director@example.com")
+		move(task.name, "Approve", "Go ahead")
+		frappe.set_user("Administrator")
+		task.reload()
+		self.assertEqual(workflows.task_state(task), "Approved")
+		# the owner closes the approved task
+		frappe.set_user(u("owner"))
+		move(task.name, "Complete Task")
+		frappe.set_user("Administrator")
+		task.reload()
+		self.assertEqual(task.anant_stage, "Done")
+
+	def test_unusual_button_names_ask_for_a_reason(self):
+		self.assertTrue(workflows.needs_reason("Request Revision", None))
+		self.assertFalse(workflows.needs_reason("Needs Work", None))
+		workflows.save_map(CUSTOM_WF, self.rows(), None, activate=True, changes_actions="Needs Work")
+		self.assertTrue(workflows.needs_reason("Needs Work", None))
+
+	def test_saving_again_clears_needs_review(self):
+		frappe.db.set_value("Anant Workflow Map", self.wf_map.name, "status", "Needs review")
+		wf_map, problems = workflows.save_map(CUSTOM_WF, self.rows(), None)
+		self.assertFalse(problems)
+		self.assertEqual(wf_map.status, "Active")

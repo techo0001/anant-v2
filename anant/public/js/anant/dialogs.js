@@ -386,12 +386,12 @@ anant.dialogs.decide_request = (r) =>
 		const url = anant.ui.safe_url(r.evidence);
 		if (url) rows.push([__("Evidence"), `<a href="${anant.esc(url)}" target="_blank" rel="noopener noreferrer">${__("Open evidence")}</a>`]);
 		const d = new frappe.ui.Dialog({
-			title: __("{0}: your decision", [kind.label]),
+			title: __("{0}: your decision", [anant.esc(kind.label)]),
 			size: "large",
 			fields: [
 				{ fieldtype: "HTML", fieldname: "summary" },
 				...(r.needs_new_owner ? [{ fieldtype: "Link", fieldname: "to_user", label: __("New owner"), options: "User",
-					description: __("{0} owns this task. Pick who owns it next before you approve.", [r.from_name || ""]),
+					description: __("{0} owns this task. Pick who owns it next before you approve.", [anant.esc(r.from_name || "")]),
 					get_query: () => ({ filters: { enabled: 1, user_type: "System User" } }) }] : []),
 				{ fieldtype: "Small Text", fieldname: "notes", label: __("Notes"), description: __("Needed when you reject.") },
 			],
@@ -429,7 +429,7 @@ anant.dialogs.fixes = (quality_action) =>
 			new Promise((resolve) => {
 				const open = qa.rows.filter((r) => r.status !== "Completed");
 				const d = new frappe.ui.Dialog({
-					title: __("Fixes for {0}", [qa.name]),
+					title: __("Fixes for {0}", [anant.esc(qa.name)]),
 					size: "large",
 					fields: [{ fieldtype: "HTML", fieldname: "rows" }],
 				});
@@ -483,7 +483,7 @@ anant.dialogs.record_check = (doctype, name) =>
 			new Promise((resolve) => {
 				const safety = doctype === "Anant Safety Check";
 				const d = new frappe.ui.Dialog({
-					title: `${check.template} · ${check.task_subject || check.task}`,
+					title: anant.esc(`${check.template} · ${check.task_subject || check.task}`),
 					size: "large",
 					fields: [{ fieldtype: "HTML", fieldname: "rows" }, { fieldtype: "Small Text", fieldname: "notes",
 						label: __("Notes"), default: check.notes }],

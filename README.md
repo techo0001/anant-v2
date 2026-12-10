@@ -29,17 +29,20 @@ There are no steps after install. The first time an Anant administrator (or a Sy
 
 | What | Where it comes from |
 | --- | --- |
-| 20 Anant doctypes | `anant/anant/doctype/` (standard doctype files, nothing kept only in the database) |
-| 7 roles, 6 role profiles | `anant/fixtures/` |
-| 5 data fields on Task (`anant_stage`, `anant_team`, `anant_task_size`, `anant_checks_required`, `anant_review_round`) plus two tabs and a panel | `anant/install.py` (`create_custom_fields`) |
-| 3 fields on Quality Action (`anant_task`, `anant_check_doctype`, `anant_check`) | `anant/install.py` |
-| Create and write on Quality Action for the inspector roles; select and read on Project for every role that holds a duty | Custom DocPerm rows, visible in Role Permission Manager |
+| 23 Anant doctypes | `anant/anant/doctype/` (standard doctype files, nothing kept only in the database) |
+| 9 roles and 9 role profiles (made only when missing, so your edits survive `bench migrate`) | `anant/install.py` (`ensure_roles`, `ensure_role_profiles`) |
+| Task fields: `anant_stage`, `anant_team` (the **Users** tab), `anant_checks_required`, `anant_review_round`, `anant_review_via`, `anant_rework_count` and the Amendment Remarks field, plus tabs and a panel | `anant/install.py` (`create_custom_fields`) |
+| 3 fields on Quality Action (`anant_task`, `anant_check_doctype`, `anant_check`) and `anant_skip_early_review` on Project | `anant/install.py` |
+| Create and write on Quality Action for the check roles; select and read on Project for every role that holds a duty | Custom DocPerm rows, visible in Role Permission Manager |
+| Two indexes on the Anant Activity log for the service level job and the morning summary | `anant/install.py` (`add_indexes`) |
 | 3 ready-made Task workflows (Simple, With Review, With Review and Checks), all inactive | `anant/install.py`, created only if missing |
 | Default duties table in Anant Settings, every optional feature off | `anant/install.py` |
 | "Anant Stages" Kanban board on Task (standard ERPNext Kanban, one column per stage) | `anant/anant/doctype/task/kanban_board/` |
 | Workspace, sidebar and 10 desk pages | `anant/anant/workspace/`, `anant/anant/sidebar/`, `anant/anant/page/` |
 
-Uninstall removes the Task and Quality Action fields, Anant's Custom DocPerm rows and the workflow maps.
+Uninstall removes the Task, Project and Quality Action fields, the Custom DocPerm rows Anant added
+(it keeps a list, so rows your site made itself are left alone), unused Anant role profiles and the
+workflow maps.
 
 ## How it fits ERPNext
 
@@ -71,28 +74,30 @@ Uninstall removes the Task and Quality Action fields, Anant's Custom DocPerm row
 
 ## Moving from Anant v1
 
-**Anant Setup > Import from v1** brings records from the old Anant app into v2. It reads the v1
-tables directly, so it works after the v1 code is gone. Press **Dry run** first: it writes nothing
-and shows what would come in, what is skipped and what needs a look. Then press **Import**.
+The v1 import runs from the command line (it is not on the Setup screen). It reads the v1 tables
+directly, so it works after the v1 code is gone. Run a dry run first: it writes nothing and shows
+what would come in, what is skipped and what needs a look.
 
 | v1 | v2 |
 | --- | --- |
-| Task users (Task Owner, Co-Owner) | Task team (Owner, Helper) |
+| Task users (Task Owner, Co-Owner) | Task users (Owner, Contributor) |
 | Safety inspection templates, quality inspection templates in use | Check templates |
 | Task review rounds | Review rounds |
 | Task quality and safety inspections (a current Safety Hold keeps work stopped) | Quality and safety checks |
 | EPS timeline extensions (not drafts) | Deadline extensions |
 | Task exit requests | Leave this task requests |
-| Task collaboration requests | Help requests |
+| Task collaboration requests | Collaboration requests |
 | Task events and exit events | Activity log |
 
 Open v1 items arrive open, and finished ones arrive with their final result as history. v1 records
 are never changed. Each imported record is noted in **Anant Import Record**, so running the import
-again only adds what is new. Once the result is checked, **Make v1 records read-only** removes write,
-create and delete from the v1 doctypes. From the command line:
+again only adds what is new.
 
 ```bash
 bench --site <site> execute anant.services.v1_import.run --kwargs "{'dry_run': 1}"
+bench --site <site> execute anant.services.v1_import.run
+# once the result is checked: remove write, create and delete from the v1 doctypes
+bench --site <site> execute anant.services.v1_import.lock_v1_records
 ```
 
 ## Screens
@@ -103,14 +108,27 @@ bench --site <site> execute anant.services.v1_import.run --kwargs "{'dry_run': 1
 | Team Board, Approvals | Decide on reviews and approve requests |
 | Stage board (Kanban on Task) | Everyone who can see tasks |
 | Review Queue | Review submitted work, Decide |
-| Quality checks | Carry out quality checks, Decide |
-| Safety checks | Carry out safety checks, Decide |
-| Reports | View reports, Decide |
+| Quality checks | Carry out quality checks, Manage quality checks, Decide |
+| Safety checks | Carry out safety checks, Manage safety checks, Decide |
+| Reports | View reports, Decide, Manage quality / safety checks |
 | Anant Setup, Setup Wizard | Manage Anant setup |
 
-The Task form gains a stage track, a **Task** menu (Ask for help, Ask for more time, Hand over task,
-Leave this task), a primary button for the next workflow step, and **Task team** and **Reviews and
-checks** tabs.
+The Task form gains a stage track, a **Task** menu (Request collaboration, Ask for more time, Hand
+over task, Leave this task), a primary button for the next workflow step, and **Users** and
+**Reviews and checks** tabs. Every screen opens tasks in a side drawer.
+
+Also in this version:
+
+- **Review levels.** A Task workflow with several review states (for example Tech Lead review, then
+  Team Lead approval) becomes a review chain: earlier levels recommend, the final level decides.
+  A project can skip earlier levels ("Final approver only").
+- **Out of office.** Reviewers and managers name a delegate for a date range (optionally one
+  company). The delegate acts with the absent person's workflow roles, and the log says so.
+  Setting Anant up is never delegated.
+- **Service levels.** Hours per company for reviews, approvals and checks; an hourly job tells
+  managers once about each item over its time, and an optional morning summary.
+- **Checks.** Postpone, waive (never a check that stopped work), certificates (PDF), photos,
+  re-checks and corrective actions (ERPNext Quality Action).
 
 ## Code layout
 
@@ -121,7 +139,7 @@ anant/
   events/task.py      the single Task event dispatcher
   services/           business rules: duties, team, workflows, reviews, checks, requests, activity
   api/                whitelisted endpoints for the screens (each checks access first)
-  anant/doctype/      the 19 doctypes
+  anant/doctype/      the 23 doctypes
   anant/page/         desk pages
   public/js/          shared UI, dialogs, Task form additions
   tests/              end-to-end tests
@@ -142,7 +160,6 @@ hand overs, leaving a task and help requests.
 
 - Performance points (EPS). The **Anant Activity** log records every stage change, review, check,
   hand over and extension so points can be added later without changing the core.
-- Moving data from Anant v1. The design keeps v1's records in mind; the import comes in a later phase.
 
 ## License
 

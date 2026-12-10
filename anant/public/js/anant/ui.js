@@ -118,6 +118,12 @@ anant.ui.delegation_banner = (info) => {
 	);
 	return parts.join("");
 };
+// "Out of office" on every home screen of someone whose work can be delegated (reviewers, managers,
+// quality and safety managers), so they need not open My Work to set it.
+anant.ui.out_of_office_button = (page, refresh) => {
+	if (!["DECIDE", "REVIEW", "MANAGE_QUALITY", "MANAGE_SAFETY"].some((k) => anant.has_duty(k))) return;
+	page.add_inner_button(__("Out of office"), () => anant.dialogs.out_of_office().then(() => refresh()));
+};
 anant.ui.bind_delegation = ($el, refresh) =>
 	$el.find("[data-end-delegation]").on("click", function () {
 		const $b = $(this);
@@ -359,7 +365,7 @@ anant.ui.stage_tabs = ($el, by_stage, render_list, opts = {}) => {
 			.join(""));
 	$el.html(`<div class="anant-list-head">${opts.search !== false ? anant.ui.search(opts.search_label) : ""}
 		<div class="anant-tabs" role="tablist"></div></div><div class="anant-tab-panel" role="tabpanel"></div>`);
-	$el.on("click", ".anant-tab", function () {
+	$el.off("click.anant-stage-tabs").on("click.anant-stage-tabs", ".anant-tab", function () {
 		active = $(this).data("stage");
 		draw_tabs();
 		draw_list();

@@ -56,12 +56,20 @@ def panel(task: str):
 	from anant.services import levels
 
 	wf_map = workflows.get_map(doc.company)
+	steps_by_round = {}
+	for st in frappe.get_all(
+		"Anant Review Step",
+		filters={"parenttype": "Anant Review Round", "parent": ["in", [r.name for r in rounds] or [""]]},
+		fields=["parent", "level", "level_label", "action", "outcome", "by_user", "acting_for", "on", "notes"],
+		order_by="idx asc",
+	):
+		steps_by_round.setdefault(st.parent, []).append(st)
 	review_level = None
 	for r in rounds:
 		r.submitted_by_name = full_name(r.submitted_by)
 		r.reviewer_name = full_name(r.reviewer)
 		r.decided_by_name = full_name(r.decided_by)
-		rnd = frappe.get_doc("Anant Review Round", r.name)
+		rnd = frappe._dict(name=r.name, task=doc.name, steps=steps_by_round.get(r.name, []))
 		is_open = r.status in reviews.OPEN
 		view = levels.round_view(
 			rnd, doc, wf_map, levels.actions_for(doc, wf_map) if is_open and levels.is_multi(wf_map) else []
@@ -119,7 +127,6 @@ def panel(task: str):
 			as_dict=True,
 		),
 	}
-	wf_map = workflows.get_map(doc.company)
 	can_decide = has_duty(DUTY_DECIDE)
 	manage = {kind: checks.can_manage(kind) for kind in CHECK_DOCTYPES}
 	if checks.hide_inspector(doc):
@@ -197,9 +204,8 @@ def move(task: str, action: str, notes: str | None = None):
 	On a site with no active Task workflow, the action is one of Anant's own steps (Start, Submit
 	for Review, Approve, ...) and moves the task's stage and ERPNext status.
 	"""
-	from frappe.model.workflow import apply_workflow
-
-	doc = get_task(task, "write")
+	# read is enough here: the workflow (or Anant's own steps) decides who may take each step
+	doc = get_task(task)
 	require_access(doc)
 	wf_name = frappe.get_all(
 		"Workflow", filters={"document_type": "Task", "is_active": 1}, pluck="name", limit=1
@@ -215,7 +221,10 @@ def move(task: str, action: str, notes: str | None = None):
 		)
 	if workflows.state_field():
 		step = next((t for t in workflows.transitions_for(doc) if t["action"] == action), None)
+		if not step:
+			frappe.throw(_("The step '{0}' is not open to you on this task.").format(_(action)), frappe.PermissionError)
 	else:
+		doc.check_permission("write")  # Anant's own steps save the task directly
 		step = workflows.no_workflow_step(doc, action)
 	from anant.services import levels
 
@@ -239,7 +248,7 @@ def move(task: str, action: str, notes: str | None = None):
 		if sends_back:
 			reviews.write_amendment_remarks(doc, notes)
 		if workflows.state_field():
-			apply_workflow({"doctype": "Task", "name": doc.name}, action)
+			workflows.run_step(doc.name, action)
 		else:
 			workflows.apply_to_stage(doc, step["stage"])
 	finally:

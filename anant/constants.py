@@ -83,15 +83,6 @@ DEFAULT_DUTY_ROLES = {
 # Which manager duty runs each kind of check.
 MANAGE_CHECK_DUTY = {"Quality": DUTY_MANAGE_QUALITY, "Safety": DUTY_MANAGE_SAFETY}
 
-FEATURES = (
-	"enable_reviews",
-	"enable_quality_checks",
-	"enable_safety_checks",
-	"enable_extensions",
-	"enable_handover",
-	"enable_collaboration",
-)
-
 # The six Anant stages every workflow maps onto.
 STAGE_NOT_STARTED = "Not started"
 STAGE_IN_PROGRESS = "In progress"
