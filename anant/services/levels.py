@@ -24,7 +24,7 @@ from anant.constants import (
 )
 from anant.services import activity, workflows
 from anant.services.common import full_name, not_on_own_task
-from anant.services.duties import has_duty, require_access, user_can_access_project
+from anant.services.duties import require_access, user_can_access_project
 
 OUTCOMES = ("Recommended approval", "Recommended changes", "Passed on", "Approved", "Sent back", "Skipped")
 
@@ -415,11 +415,16 @@ def act(round_name: str, action: str, notes: str | None = None):
 	from anant.constants import DUTY_REVIEW
 	from anant.services.duties import acting_roles, can_act_on, check_delegation
 
-	boss = check_delegation(task, DUTY_REVIEW, DUTY_DECIDE)  # a delegate must be covered here
 	wf_map = workflows.get_map(task.company)
 	row = level_row(task, wf_map)
 	if row is None:
 		frappe.throw(_("This task is not at a review level of the workflow."))
+	# the final level is a decision: a reviewer covering for a project manager acts with the
+	# manager's delegated duty there, even though they review on their own elsewhere
+	if is_final(row, wf_map):
+		boss = check_delegation(task, DUTY_DECIDE)
+	else:
+		boss = check_delegation(task, DUTY_REVIEW, DUTY_DECIDE)  # a delegate must be covered here
 	me = frappe.session.user
 	if me != "Administrator":
 		earlier = [s for s in rnd.steps if s.by_user == me and s.outcome != "Skipped" and s.level != cint(row.review_level)]
@@ -505,8 +510,9 @@ def ensure_review_duty(wf_map) -> list[str]:
 	from anant.constants import DUTY_REVIEW, DUTY_WORK
 	from anant.services.duties import clear_cache, get_duty_roles
 
-	if not is_multi(wf_map):
+	if not wf_map:
 		return []
+	# a single review level counts too: its roles make the final decision
 	held = get_duty_roles()
 	deciders = set(held.get(DUTY_DECIDE, set()))
 	have = set(held.get(DUTY_REVIEW, set())) | deciders

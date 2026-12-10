@@ -113,8 +113,8 @@ anant.drawer.render = (d, $root, changed) => {
 		<span class="indicator-pill ${{ Passed: "green", Failed: "red", Open: "blue", Postponed: "orange", Waived: "gray", "Re-checked": "green" }[c.status] || "gray"}">${__(c.status)}</span></div>
 		<div class="anant-item-meta">${anant.esc(c.inspector_name || __("No one assigned yet"))}${c.due_date ? " · " + __("Due {0}", [anant.ui.date(c.due_date)]) : ""}</div></div>
 		<div class="anant-item-actions">${["Open", "Postponed"].includes(c.status) && c.can_record ? `<button class="btn btn-xs btn-primary" data-record="${anant.esc(c.name)}" data-dt="${anant.esc(c.doctype)}">${__("Record")}</button>` : ""}
-		${c.can_follow_up ? `<button class="btn btn-xs btn-primary" data-check-act="recheck" data-name="${anant.esc(c.name)}" data-dt="${anant.esc(c.doctype)}">${__("Re-check")}</button>` : ""}
-		${c.can_follow_up && !c.quality_action ? `<button class="btn btn-xs btn-default" data-check-act="action" data-name="${anant.esc(c.name)}" data-dt="${anant.esc(c.doctype)}">${__("Raise corrective action")}</button>` : ""}
+		${c.can_recheck ? `<button class="btn btn-xs btn-primary" data-check-act="recheck" data-name="${anant.esc(c.name)}" data-dt="${anant.esc(c.doctype)}">${__("Re-check")}</button>` : ""}
+		${c.can_raise_action ? `<button class="btn btn-xs btn-default" data-check-act="action" data-name="${anant.esc(c.name)}" data-dt="${anant.esc(c.doctype)}">${__("Raise corrective action")}</button>` : ""}
 		${c.quality_action ? `<button class="btn btn-xs btn-default" data-check-act="fixes" data-name="${anant.esc(c.quality_action)}">${__("Fixes")}</button>` : ""}
 		${c.can_stop ? `<button class="btn btn-xs btn-danger" data-check-act="stop" data-name="${anant.esc(c.name)}">${__("Stop work")}</button>` : ""}
 		${["Passed", "Failed", "Re-checked", "Waived"].includes(c.status) ? `<a class="btn btn-xs btn-default" target="_blank" rel="noopener"

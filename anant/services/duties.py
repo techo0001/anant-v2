@@ -134,6 +134,42 @@ def check_delegation(task, *duties: str) -> str | None:
 	return boss
 
 
+def clears_acting_for(fn):
+	"""Forget who a delegate acted for once the action ends, whether it worked or not, so the
+	next action (bulk actions run many in one request) starts clean."""
+	from functools import wraps
+
+	@wraps(fn)
+	def wrapper(*args, **kwargs):
+		try:
+			return fn(*args, **kwargs)
+		finally:
+			frappe.flags.anant_acting_for = None
+
+	return wrapper
+
+
+# Roles a delegate never borrows, whatever the person they cover holds.
+NEVER_BORROWED = {"System Manager", "Administrator", "Anant Administrator", "All", "Guest", "Desk User"}
+
+
+def _delegable_roles() -> set[str]:
+	"""Roles a delegate may borrow: those the active Task workflow gives steps to, and those that
+	hold an Anant duty other than setting Anant up. Never an administrator role."""
+	from anant.constants import DUTY_SETUP
+
+	allowed = set()
+	workflow = frappe.db.get_value("Workflow", {"document_type": "Task", "is_active": 1}, "name")
+	if workflow:
+		allowed |= {t.allowed for t in frappe.get_cached_doc("Workflow", workflow).transitions}
+	duty_roles = get_duty_roles()
+	setup_roles = set(duty_roles.get(DUTY_SETUP, set()))
+	for duty, roles in duty_roles.items():
+		if duty != DUTY_SETUP:
+			allowed |= set(roles) - setup_roles
+	return allowed - NEVER_BORROWED
+
+
 @contextmanager
 def acting_roles(boss: str | None):
 	"""While a delegate acts for `boss` on one task (after check_delegation), ERPNext's workflow
@@ -145,7 +181,7 @@ def acting_roles(boss: str | None):
 	import frappe.permissions as perms
 
 	me = frappe.session.user
-	extra = set(perms.get_roles(boss))
+	extra = set(perms.get_roles(boss)) & _delegable_roles()
 	base_frappe, base_perms = frappe.get_roles, perms.get_roles
 
 	def roles(username=None, *args, **kwargs):

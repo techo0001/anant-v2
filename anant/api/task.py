@@ -78,7 +78,7 @@ def panel(task: str):
 		if is_open:
 			review_level = view
 	check_rows = []
-	on_team = is_member(doc, me)  # nobody records a check on their own task
+	on_team = me != "Administrator" and is_member(doc, me)  # nobody records a check on their own task
 	for kind, doctype in CHECK_DOCTYPES.items():
 		for c in frappe.get_all(
 			doctype,
@@ -106,9 +106,10 @@ def panel(task: str):
 	reopened = {c.recheck_of for c in check_rows if c.recheck_of and c.status in ("Planned", "Open", "Postponed")}
 	for c in check_rows:
 		kind_duties = (checks.DUTY[c.kind], DUTY_DECIDE, MANAGE_CHECK_DUTY[c.kind])
-		c.can_follow_up = (
-			c.status == "Failed" and not on_team and c.name not in reopened and any(has_duty(d) for d in kind_duties)
-		)
+		may_follow = c.status == "Failed" and not on_team and any(has_duty(d) for d in kind_duties)
+		c.can_recheck = may_follow and c.name not in reopened
+		# a re-check being open does not stop anyone raising the corrective action
+		c.can_raise_action = may_follow and not c.quality_action
 		c.can_stop = (
 			c.kind == "Safety"
 			and c.status not in checks.CLOSED
@@ -277,9 +278,8 @@ def move(task: str, action: str, notes: str | None = None):
 
 @frappe.whitelist(methods=["GET"])
 def review_queue():
-	from anant.services.duties import require_duty
-
 	from anant.services import levels
+	from anant.services.duties import require_duty
 
 	require_duty(DUTY_REVIEW, DUTY_DECIDE)
 	return {

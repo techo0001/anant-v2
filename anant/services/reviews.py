@@ -24,6 +24,7 @@ from anant.services.common import deciders_for, full_name, not_on_own_task, peop
 from anant.services.duties import (
 	acting_for,
 	check_delegation,
+	clears_acting_for,
 	has_duty,
 	require_access,
 	require_duty,
@@ -185,6 +186,7 @@ def on_leave_review_state(task, new_stage: str):
 		_set_decision(rnd, "Approved", _("Approved from the workflow"))
 
 
+@clears_acting_for
 def recommend(round_name: str, recommendation: str, notes: str | None = None):
 	require_duty(DUTY_REVIEW, DUTY_DECIDE)
 	if recommendation not in ("Approve", "Changes needed"):
@@ -380,9 +382,8 @@ def queue(user: str | None = None) -> list[dict]:
 		order_by="submitted_on asc",
 		limit=200,
 	)
-	own = user == "Administrator" or has_duty(DUTY_REVIEW, user, own_only=True) or has_duty(
-		DUTY_DECIDE, user, own_only=True
-	)
+	own_review = user == "Administrator" or has_duty(DUTY_REVIEW, user, own_only=True)
+	own_decide = user == "Administrator" or has_duty(DUTY_DECIDE, user, own_only=True)
 	rounds = [r for r in rounds if user_can_access_project(user, r.project, r.company)]
 	# one query each for the teams, the earlier rounds and the round steps of every task listed
 	tasks = list({r.task for r in rounds}) or [""]
@@ -415,19 +416,26 @@ def queue(user: str | None = None) -> list[dict]:
 		team = teams.get(r.task, set())
 		if user in team:
 			continue
-		boss = None
-		if not own:
-			boss = acting_for(DUTY_DECIDE, r.company, user) or acting_for(DUTY_REVIEW, r.company, user)
-			if not boss or boss in team:
-				continue
-		r.acting_for = boss
-		r.acting_for_name = full_name(boss)
-		r.submitted_by_name = full_name(r.submitted_by)
-		r.reviewer_name = full_name(r.reviewer)
 		if r.company not in maps:
 			maps[r.company] = workflows.get_map(r.company)
 		wf_map = maps[r.company]
 		task_doc = frappe.get_doc("Task", r.task)
+		boss = None
+		if not (own_review or own_decide):
+			boss = acting_for(DUTY_DECIDE, r.company, user) or acting_for(DUTY_REVIEW, r.company, user)
+			if not boss or boss in team:
+				continue
+		elif not own_decide and (
+			not levels.is_multi(wf_map) or levels.is_final(levels.level_row(task_doc, wf_map), wf_map)
+		):
+			# a reviewer who covers for a project manager decides for them at the final level
+			boss = acting_for(DUTY_DECIDE, r.company, user)
+			if boss in team:
+				boss = None
+		r.acting_for = boss
+		r.acting_for_name = full_name(boss)
+		r.submitted_by_name = full_name(r.submitted_by)
+		r.reviewer_name = full_name(r.reviewer)
 		with acting_roles(boss):  # a delegate sees the steps of the person they act for
 			actions = levels.actions_for(task_doc, wf_map) if levels.is_multi(wf_map) else []
 		rnd = frappe._dict(name=r.name, task=r.task, steps=steps_by_round.get(r.name, []))

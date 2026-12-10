@@ -168,9 +168,9 @@ def remove_member(task, user: str, give_share_to: str | None = None):
 	row = _row(task, user)
 	if not row:
 		return
-	close_assignments(task.name, user)
 	if row.member_role == OWNER:
 		frappe.throw(_("The owner cannot leave the task until someone else owns it."))
+	close_assignments(task.name, user)
 	receiver = _row(task, give_share_to) if give_share_to else _row(task, task_owner(task))
 	if receiver:
 		receiver.share = flt(receiver.share) + flt(row.share)

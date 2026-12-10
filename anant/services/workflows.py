@@ -266,7 +266,8 @@ def suggested_rows_with_levels(workflow: str) -> list[dict]:
 def gated_states(wf, wf_map) -> set[str]:
 	"""States a task can only be in after passing a review or check: the review and check states
 	themselves, and states reached only from them (for example "Approved" between "Team Lead
-	review" and "Completed"). Done states count as passed."""
+	review" and "Completed"). Done states count as passed. A changes-needed state is never
+	gated: work sent back has to be reviewed again."""
 	rows = {r.workflow_state: r for r in wf_map.states}
 	gated = {s for s, r in rows.items() if r.open_review or r.checks_must_pass}
 	if not gated:
@@ -280,7 +281,7 @@ def gated_states(wf, wf_map) -> set[str]:
 	while changed:
 		changed = False
 		for state, row in rows.items():
-			if state in gated or state == start or row.stage in (STAGE_DONE, STAGE_CANCELLED):
+			if state in gated or state == start or row.stage in (STAGE_CHANGES, STAGE_DONE, STAGE_CANCELLED):
 				continue
 			sources = incoming.get(state, set())
 			if sources and sources <= gated | passed:
@@ -583,7 +584,8 @@ def save_map(
 	if activate and not problems:
 		wf_map.status = "Active"
 	elif problems:
-		wf_map.status = wf_map.status or "Draft"
+		# a map with problems cannot stay in use; it goes back to Draft and the problems are shown
+		wf_map.status = "Draft"
 	elif not wf_map.status or wf_map.status == "Needs review":
 		# saved again with nothing wrong: back in use if its workflow is the live one
 		wf_map.status = "Active" if frappe.db.get_value("Workflow", workflow, "is_active") else "Draft"
@@ -660,7 +662,17 @@ def _changes_actions() -> set[str]:
 	cached = getattr(frappe.local, "anant_changes_actions", None)
 	if cached is None:
 		cached = set()
-		for text in frappe.get_all("Anant Workflow Map", filters={"changes_actions": ["is", "set"]}, pluck="changes_actions"):
+		workflow = active_workflow()
+		texts = (
+			frappe.get_all(
+				"Anant Workflow Map",
+				filters={"workflow": workflow, "status": ["in", ["Active", "Needs review"]], "changes_actions": ["is", "set"]},
+				pluck="changes_actions",
+			)
+			if workflow
+			else []
+		)
+		for text in texts:
 			cached |= {line.strip().lower() for line in (text or "").splitlines() if line.strip()}
 		frappe.local.anant_changes_actions = cached
 	return cached
@@ -904,7 +916,8 @@ def apply_to_stage(task, stage: str, required: bool = True) -> bool:
 			return False
 		if task.anant_stage != stage:
 			task.anant_stage = stage  # validate turns this into the matching Task status
-			task.save()
+			# a delegate (checked by check_delegation) may have no Task write of their own
+			task.save(ignore_permissions=bool(frappe.flags.get("anant_acting_for")))
 		return True
 	for t in transitions_for(task):
 		if t["stage"] == stage:

@@ -6,9 +6,10 @@ from frappe.utils import cint
 
 
 def execute():
+	from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
+
 	from anant.install import CUSTOM_FIELDS
 	from anant.services.reviews import rework_fields
-	from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
 
 	create_custom_fields(CUSTOM_FIELDS, ignore_validate=True)
 	frappe.clear_cache(doctype="Task")

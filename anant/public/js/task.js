@@ -170,10 +170,8 @@ anant.task_form.panel = (frm, p) => {
 		}
 		if (["Passed", "Failed", "Re-checked", "Waived"].includes(c.status))
 			btns.push(`<a class="btn btn-xs btn-default" target="_blank" rel="noopener" href="${anant.ui.certificate_url(c)}">${__("Print PDF")}</a>`);
-		if (c.can_follow_up) {
-			btns.push(`<button class="btn btn-xs btn-primary" data-act="recheck" data-dt="${anant.esc(c.doctype)}" data-name="${anant.esc(c.name)}">${__("Re-check")}</button>`);
-			if (!c.quality_action) btns.push(`<button class="btn btn-xs btn-default" data-act="action" data-dt="${anant.esc(c.doctype)}" data-name="${anant.esc(c.name)}">${__("Raise corrective action")}</button>`);
-		}
+		if (c.can_recheck) btns.push(`<button class="btn btn-xs btn-primary" data-act="recheck" data-dt="${anant.esc(c.doctype)}" data-name="${anant.esc(c.name)}">${__("Re-check")}</button>`);
+		if (c.can_raise_action) btns.push(`<button class="btn btn-xs btn-default" data-act="action" data-dt="${anant.esc(c.doctype)}" data-name="${anant.esc(c.name)}">${__("Raise corrective action")}</button>`);
 		if (c.can_stop) btns.push(`<button class="btn btn-xs btn-danger" data-act="stop" data-name="${anant.esc(c.name)}">${__("Stop work")}</button>`);
 		if (c.quality_action) btns.push(`<button class="btn btn-xs btn-default" data-act="fixes" data-name="${anant.esc(c.quality_action)}">${__("Fixes")}</button>`);
 		const tone = { Passed: "green", Failed: "red", Open: "blue", Planned: "gray", Postponed: "orange", Waived: "gray", "Re-checked": "green" }[c.status] || "gray";

@@ -12,8 +12,9 @@ def execute():
 	frappe.db.sql(
 		"update `tabAnant Activity` set activity_type = 'Collaboration' where activity_type = 'Help request'"
 	)
-	from anant.install import CUSTOM_FIELDS
 	from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
+
+	from anant.install import CUSTOM_FIELDS
 
 	create_custom_fields(CUSTOM_FIELDS, ignore_validate=True)  # new labels: Users
 	frappe.clear_cache(doctype="Task")
