@@ -113,6 +113,10 @@ anant.drawer.render = (d, $root, changed) => {
 		<span class="indicator-pill ${{ Passed: "green", Failed: "red", Open: "blue", Postponed: "orange", Waived: "gray", "Re-checked": "green" }[c.status] || "gray"}">${__(c.status)}</span></div>
 		<div class="anant-item-meta">${anant.esc(c.inspector_name || __("No one assigned yet"))}${c.due_date ? " · " + __("Due {0}", [anant.ui.date(c.due_date)]) : ""}</div></div>
 		<div class="anant-item-actions">${["Open", "Postponed"].includes(c.status) && c.can_record ? `<button class="btn btn-xs btn-primary" data-record="${anant.esc(c.name)}" data-dt="${anant.esc(c.doctype)}">${__("Record")}</button>` : ""}
+		${c.can_follow_up ? `<button class="btn btn-xs btn-primary" data-check-act="recheck" data-name="${anant.esc(c.name)}" data-dt="${anant.esc(c.doctype)}">${__("Re-check")}</button>` : ""}
+		${c.can_follow_up && !c.quality_action ? `<button class="btn btn-xs btn-default" data-check-act="action" data-name="${anant.esc(c.name)}" data-dt="${anant.esc(c.doctype)}">${__("Raise corrective action")}</button>` : ""}
+		${c.quality_action ? `<button class="btn btn-xs btn-default" data-check-act="fixes" data-name="${anant.esc(c.quality_action)}">${__("Fixes")}</button>` : ""}
+		${c.can_stop ? `<button class="btn btn-xs btn-danger" data-check-act="stop" data-name="${anant.esc(c.name)}">${__("Stop work")}</button>` : ""}
 		${["Passed", "Failed", "Re-checked", "Waived"].includes(c.status) ? `<a class="btn btn-xs btn-default" target="_blank" rel="noopener"
 			href="${anant.ui.certificate_url(c)}">${__("Print PDF")}</a>` : ""}</div></div>`).join("");
 	const activity = (d.activity || []).map((a) => `<div class="anant-activity-row"><span class="anant-item-meta">${anant.ui.ago(a.on)} · ${anant.esc(a.user_name)}</span>
@@ -176,6 +180,20 @@ anant.drawer.render = (d, $root, changed) => {
 	});
 	$b.on("click.anant-drawer-body", "[data-record]", function () {
 		anant.dialogs.record_check($(this).data("dt"), $(this).data("record")).then(changed);
+	});
+	$b.on("click.anant-drawer-body", "[data-check-act]", function () {
+		const $btn = $(this);
+		const name = $btn.data("name");
+		const dt = $btn.data("dt");
+		const act = $btn.data("check-act");
+		if (act === "recheck") return anant.call("task.recheck", { doctype: dt, name }, $btn).then(changed);
+		if (act === "action")
+			return anant.call("task.corrective_action", { doctype: dt, name }, $btn).then((r) => {
+				anant.drawer.close();
+				frappe.set_route("Form", "Quality Action", r.name);
+			});
+		if (act === "fixes") return anant.dialogs.fixes(name).then(changed);
+		if (act === "stop") return anant.dialogs.stop_work(name).then(changed);
 	});
 	$b.on("click.anant-drawer-body", "[data-add-comment]", function () {
 		const text = $b.find("[data-comment]").val();

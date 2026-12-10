@@ -161,6 +161,8 @@ anant.task_form.panel = (frm, p) => {
 		const manager = manages(c.kind);
 		if (["Open", "Postponed"].includes(c.status) && c.can_record) btns.push(`<button class="btn btn-xs btn-primary" data-act="record" data-dt="${anant.esc(c.doctype)}" data-name="${anant.esc(c.name)}">${__("Record")}</button>`);
 		if (c.status === "Planned" && manager) btns.push(`<button class="btn btn-xs btn-default" data-act="remove" data-dt="${anant.esc(c.doctype)}" data-name="${anant.esc(c.name)}">${__("Remove")}</button>`);
+		if (c.status === "Open" && c.can_record && !manager)
+			btns.push(`<button class="btn btn-xs btn-default" data-act="postpone" data-dt="${anant.esc(c.doctype)}" data-name="${anant.esc(c.name)}">${__("Postpone")}</button>`);
 		if (["Open", "Postponed"].includes(c.status) && manager) {
 			btns.push(`<button class="btn btn-xs btn-default" data-act="assign" data-dt="${anant.esc(c.doctype)}" data-name="${anant.esc(c.name)}">${__("Reassign")}</button>`);
 			if (c.status === "Open") btns.push(`<button class="btn btn-xs btn-default" data-act="postpone" data-dt="${anant.esc(c.doctype)}" data-name="${anant.esc(c.name)}">${__("Postpone")}</button>`);
@@ -168,6 +170,11 @@ anant.task_form.panel = (frm, p) => {
 		}
 		if (["Passed", "Failed", "Re-checked", "Waived"].includes(c.status))
 			btns.push(`<a class="btn btn-xs btn-default" target="_blank" rel="noopener" href="${anant.ui.certificate_url(c)}">${__("Print PDF")}</a>`);
+		if (c.can_follow_up) {
+			btns.push(`<button class="btn btn-xs btn-primary" data-act="recheck" data-dt="${anant.esc(c.doctype)}" data-name="${anant.esc(c.name)}">${__("Re-check")}</button>`);
+			if (!c.quality_action) btns.push(`<button class="btn btn-xs btn-default" data-act="action" data-dt="${anant.esc(c.doctype)}" data-name="${anant.esc(c.name)}">${__("Raise corrective action")}</button>`);
+		}
+		if (c.can_stop) btns.push(`<button class="btn btn-xs btn-danger" data-act="stop" data-name="${anant.esc(c.name)}">${__("Stop work")}</button>`);
 		if (c.quality_action) btns.push(`<button class="btn btn-xs btn-default" data-act="fixes" data-name="${anant.esc(c.quality_action)}">${__("Fixes")}</button>`);
 		const tone = { Passed: "green", Failed: "red", Open: "blue", Planned: "gray", Postponed: "orange", Waived: "gray", "Re-checked": "green" }[c.status] || "gray";
 		return `<div class="anant-item"><div class="anant-item-main">
@@ -203,6 +210,12 @@ anant.task_form.panel = (frm, p) => {
 				return anant.dialogs.waive_check(dt, name).then(done);
 			case "fixes":
 				return anant.dialogs.fixes(name).then(done);
+			case "recheck":
+				return anant.call("task.recheck", { doctype: dt, name }, $b).then(done);
+			case "action":
+				return anant.call("task.corrective_action", { doctype: dt, name }, $b).then((r) => frappe.set_route("Form", "Quality Action", r.name));
+			case "stop":
+				return anant.dialogs.stop_work(name).then(done);
 			case "remove":
 				return anant.call("task.remove_check", { doctype: dt, name }, $b).then(done);
 			case "assign":
