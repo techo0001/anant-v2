@@ -399,36 +399,105 @@ anant.ui.task_rows = (tasks, opts = {}) => {
 		.join("")}</div>`;
 };
 
-// Stage tabs: one tab per stage with counts, an optional search box above, and a list that
-// scrolls inside the card. Tabs and search stay put while the list scrolls.
-anant.ui.stage_tabs = ($el, by_stage, render_list, opts = {}) => {
-	// with opts.states (the workflow's own states) there is one tab per state, in workflow order
-	const stages = opts.states
-		? Object.keys(by_stage).map((name) => {
-				const m = anant.ui.state_meta(name, opts.states) || { color: "gray" };
-				return { key: name, css: "color-" + (m.color || "gray"), label: name };
-			})
-		: anant.STAGES.filter((s) => by_stage[s.key] !== undefined);
-	if (!stages.length) {
-		$el.html(render_list([]));
-		return;
+// Groups of tasks for the tabs, from the workflow's own states. By state: one tab per state that has
+// tasks, in the order work moves through the workflow, with every finished (done or cancelled)
+// state in one "Finished" tab at the end. By meaning: at most five tabs (To do, Working, Review,
+// Changes needed, Finished), whatever the workflow calls its states.
+anant.ui.MEANING_GROUPS = [
+	{ key: "To do", meanings: ["To do"], css: "color-gray" },
+	{ key: "Working", meanings: ["Working"], css: "color-blue" },
+	{ key: "Review", meanings: ["Review", "Final decision", "Checks"], css: "color-purple" },
+	{ key: "Changes needed", meanings: ["Changes needed"], css: "color-orange" },
+];
+anant.ui.task_groups = (by_state, states, mode) => {
+	const meta = (name) => anant.ui.state_meta(name, states);
+	const finished = (m) => m && (m.is_closed || m.is_cancelled);
+	const ordered = Object.keys(by_state).sort((a, b) => {
+		const ma = meta(a), mb = meta(b);
+		return (ma ? ma.flow_index ?? 0 : 999) - (mb ? mb.flow_index ?? 0 : 999);
+	});
+	const done = { key: "__finished", label: __("Finished"), css: "color-green", rows: [] };
+	let groups;
+	if (mode === "meaning") {
+		groups = anant.ui.MEANING_GROUPS.map((g) => ({ key: "__m_" + g.key, label: __(g.key), css: g.css, rows: [] }));
+		const other = { key: "__m_other", label: __("Other"), css: "color-gray", rows: [] };
+		ordered.forEach((name) => {
+			const m = meta(name);
+			const rows = by_state[name] || [];
+			if (finished(m)) return done.rows.push(...rows);
+			const i = anant.ui.MEANING_GROUPS.findIndex((g) => m && g.meanings.includes(m.meaning));
+			(i >= 0 ? groups[i] : other).rows.push(...rows);
+		});
+		groups.push(other);
+	} else {
+		groups = [];
+		ordered.forEach((name) => {
+			const m = meta(name);
+			const rows = by_state[name] || [];
+			if (finished(m)) return done.rows.push(...rows);
+			groups.push({ key: name, label: __(name), css: "color-" + ((m && m.color) || "gray"), rows });
+		});
 	}
-	let active = opts.active || (stages.find((s) => (by_stage[s.key] || []).length) || stages[0]).key;
+	groups.push(done);
+	return groups.filter((g) => g.rows.length);
+};
+
+// Stage tabs with counts, an optional search box above, and a list that scrolls inside the card.
+// With opts.states (the workflow's own states) the tabs follow the workflow (see task_groups) and
+// a switch picks grouping by state or by meaning; the choice is remembered in this browser.
+anant.ui.stage_tabs = ($el, by_stage, render_list, opts = {}) => {
+	const PREF = "anant:group_tasks_by";
+	let mode = "state";
+	try {
+		mode = window.localStorage.getItem(PREF) === "meaning" ? "meaning" : "state";
+	} catch (e) {
+		mode = "state";
+	}
+	let groups = [];
+	let active = opts.active || null;
 	let query = "";
-	const rows_for = (key) => (by_stage[key] || []).filter((r) => anant.ui.matches(r, query));
-	const draw_list = () => $el.find(".anant-tab-panel").html(anant.ui.scroll(render_list(rows_for(active)), true));
+	const build = () => {
+		groups = opts.states
+			? anant.ui.task_groups(by_stage, opts.states, mode)
+			: anant.STAGES.filter((s) => by_stage[s.key] !== undefined).map((s) => ({ key: s.key, label: __(s.key), css: s.css, rows: by_stage[s.key] || [] }));
+		if (!groups.some((g) => g.key === active)) active = groups.length ? groups[0].key : null;
+	};
+	const group = (key) => groups.find((g) => g.key === key);
+	const rows_for = (key) => ((group(key) || {}).rows || []).filter((r) => anant.ui.matches(r, query));
+	const draw_list = () => $el.find(".anant-tab-panel").html(anant.ui.scroll(render_list(active ? rows_for(active) : []), true));
 	const draw_tabs = () =>
-		$el.find(".anant-tabs").html(stages
+		$el.find(".anant-tabs").html(groups
 			.map(
-				(s) => `<button role="tab" class="anant-tab ${s.key === active ? "active" : ""}" data-stage="${anant.esc(s.key)}"
-				aria-selected="${s.key === active}"><span class="anant-dot is-${anant.esc(s.css)}"></span>${anant.esc(__(s.key))}
-				<span class="anant-count">${rows_for(s.key).length}</span></button>`
+				(g) => `<button role="tab" class="anant-tab ${g.key === active ? "active" : ""}" data-stage="${anant.esc(g.key)}"
+				aria-selected="${g.key === active}"><span class="anant-dot is-${anant.esc(g.css)}"></span>${anant.esc(g.label)}
+				<span class="anant-count">${rows_for(g.key).length}</span></button>`
 			)
 			.join(""));
-	$el.html(`<div class="anant-list-head">${opts.search !== false ? anant.ui.search(opts.search_label) : ""}
+	const toggle = opts.states
+		? `<div class="anant-group-toggle" role="group" aria-label="${__("Group tasks")}">
+			<span class="text-muted small">${__("Group by")}</span>
+			<button class="btn btn-xs ${mode === "state" ? "btn-primary" : "btn-default"}" data-group-by="state">${__("State")}</button>
+			<button class="btn btn-xs ${mode === "meaning" ? "btn-primary" : "btn-default"}" data-group-by="meaning">${__("Meaning")}</button></div>`
+		: "";
+	$el.html(`<div class="anant-list-head"><div class="anant-list-tools">${opts.search !== false ? anant.ui.search(opts.search_label) : ""}${toggle}</div>
 		<div class="anant-tabs" role="tablist"></div></div><div class="anant-tab-panel" role="tabpanel"></div>`);
 	$el.off("click.anant-stage-tabs").on("click.anant-stage-tabs", ".anant-tab", function () {
 		active = String($(this).data("stage"));
+		draw_tabs();
+		draw_list();
+	});
+	$el.on("click.anant-stage-tabs", "[data-group-by]", function () {
+		mode = String($(this).data("group-by"));
+		try {
+			window.localStorage.setItem(PREF, mode);
+		} catch (e) {
+			// storage can be off in some browsers: the choice then lasts until the page reloads
+		}
+		$el.find("[data-group-by]").each(function () {
+			$(this).toggleClass("btn-primary", $(this).data("group-by") === mode).toggleClass("btn-default", $(this).data("group-by") !== mode);
+		});
+		active = null;
+		build();
 		draw_tabs();
 		draw_list();
 	});
@@ -437,6 +506,7 @@ anant.ui.stage_tabs = ($el, by_stage, render_list, opts = {}) => {
 		draw_tabs();
 		draw_list();
 	}, 200));
+	build();
 	draw_tabs();
 	draw_list();
 };

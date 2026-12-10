@@ -292,9 +292,19 @@ def states_meta(company: str | None = None, workflow: str | None = None) -> list
 	workflow = workflow or active_workflow()
 	if not workflow or (workflow == active_workflow() and not state_field()):
 		out = []
-		for s in NO_WORKFLOW_STATES:
+		for idx, s in enumerate(NO_WORKFLOW_STATES):
 			d = {k: bool(s.get(k)) for k in _META_KEYS}
-			d.update(name=s["name"], color=s["color"], style="", review_level=cint(s.get("review_level")), roles=[])
+			d.update(
+				name=s["name"],
+				color=s["color"],
+				style="",
+				review_level=cint(s.get("review_level")),
+				roles=[],
+				meaning=NO_WORKFLOW_MEANINGS.get(s["name"]),
+				flow_index=idx,
+				reachable=True,
+				leads_to=[],
+			)
 			out.append(d)
 		return out
 	cache = getattr(frappe.local, "anant_states_meta", None)
@@ -311,11 +321,16 @@ def states_meta(company: str | None = None, workflow: str | None = None) -> list
 		frappe.get_all("Workflow State", filters={"name": ["in", names or [""]]}, fields=["name", "style"], as_list=True)
 	)
 	cancelled = {n for n, r in rows.items() if _row_flags(r)["is_cancelled"]}
+	flow = flow_order(wf)
 	out = []
 	for idx, s in enumerate(wf.states):
+		mapped = s.state in rows
 		row = rows.get(s.state) or frappe._dict(workflow_state=s.state)
 		flags = _row_flags(row)
 		roles = sorted({t.allowed for t in wf.transitions if t.state == s.state and t.next_state not in cancelled})
+		if mapped and not row.get("stage"):
+			base = row.as_dict() if hasattr(row, "as_dict") else dict(row)
+			row = frappe._dict(base, stage=STAGE_NOT_STARTED if idx == 0 else STAGE_IN_PROGRESS)
 		out.append(
 			{
 				"name": s.state,
@@ -332,10 +347,42 @@ def states_meta(company: str | None = None, workflow: str | None = None) -> list
 				"start_timer": _flag(row, "start_timer"),
 				"notify_manager": _flag(row, "notify_manager"),
 				"roles": roles,
+				# what the state means to Anant (None: not set up yet), and where it sits in the flow
+				"meaning": meaning_of(row) if mapped else None,
+				"flow_index": flow[s.state][0],
+				"reachable": flow[s.state][1],
+				"leads_to": list(dict.fromkeys(t.next_state for t in wf.transitions if t.state == s.state)),
 			}
 		)
 	cache[key] = out
 	return [dict(x) for x in out]
+
+
+NO_WORKFLOW_MEANINGS = {
+	"Open": "To do",
+	"Working": "Working",
+	"Changes needed": "Changes needed",
+	"Pending Review": "Final decision",
+	"Completed": "Done",
+	"Cancelled": "Cancelled",
+}
+
+
+def flow_order(wf) -> dict[str, tuple[int, bool]]:
+	"""Each state's place along the workflow (the order work reaches it from the first state, then
+	the order it is listed in) and whether any step leads to it at all."""
+	start = wf.states[0].state if wf.states else None
+	depth = {start: 0} if start else {}
+	queue = [start] if start else []
+	while queue:
+		cur = queue.pop(0)
+		for t in wf.transitions:
+			if t.state == cur and t.next_state not in depth:
+				depth[t.next_state] = depth[cur] + 1
+				queue.append(t.next_state)
+	listed = {s.state: i for i, s in enumerate(wf.states)}
+	ranked = sorted(listed, key=lambda st: (st not in depth, depth.get(st, 0), listed[st]))
+	return {st: (i, st in depth) for i, st in enumerate(ranked)}
 
 
 def _any_map(workflow: str, company: str | None = None):
@@ -875,7 +922,7 @@ def broken_conditions(wf) -> list[str]:
 	return out
 
 
-def working_copy(workflow: str) -> str:
+def working_copy(workflow: str, name: str | None = None) -> str:
 	"""Copy a Task workflow without the steps whose conditions cannot run here (for example
 	conditions that read Anant v1 records). The copy is inactive; the original is not changed.
 
@@ -891,11 +938,16 @@ def working_copy(workflow: str) -> str:
 	if src.document_type != "Task":
 		frappe.throw(_("Workflow {0} is not for Tasks.").format(workflow))
 	unique = copied_transitions(src)
-	name = f"{workflow} (working copy)"
-	n = 2
-	while frappe.db.exists("Workflow", name):
-		name = f"{workflow} (working copy {n})"
-		n += 1
+	if name:
+		name = name.strip()
+		if frappe.db.exists("Workflow", name):
+			frappe.throw(_("A workflow named {0} already exists.").format(name))
+	else:
+		name = f"{workflow} (working copy)"
+		n = 2
+		while frappe.db.exists("Workflow", name):
+			name = f"{workflow} (working copy {n})"
+			n += 1
 	keep = (
 		"doctype",
 		"name",

@@ -48,32 +48,140 @@ anant.ui.register("anant-setup", __("Anant Setup"), (page) => {
 			if (w.loaded) return `<span class="indicator-pill blue">${__("Loaded")}</span>`;
 			return `<span class="indicator-pill gray">${__("Not loaded")}</span>`;
 		};
-		// the workflow's own states, in order, with the ERPNext roles that act in each
-		const strip = (w) => `<div class="anant-state-strip">${(w.states || [])
-			.map((st) => `<span class="indicator-pill ${anant.esc(st.color || "gray")}" title="${anant.esc((st.roles || []).join(", "))}">${anant.esc(st.name)}</span>${
-				(st.roles || []).length && !st.is_closed && !st.is_cancelled ? `<span class="text-muted small">${anant.esc(st.roles.join(", "))}</span>` : ""}`)
-			.join(`<span class="text-muted">→</span>`)}</div>`;
-		const rows = s.workflows
-			.map((w) => {
-				const m = w.maps[0];
-				return `<div class="anant-item"><div class="anant-item-main">
-					<div class="anant-item-title">${anant.esc(w.name)} ${badge(w)}
-					${m && m.status === "Needs review" ? `<span class="indicator-pill orange">${__("Changed in ERPNext")}</span>` : ""}
-					${w.flaw_count ? `<span class="indicator-pill orange">${__("{0} advice", [w.flaw_count])}</span>` : ""}</div>
-					<div class="anant-item-meta">${w.is_template ? __("Ready-made template") : __("Built in ERPNext")}</div>
-					${strip(w)}
-					${w.broken.length ? `<div class="text-danger small">${__("{0} step(s) cannot run on this site, so saving tasks can fail.", [w.broken.length])}
-						<details><summary>${__("Details")}</summary><ul>${w.broken.map((b) => `<li>${anant.esc(b)}</li>`).join("")}</ul></details></div>` : ""}</div>
-					<div class="anant-item-actions">${w.broken.length ? `<button class="btn btn-xs btn-primary" data-copy="${anant.esc(w.name)}">${__("Make a working copy")}</button>` : ""}
-					<button class="btn btn-xs btn-default" data-map="${anant.esc(w.name)}">${__("Configure")}</button>
-					<button class="btn btn-xs btn-default" data-flaws="${anant.esc(w.name)}">${__("Check flaws")}</button>
-					${w.is_active ? "" : `<button class="btn btn-xs btn-primary" data-enable="${anant.esc(w.name)}">${__("Enable")}</button>`}
-					<a class="btn btn-xs btn-default" href="/app/workflow/${encodeURIComponent(w.name)}">${__("Edit in ERPNext")}</a></div></div>`;
-			})
-			.join("");
-		$p.html(anant.ui.section(__("Task workflows"), rows || anant.ui.empty(__("No task workflows yet.")),
-			`<a class="btn btn-xs btn-default" href="/app/workflow/new?document_type=Task">${__("Create new workflow")}</a>`) +
-			`<div class="anant-map-host"></div>`);
+		const flags = (w) => {
+			const m = w.maps[0];
+			return `${m && m.status === "Needs review" ? `<span class="indicator-pill orange">${__("Changed in ERPNext")}</span>` : ""}
+				${w.flaw_count ? `<span class="indicator-pill orange">${__("{0} advice", [w.flaw_count])}</span>` : ""}
+				${w.broken.length ? `<span class="indicator-pill red">${__("Cannot run here")}</span>` : ""}`;
+		};
+		// one line about the workflow: how many states, review levels and checks steps it has
+		const summary = (w) => {
+			const st = w.states || [];
+			const parts = [__("{0} states", [st.length])];
+			const levels = st.filter((x) => x.open_review).length;
+			if (levels) parts.push(levels === 1 ? __("1 review level") : __("{0} review levels", [levels]));
+			const checks = st.filter((x) => x.checks_must_pass).length;
+			if (checks) parts.push(checks === 1 ? __("checks at 1 state") : __("checks at {0} states", [checks]));
+			const unset = w.loaded ? st.filter((x) => !x.meaning).length : 0;
+			if (unset) parts.push(`<span class="text-warning">${__("{0} not set up", [unset])}</span>`);
+			return parts.join(" · ");
+		};
+		// the states in the order work moves through them, with what each means and who acts
+		const states_table = (w) => {
+			const st = [...(w.states || [])].sort((a, b) => (a.flow_index ?? 0) - (b.flow_index ?? 0));
+			return `<div class="anant-table-wrap"><table class="table table-sm anant-state-table">
+				<thead><tr><th>${__("State")}</th><th>${__("Meaning in Anant")}</th><th>${__("Who acts")}</th><th>${__("Leads to")}</th></tr></thead>
+				<tbody>${st.map((x) => `<tr class="${x.reachable === false ? "anant-row-faded" : ""}">
+					<td><span class="indicator-pill ${anant.esc(x.color || "gray")}">${anant.esc(x.name)}</span>
+						${x.reachable === false ? `<div class="small text-muted">${__("No step leads here")}</div>` : ""}</td>
+					<td>${x.meaning ? anant.esc(__(x.meaning)) + (w.loaded ? "" : ` <span class="text-muted small">(${__("suggested")})</span>`)
+						: `<span class="text-warning">${__("Not set up")}</span>`}</td>
+					<td>${(x.roles || []).length && !x.is_closed && !x.is_cancelled ? anant.ui.role_badges(x.roles) : `<span class="text-muted">—</span>`}</td>
+					<td class="small">${(x.leads_to || []).length ? (x.leads_to || []).map((n) => anant.esc(n)).join(" · ") : `<span class="text-muted">—</span>`}</td>
+				</tr>`).join("")}</tbody></table></div>`;
+		};
+		const source = (w) => (w.is_template ? __("Ready-made template") : __("Built in ERPNext"));
+		const broken_note = (w) => w.broken.length
+			? `<div class="text-danger small">${__("{0} step(s) cannot run on this site, so saving tasks can fail.", [w.broken.length])}
+				<details><summary>${__("Details")}</summary><ul>${w.broken.map((b) => `<li>${anant.esc(b)}</li>`).join("")}</ul></details></div>`
+			: "";
+		// the rarer actions go in a small menu, so each row has one clear button
+		const more_menu = (w, extra = []) => {
+			const n = anant.esc(w.name);
+			const items = [
+				...extra,
+				`<li><a class="dropdown-item" href="#" data-map="${n}">${__("Configure")}</a></li>`,
+				`<li><a class="dropdown-item" href="#" data-flaws="${n}">${__("Check flaws")}</a></li>`,
+				`<li><a class="dropdown-item" href="/app/workflow/${encodeURIComponent(w.name)}">${__("Edit in ERPNext")}</a></li>`,
+				...(w.broken.length ? [`<li><a class="dropdown-item" href="#" data-copy="${n}">${__("Make a working copy")}</a></li>`] : []),
+			];
+			return `<div class="dropdown anant-more"><button class="btn btn-xs btn-default" data-toggle="dropdown" data-bs-toggle="dropdown"
+				aria-haspopup="true" aria-expanded="false" aria-label="${__("More for {0}", [n])}"><span aria-hidden="true">&#8943;</span></button>
+				<ul class="dropdown-menu dropdown-menu-right dropdown-menu-end">${items.join("")}</ul></div>`;
+		};
+
+		const in_use = s.workflows.find((w) => w.is_active);
+		const others = s.workflows.filter((w) => !w.is_active && !w.is_template);
+		const templates = s.workflows.filter((w) => !w.is_active && w.is_template);
+
+		const current = in_use
+			? `<div class="anant-wf-current">
+				<div class="anant-wf-head"><div class="anant-item-main">
+					<div class="anant-item-title">${anant.esc(in_use.name)} ${badge(in_use)} ${flags(in_use)}</div>
+					<div class="anant-item-meta">${source(in_use)} · ${summary(in_use)}</div></div>
+					<div class="anant-item-actions">
+						${in_use.broken.length ? `<button class="btn btn-xs btn-primary" data-copy="${anant.esc(in_use.name)}">${__("Make a working copy")}</button>` : ""}
+						<button class="btn btn-xs ${in_use.broken.length ? "btn-default" : "btn-primary"}" data-map="${anant.esc(in_use.name)}">${__("Configure")}</button>
+						<button class="btn btn-xs btn-default" data-flaws="${anant.esc(in_use.name)}">${__("Check flaws")}</button>
+						<a class="btn btn-xs btn-default" href="/app/workflow/${encodeURIComponent(in_use.name)}">${__("Edit in ERPNext")}</a></div></div>
+				${broken_note(in_use)}
+				<details class="anant-wf-states"><summary>${__("Show states ({0})", [(in_use.states || []).length])}</summary>${states_table(in_use)}</details>
+			</div>`
+			: anant.ui.empty(__("No task workflow is in use yet. Enable one below, or use a ready-made template."));
+
+		const table_rows = (list) => list.map((w) => `<tr data-wf-row="${anant.esc(w.name)}">
+				<td><a href="#" data-toggle-states="${anant.esc(w.name)}" class="anant-wf-name">${anant.esc(w.name)}</a>
+					<div class="anant-item-meta">${summary(w)}</div>${broken_note(w)}</td>
+				<td>${badge(w)} ${flags(w)}</td>
+				<td class="small text-muted">${anant.ui.ago(w.modified)}</td>
+				<td class="text-right"><div class="anant-row-actions">
+					<button class="btn btn-xs btn-default" data-enable="${anant.esc(w.name)}">${__("Enable")}</button>${more_menu(w)}</div></td>
+			</tr>
+			<tr class="anant-wf-states-row" data-states-for="${anant.esc(w.name)}" hidden><td colspan="4">${states_table(w)}</td></tr>`).join("");
+		const others_html = others.length
+			? `${others.length > 6 ? `<input type="search" class="form-control input-sm anant-wf-search" data-wf-search placeholder="${__("Search workflows")}" aria-label="${__("Search workflows")}">` : ""}
+				<div class="anant-table-wrap"><table class="table table-sm anant-wf-table">
+				<thead><tr><th>${__("Workflow")}</th><th>${__("Status")}</th><th>${__("Changed")}</th><th></th></tr></thead>
+				<tbody>${table_rows(others)}</tbody></table></div>`
+			: `<p class="text-muted">${__("No other task workflows. Create one in ERPNext, or start from a ready-made template.")}</p>`;
+
+		const templates_html = templates.length
+			? `<details class="anant-wf-templates"><summary>${__("Ready-made templates ({0})", [templates.length])}</summary>
+				<p class="text-muted small">${__("Starting points that come with Anant. Make your own copy to change it in ERPNext; the original stays as it is.")}</p>
+				<div class="anant-table-wrap"><table class="table table-sm anant-wf-table"><tbody>${templates.map((w) => `<tr data-wf-row="${anant.esc(w.name)}">
+					<td><a href="#" data-toggle-states="${anant.esc(w.name)}" class="anant-wf-name">${anant.esc(w.name)}</a>
+						<div class="anant-item-meta">${summary(w)}</div></td>
+					<td class="text-right"><div class="anant-row-actions">
+						<button class="btn btn-xs btn-default" data-use-template="${anant.esc(w.name)}">${__("Use this template")}</button>
+						${more_menu(w, [`<li><a class="dropdown-item" href="#" data-enable="${anant.esc(w.name)}">${__("Enable as it is")}</a></li>`])}</div></td>
+				</tr>
+				<tr class="anant-wf-states-row" data-states-for="${anant.esc(w.name)}" hidden><td colspan="2">${states_table(w)}</td></tr>`).join("")}</tbody></table></div>
+			</details>`
+			: "";
+
+		$p.html(
+			anant.ui.section(__("Workflow in use"), current,
+				`<a class="btn btn-xs btn-default" href="/app/workflow/new?document_type=Task">${__("Create new workflow")}</a>`) +
+			anant.ui.section(__("Other task workflows"), others_html + templates_html) +
+			`<div class="anant-map-host"></div>`
+		);
+		// links in the menus that stand for an action must not change the page address
+		$p.on("click", "a[href='#']", (e) => e.preventDefault());
+		$p.find("[data-toggle-states]").on("click", function () {
+			const name = String($(this).data("toggle-states"));
+			const $row = $p.find(`[data-states-for="${CSS.escape(name)}"]`);
+			$row.attr("hidden", !$row.attr("hidden"));
+		});
+		$p.find("[data-wf-search]").on("input", function () {
+			const q = ($(this).val() || "").toLowerCase();
+			$p.find(".anant-wf-table [data-wf-row]").each(function () {
+				const hit = String($(this).data("wf-row")).toLowerCase().includes(q);
+				$(this).toggle(hit);
+				if (!hit) $(this).next("[data-states-for]").attr("hidden", true);
+			});
+		});
+		$p.find("[data-use-template]").on("click", function () {
+			const wf = String($(this).data("use-template"));
+			frappe.prompt(
+				[{ fieldtype: "Data", fieldname: "name", label: __("Name of your workflow"), reqd: 1, default: wf.replace(/^Anant /, "") + " " + __("(our copy)") }],
+				(v) => anant.call("setup.copy_workflow", { workflow: wf, name: v.name }).then((name) => {
+					frappe.show_alert({ message: __("Created {0}. Change it in ERPNext, then Configure and Enable it here.", [anant.esc(name)]), indicator: "green" }, 8);
+					render();
+				}),
+				__("Use {0}", [wf]),
+				__("Make my copy")
+			);
+		});
 		const make_copy = (wf, btn) =>
 			frappe.confirm(__("Make an inactive copy of {0} without the steps that cannot run here? The original is not changed.", [anant.esc(wf)]),
 				() => anant.call("setup.make_working_copy", { workflow: wf }, btn).then((name) => {

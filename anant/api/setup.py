@@ -27,7 +27,24 @@ def state():
 		wf.broken = workflows.broken_conditions(frappe.get_cached_doc("Workflow", wf.name))
 		# the workflow's own states and the ERPNext roles that act in each, before any map is saved
 		wf.states = [
-			{k: m[k] for k in ("name", "color", "roles", "open_review", "final_level", "is_closed", "is_cancelled", "is_rework")}
+			{
+				k: m[k]
+				for k in (
+					"name",
+					"color",
+					"roles",
+					"open_review",
+					"final_level",
+					"is_closed",
+					"is_cancelled",
+					"is_rework",
+					"checks_must_pass",
+					"meaning",
+					"flow_index",
+					"reachable",
+					"leads_to",
+				)
+			}
 			for m in workflows.states_meta(None, wf.name)
 		]
 		wf.flaw_count = sum(
@@ -109,6 +126,16 @@ def make_working_copy(workflow: str):
 	"""Copy a Task workflow without the steps that cannot run on this site."""
 	_guard()
 	return workflows.working_copy(workflow)
+
+
+@frappe.whitelist(methods=["POST"])
+def copy_workflow(workflow: str, name: str):
+	"""A customer's own copy of a workflow (for example a ready-made template) to change in
+	ERPNext. The copy is inactive and keeps the meanings set on the original."""
+	_guard()
+	if not (name or "").strip():
+		frappe.throw(_("Give the new workflow a name."))
+	return workflows.working_copy(workflow, name=name)
 
 
 @frappe.whitelist(methods=["GET"])
