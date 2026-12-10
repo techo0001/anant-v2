@@ -59,7 +59,10 @@ anant.ui.register("anant-setup-wizard", __("Anant Setup Wizard"), (page) => {
 		const $b = page.$body.find(".anant-wizard-body");
 		if (step === 1) choice.companies = $b.find("[data-c]:checked").map(function () { return $(this).data("c"); }).get();
 		if (step === 2) $b.find("[data-k]").each(function () { choice.features[$(this).data("k")] = this.checked ? 1 : 0; });
-		if (step === 3 && read_map) choice.workflow.rows = read_map();
+		if (step === 3 && read_map) {
+			choice.workflow.rows = read_map();
+			Object.assign(choice.workflow, read_map.settings());
+		}
 		if (step === 4 && read_duties) choice.duties = read_duties();
 		if (step === 5 && people_list) {
 			choice.people = $b.find("[data-user]").map(function () {
@@ -97,7 +100,7 @@ anant.ui.register("anant-setup-wizard", __("Anant Setup Wizard"), (page) => {
 	};
 
 	const workflow = ($b) => {
-		$b.html(`<p class="text-muted">${__("Choose the ERPNext workflow your tasks follow, then confirm which Anant stage each state belongs to. Build your own in ERPNext's Workflow screen and it shows up here.")}</p>
+		$b.html(`<p class="text-muted">${__("Choose the ERPNext workflow your tasks follow, then confirm what each of its states means: review, rework, closed or cancelled. Build your own in ERPNext's Workflow screen and it shows up here.")}</p>
 			<select class="form-control input-sm" data-wf aria-label="${__("Workflow")}" style="max-width: 360px">
 				${s.workflows.map((w) => `<option value="${anant.esc(w.name)}" ${w.name === choice.workflow.name ? "selected" : ""}>${anant.esc(w.name)}${w.is_active ? " (" + __("in use") + ")" : ""}</option>`).join("")}
 			</select>
@@ -180,6 +183,8 @@ anant.ui.register("anant-setup-wizard", __("Anant Setup Wizard"), (page) => {
 				frappe.msgprint(__("Setup is saved, but the workflow was not switched on because of the problems listed. Fix them in Anant Setup."));
 			} else {
 				frappe.show_alert({ message: __("Anant is set up"), indicator: "green" });
+				if ((r.workflow_flaws || []).length)
+					frappe.show_alert({ message: __("The flaw check has {0} pieces of advice about your workflow. See Anant Setup > Workflows.", [r.workflow_flaws.length]), indicator: "orange" }, 10);
 			}
 			if (frappe.boot.anant) frappe.boot.anant.setup_complete = true;
 			frappe.set_route(r.home || "anant-setup");

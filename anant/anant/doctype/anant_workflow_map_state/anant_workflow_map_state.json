@@ -8,6 +8,9 @@
   "workflow_state",
   "stage",
   "start_timer",
+  "is_closed",
+  "is_cancelled",
+  "is_rework",
   "open_review",
   "review_level",
   "level_label",
@@ -30,16 +33,42 @@
    "columns": 2,
    "fieldname": "stage",
    "fieldtype": "Select",
-   "in_list_view": 1,
+   "in_list_view": 0,
    "label": "Anant stage",
    "options": "Not started\nIn progress\nIn review\nChanges needed\nDone\nCancelled",
-   "reqd": 1
+   "reqd": 0,
+   "hidden": 1,
+   "description": "Worked out from the ticks on this row. Kept for older reports and screens."
   },
   {
    "columns": 1,
    "fieldname": "start_timer",
    "fieldtype": "Check",
    "label": "Start the clock"
+  },
+  {
+   "columns": 1,
+   "fieldname": "is_closed",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Closed (done)",
+   "description": "Task is finished. Stops overdue counts and requires checks to pass."
+  },
+  {
+   "columns": 1,
+   "fieldname": "is_cancelled",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Cancelled",
+   "description": "Task is cancelled. Excluded from open work and overdue counts."
+  },
+  {
+   "columns": 1,
+   "fieldname": "is_rework",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Rework / send back",
+   "description": "Work sent back for changes. Requires Amendment Remarks and increments rework count."
   },
   {
    "columns": 1,
@@ -53,7 +82,7 @@
    "depends_on": "open_review",
    "fieldname": "review_level",
    "fieldtype": "Int",
-   "in_list_view": 1,
+   "in_list_view": 0,
    "label": "Review level",
    "description": "Order of this review in the chain: 1 is the first reviewer. Filled in when the workflow is loaded."
   },
@@ -62,9 +91,9 @@
    "depends_on": "open_review",
    "fieldname": "level_label",
    "fieldtype": "Data",
-   "in_list_view": 1,
+   "in_list_view": 0,
    "label": "Level name",
-   "description": "Your company's name for this review, for example Tech Lead review."
+   "description": "Leave blank to show the workflow state's own name."
   },
   {
    "columns": 1,
@@ -99,7 +128,7 @@
  "index_web_pages_for_search": 0,
  "istable": 1,
  "links": [],
- "modified": "2026-12-09 14:00:00.000000",
+ "modified": "2026-12-10 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Anant",
  "name": "Anant Workflow Map State",

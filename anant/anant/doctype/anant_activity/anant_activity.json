@@ -15,6 +15,7 @@
   "detail_section",
   "from_stage",
   "to_stage",
+  "from_workflow_state",
   "workflow_state",
   "cb2",
   "reference_doctype",
@@ -90,6 +91,11 @@
    "options": "\nNot started\nIn progress\nIn review\nChanges needed\nDone\nCancelled"
   },
   {
+   "fieldname": "from_workflow_state",
+   "fieldtype": "Data",
+   "label": "From workflow state"
+  },
+  {
    "fieldname": "workflow_state",
    "fieldtype": "Data",
    "label": "Workflow state"
@@ -124,7 +130,7 @@
  "in_create": 1,
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-09 12:00:00.000000",
+ "modified": "2026-12-10 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Anant",
  "name": "Anant Activity",

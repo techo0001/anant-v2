@@ -24,8 +24,8 @@ anant.ui.register("anant-my-work", __("My Work"), (page) => {
 						${__("Coming later. This space is kept for points once the scoring design is ready.")}</div>
 					</div>
 				</div>`);
-			anant.ui.stage_tabs(page.$body.find(".anant-stage-tabs"), d.by_stage, (rows) =>
-				anant.ui.task_rows(rows, { share: true, actions: true })
+			anant.ui.stage_tabs(page.$body.find(".anant-stage-tabs"), d.by_state || d.by_stage, (rows) =>
+				anant.ui.task_rows(rows, { share: true, actions: true, states: d.by_state ? d.states : null })
 			);
 			anant.ui.bind_task_actions(page.$body, () => render());
 			anant.ui.bind_delegation(page.$body, render);

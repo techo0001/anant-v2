@@ -52,6 +52,10 @@ def validate(doc, method=None):
 	):
 		# the Stage was set directly, e.g. a card dragged on the Kanban board
 		workflows.apply_requested_stage(doc, before, doc.anant_stage)
+	new_state = workflows.task_state(doc)
+	if before is not None and new_state and new_state != old_state:
+		# a state set straight on the field (the Kanban board) gets the state's own Task status too
+		workflows._apply_state_update(doc, new_state)
 	new_stage = workflows.stage_for(doc, wf_map)
 	moved = before is not None and (
 		old_state != workflows.task_state(doc)
@@ -217,7 +221,7 @@ def after_insert(doc, method=None):
 		"Stage change",
 		_("Task created"),
 		to_stage=doc.anant_stage,
-		workflow_state=workflows.task_state(doc),
+		workflow_state=workflows.task_display_state(doc),
 	)
 
 
@@ -239,12 +243,11 @@ def on_update(doc, method=None):
 	activity.log(
 		doc,
 		"Stage change",
-		_("{0} moved the task to {1}").format(
-			full_name(frappe.session.user), workflows.task_state(doc) or _(doc.anant_stage)
-		),
+		_("{0} moved the task to {1}").format(full_name(frappe.session.user), workflows.task_display_state(doc)),
 		from_stage=old_stage,
 		to_stage=doc.anant_stage,
-		workflow_state=workflows.task_state(doc),
+		from_workflow_state=old_state or workflows.task_display_state(before),
+		workflow_state=workflows.task_display_state(doc),
 	)
 
 	if doc.anant_stage == STAGE_CHANGES and old_stage != STAGE_CHANGES:
@@ -274,7 +277,7 @@ def on_update(doc, method=None):
 	if (row and row.notify_manager) or (not row and get_settings().notify_manager_on_stage_change):
 		activity.notify(
 			deciders_for(doc, team.team_users(doc)),
-			_("{0} is now {1}").format(doc.subject, _(doc.anant_stage)),
+			_("{0} is now {1}").format(doc.subject, workflows.task_display_state(doc)),
 			doc=doc,
 		)
 

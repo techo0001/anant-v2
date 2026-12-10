@@ -51,8 +51,53 @@ anant.ui.pill = (stage) => {
 	return `<span class="indicator-pill ${s.color} anant-pill">${__(s.key)}</span>`;
 };
 
-// The six-stage track: the one visual device repeated on every screen.
-anant.ui.track = (current, opts = {}) => {
+// A workflow state pill in its ERPNext colour (Workflow State style). Falls back to the stage
+// pill for older data.
+anant.ui.state_meta = (name, states) => (states || []).find((s) => s.name === name);
+anant.ui.state_pill = (name, states) => {
+	const m = anant.ui.state_meta(name, states);
+	if (!m) return anant.STAGES.some((s) => s.key === name) ? anant.ui.pill(name) : `<span class="indicator-pill gray anant-pill">${anant.esc(__(name || ""))}</span>`;
+	return `<span class="indicator-pill ${anant.esc(m.color || "gray")} anant-pill">${anant.esc(__(m.name))}</span>`;
+};
+anant.ui.role_badges = (roles) =>
+	(roles || []).map((r) => `<span class="anant-role-badge">${anant.esc(__(r))}</span>`).join(" ");
+
+// The workflow's own states as a track, in workflow order, any number of them.
+anant.ui.native_track = (current, states, opts = {}) => {
+	const cur = anant.ui.state_meta(current, states);
+	if (cur && cur.is_cancelled) {
+		return `<div class="anant-track anant-track-cancelled" role="img" aria-label="${__("State")}: ${anant.esc(current)}">
+			${anant.ui.state_pill(current, states)}</div>`;
+	}
+	const order = states.filter((s) => !s.is_cancelled);
+	const idx = order.findIndex((s) => s.name === current);
+	const reached = (i) => {
+		if (idx < 0) return false;
+		if (cur && cur.is_rework) {
+			// sent back: the work states before it count, review and done states after it do not
+			return i === idx || (i < idx && !order[i].open_review && !order[i].checks_must_pass && !order[i].is_rework);
+		}
+		return i <= idx && !order[i].is_rework;
+	};
+	const segs = order
+		.map(
+			(s, i) => `<div class="anant-track-seg ${reached(i) ? "is-color-" + anant.esc(s.color || "gray") : ""} ${
+				s.name === current ? "is-current" : ""
+			}" title="${anant.esc(__(s.name))}">
+				<span class="anant-track-bar"></span>
+				${opts.compact ? "" : `<span class="anant-track-label">${anant.esc(__(s.name))}</span>`}
+			</div>`
+		)
+		.join("");
+	return `<div class="anant-track anant-track-native ${opts.compact ? "anant-track-compact" : ""}" role="img"
+		style="--anant-track-cols: ${order.length}" aria-label="${__("State")}: ${anant.esc(__(current || ""))}">${segs}</div>`;
+};
+
+// The track: the one visual device repeated on every screen. With the workflow's states
+// (track(state, states, opts)) it shows them; track(stage, opts) still shows the six stages.
+anant.ui.track = (current, states_or_opts = {}, more = {}) => {
+	if (Array.isArray(states_or_opts)) return anant.ui.native_track(current, states_or_opts, more);
+	const opts = states_or_opts;
 	const order = anant.STAGES.filter((s) => s.key !== "Cancelled");
 	if (current === "Cancelled") {
 		return `<div class="anant-track anant-track-cancelled" role="img" aria-label="${__("Stage")}: ${__("Cancelled")}">
@@ -133,11 +178,16 @@ anant.ui.bind_delegation = ($el, refresh) =>
 	});
 
 // Review levels: where a round is in the chain, and what each level did.
-anant.ui.level_badge = (v) =>
-	v && v.multi_level && v.current_level
-		? `<span class="anant-badge anant-badge-level" title="${anant.esc(v.levels.map((l) => `${l.level}. ${l.label}`).join("  ·  "))}">${__(
-				"Level {0} of {1}: {2}", [v.current_level, v.levels.length, anant.esc(v.current_label)])}</span>`
-		: "";
+anant.ui.level_badge = (v) => {
+	if (!v || !v.current_level) return "";
+	const chain = (v.levels || []).map((l) => `${l.level}. ${l.workflow_state || l.label}${(l.roles || []).length ? ` (${l.roles.join(", ")})` : ""}`).join("  ·  ");
+	const roles = (v.current_roles || []).join(", ");
+	const text = v.multi_level
+		? (roles ? __("Level {0} of {1}: {2} ({3})", [v.current_level, v.levels.length, v.current_state || v.current_label, roles])
+			: __("Level {0} of {1}: {2}", [v.current_level, v.levels.length, v.current_label]))
+		: (roles ? __("Waiting on {0}", [roles]) : "");
+	return text ? `<span class="anant-badge anant-badge-level" title="${anant.esc(chain)}">${anant.esc(text)}</span>` : "";
+};
 // What a reviewer asked to change, for the task's own people (any review level).
 anant.ui.feedback = (fb) => {
 	if (!fb) return "";
@@ -153,7 +203,9 @@ anant.ui.feedback = (fb) => {
 anant.ui.review_steps = (steps) =>
 	(steps || []).length
 		? `<ol class="anant-level-steps">${steps
-				.map((s) => `<li><span class="anant-level-name">${anant.esc(s.level_label || "")}</span>
+				.map((s) => `<li>${s.role ? `<span class="anant-role-badge">${anant.esc(__(s.role))}</span>` : ""}
+				${s.level_label && s.level_label !== s.role ? `<span class="anant-level-name">${anant.esc(s.level_label)}</span>` : ""}
+				${s.action ? `<span class="anant-item-meta">${anant.esc(__(s.action))}</span>` : ""}
 				<span class="indicator-pill ${{ "Recommended approval": "blue", "Approved": "green", "Recommended changes": "orange", "Sent back": "orange", "Skipped": "gray" }[s.outcome] || "gray"}">${__(s.outcome)}</span>
 				${s.outcome === "Skipped" ? "" : `<span class="anant-item-meta">${anant.esc(s.by_name || "")}${s.acting_for_name ? " " + __("(acting for {0})", [anant.esc(s.acting_for_name)]) : ""} · ${anant.ui.ago(s.on)}</span>`}
 				${s.notes ? `<div class="anant-quote">${anant.esc(s.notes)}</div>` : ""}</li>`)
@@ -332,7 +384,7 @@ anant.ui.task_rows = (tasks, opts = {}) => {
 			<div class="anant-row-main">
 				${anant.ui.task_link(t.name, t.subject)}
 				<div class="anant-row-sub">${anant.esc(t.project || "")}${
-				t.workflow_state ? " · " + anant.esc(t.workflow_state) : ""
+				t.workflow_state && t.workflow_state !== (t.display_state || "") && !opts.states ? " · " + anant.esc(t.workflow_state) : ""
 			} ${anant.ui.rework_badge(t.anant_rework_count)} ${anant.ui.blocked_badge(t.blocked_by)}</div>
 			</div>
 			${opts.owner ? `<div class="anant-row-person">${anant.ui.avatar(t.owner_user)} ${anant.esc(t.owner_name || "")}</div>` : ""}
@@ -340,7 +392,7 @@ anant.ui.task_rows = (tasks, opts = {}) => {
 			<div class="anant-row-due ${t.overdue ? "is-late" : ""}">${
 				t.exp_end_date ? (t.overdue ? __("Late") + " · " : "") + anant.ui.date(t.exp_end_date) : ""
 			}</div>
-			<div class="anant-row-stage">${anant.ui.pill(t.anant_stage)}</div>
+			<div class="anant-row-stage">${opts.states ? anant.ui.state_pill(t.display_state || t.anant_stage, opts.states) : anant.ui.pill(t.anant_stage)}</div>
 			${opts.actions ? anant.ui.task_actions(t, opts) : ""}
 		</div>`
 		)
@@ -350,7 +402,17 @@ anant.ui.task_rows = (tasks, opts = {}) => {
 // Stage tabs: one tab per stage with counts, an optional search box above, and a list that
 // scrolls inside the card. Tabs and search stay put while the list scrolls.
 anant.ui.stage_tabs = ($el, by_stage, render_list, opts = {}) => {
-	const stages = anant.STAGES.filter((s) => by_stage[s.key] !== undefined);
+	// with opts.states (the workflow's own states) there is one tab per state, in workflow order
+	const stages = opts.states
+		? Object.keys(by_stage).map((name) => {
+				const m = anant.ui.state_meta(name, opts.states) || { color: "gray" };
+				return { key: name, css: "color-" + (m.color || "gray"), label: name };
+			})
+		: anant.STAGES.filter((s) => by_stage[s.key] !== undefined);
+	if (!stages.length) {
+		$el.html(render_list([]));
+		return;
+	}
 	let active = opts.active || (stages.find((s) => (by_stage[s.key] || []).length) || stages[0]).key;
 	let query = "";
 	const rows_for = (key) => (by_stage[key] || []).filter((r) => anant.ui.matches(r, query));
@@ -358,15 +420,15 @@ anant.ui.stage_tabs = ($el, by_stage, render_list, opts = {}) => {
 	const draw_tabs = () =>
 		$el.find(".anant-tabs").html(stages
 			.map(
-				(s) => `<button role="tab" class="anant-tab ${s.key === active ? "active" : ""}" data-stage="${s.key}"
-				aria-selected="${s.key === active}"><span class="anant-dot is-${s.css}"></span>${__(s.key)}
+				(s) => `<button role="tab" class="anant-tab ${s.key === active ? "active" : ""}" data-stage="${anant.esc(s.key)}"
+				aria-selected="${s.key === active}"><span class="anant-dot is-${anant.esc(s.css)}"></span>${anant.esc(__(s.key))}
 				<span class="anant-count">${rows_for(s.key).length}</span></button>`
 			)
 			.join(""));
 	$el.html(`<div class="anant-list-head">${opts.search !== false ? anant.ui.search(opts.search_label) : ""}
 		<div class="anant-tabs" role="tablist"></div></div><div class="anant-tab-panel" role="tabpanel"></div>`);
 	$el.off("click.anant-stage-tabs").on("click.anant-stage-tabs", ".anant-tab", function () {
-		active = $(this).data("stage");
+		active = String($(this).data("stage"));
 		draw_tabs();
 		draw_list();
 	});

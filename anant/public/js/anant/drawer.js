@@ -135,14 +135,14 @@ anant.drawer.render = (d, $root, changed) => {
 				<h2>${anant.esc(d.subject)}</h2>
 				<div class="anant-drawer-meta"><span class="anant-mono">${anant.esc(task)}</span>
 					${d.project ? `<span class="anant-badge">${anant.esc(d.project)}</span>` : ""}
-					${anant.ui.pill(d.stage)}
+					${anant.ui.state_pill(d.display_state || d.stage, d.states)}
 					${d.exp_end_date ? `<span class="${overdue ? "anant-late" : "text-muted"}">${__("Due {0}", [anant.ui.date(d.exp_end_date)])}</span>` : ""}
 					${anant.ui.level_badge(d.review_level)} ${anant.ui.rework_badge(d.rework_count)} ${anant.ui.blocked_badge(d.blocked_by)}</div>
 			</div>
 			<button class="btn btn-xs btn-default anant-drawer-close" data-close aria-label="${__("Close")}">&times;</button>
 		</div>
 		${stopped}${blocked}
-		${anant.ui.track(d.stage)}
+		${d.states ? anant.ui.track(d.display_state, d.states) : anant.ui.track(d.stage)}
 		${anant.ui.feedback(d.feedback)}
 		<div class="anant-drawer-actions">
 			${forward ? step_btn(forward, true) : ""}

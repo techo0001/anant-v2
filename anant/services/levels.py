@@ -75,12 +75,31 @@ def roles_at(workflow: str, state: str, wf_map=None) -> list[str]:
 	are read from the saved map when there is one, so custom-named cancel states count."""
 	wf = frappe.get_cached_doc("Workflow", workflow)
 	if wf_map is not None and wf_map.get("states"):
-		stages = {r.workflow_state: r.stage for r in wf_map.states}
+		cancelled = {r.workflow_state for r in wf_map.states if workflows.is_cancelled_state(r) or r.stage == STAGE_CANCELLED}
 	else:
-		stages = {r["workflow_state"]: r["stage"] for r in workflows.suggested_rows(workflow)}
-	return sorted(
-		{t.allowed for t in wf.transitions if t.state == state and stages.get(t.next_state) != STAGE_CANCELLED}
-	)
+		cancelled = {r["workflow_state"] for r in workflows.suggested_rows(workflow) if r.get("is_cancelled")}
+	return sorted({t.allowed for t in wf.transitions if t.state == state and t.next_state not in cancelled})
+
+
+def acted_role(task, state: str, action: str, user: str | None = None, boss: str | None = None) -> str | None:
+	"""The workflow role someone used to take `action` from `state`: the first role on a matching
+	step that they (or the person they cover for) hold."""
+	import frappe.permissions as perms
+
+	workflow = workflows.active_workflow()
+	if not workflow or not state:
+		return None
+	user = user or frappe.session.user
+	allowed = []
+	for t in frappe.get_cached_doc("Workflow", workflow).transitions:
+		if t.state == state and (not action or t.action == action) and t.allowed not in allowed:
+			allowed.append(t.allowed)
+	if not allowed:
+		return None
+	if user == "Administrator" or len(allowed) == 1:
+		return allowed[0]
+	held = set(perms.get_roles(user)) | (set(perms.get_roles(boss)) if boss else set())
+	return next((r for r in allowed if r in held), allowed[0])
 
 
 def detect(workflow: str, rows: list[dict], force: bool = False) -> list[dict]:
@@ -92,6 +111,7 @@ def detect(workflow: str, rows: list[dict], force: bool = False) -> list[dict]:
 	"""
 	wf = frappe.get_doc("Workflow", workflow)
 	stage = {r["workflow_state"]: r.get("stage") for r in rows}
+	flags = {r["workflow_state"]: r for r in rows}
 	review = [r for r in rows if cint(r.get("open_review"))]
 	if not review:
 		return rows
@@ -112,12 +132,15 @@ def detect(workflow: str, rows: list[dict], force: bool = False) -> list[dict]:
 	finals = []
 	for n, r in enumerate(review, start=1):
 		r["review_level"] = n
-		if force or not r.get("level_label"):
-			r["level_label"] = r["workflow_state"]
+		if force:
+			r["level_label"] = ""  # blank: the state's own name is shown
 		leaves = any(
 			t.state == r["workflow_state"]
 			and t.next_state not in review_states
-			and stage.get(t.next_state) not in (STAGE_CHANGES, STAGE_CANCELLED, None)
+			and t.next_state in stage
+			and stage.get(t.next_state) not in (STAGE_CHANGES, STAGE_CANCELLED)
+			and not cint(flags.get(t.next_state, {}).get("is_rework"))
+			and not cint(flags.get(t.next_state, {}).get("is_cancelled"))
 			for t in wf.transitions
 		)
 		if leaves:
@@ -217,14 +240,19 @@ def outcome_for(action: str, new_row, new_stage: str) -> str:
 	return "Approved"
 
 
-def add_step(rnd, row, action: str, outcome: str, notes: str | None = None, user: str | None = None):
+def add_step(
+	rnd, row, action: str, outcome: str, notes: str | None = None, user: str | None = None, role: str | None = None
+):
 	user = user or frappe.session.user
+	if not role and row is not None and action:
+		role = acted_role(None, row.workflow_state, action, user, frappe.flags.get("anant_acting_for"))
 	rnd.append(
 		"steps",
 		{
 			"level": cint(row.review_level) if row else 0,
 			"level_label": label_of(row),
 			"workflow_state": row.workflow_state if row else None,
+			"role": role,
 			"action": action,
 			"outcome": outcome,
 			"by_user": user,
@@ -386,9 +414,10 @@ def _arrived(task, rnd, row, wf_map):
 
 			checks.on_enter_checks_state(task)
 		row = final
-	people = people_at(task, row, team_users(task))
-	for user in people:
-		share_read(task.name, user)  # so "Open task" works from the Review Queue
+	team = team_users(task)
+	people = people_at(task, row, team)
+	for user in people + [d for d in _delegates_of(people) if d not in team]:
+		share_read(task.name, user)  # so "Open task" works from the Review Queue (and for anyone covering)
 	if is_multi(wf_map):
 		activity.notify(people, _("{0} is waiting for {1}").format(task.subject, label_of(row)), doc=task)
 
@@ -396,9 +425,55 @@ def _arrived(task, rnd, row, wf_map):
 # ---------------------------------------------------------------- acting at a level from Anant
 
 
-def actions_for(task, wf_map=None) -> list[dict]:
-	"""Workflow steps the signed-in user can take at the task's current level (cancel left out)."""
-	return [t for t in workflows.transitions_for(task) if t["stage"] != STAGE_CANCELLED]
+def actions_for(task, wf_map=None, boss: str | None = None) -> list[dict]:
+	"""Workflow steps the signed-in user can take at the task's current level (cancel left out).
+
+	With `boss` (someone the user covers for, already checked by the caller) ERPNext's read check
+	is made for the boss: the delegate may not have been shared the task yet."""
+	from anant.services.duties import user_can_access_project
+
+	lift = bool(boss) and not task.flags.ignore_permissions and user_can_access_project(boss, task.get("project"), task.get("company"))
+	if lift:
+		task.flags.ignore_permissions = True
+	try:
+		return [t for t in workflows.transitions_for(task) if t["stage"] != STAGE_CANCELLED]
+	finally:
+		if lift:
+			task.flags.ignore_permissions = False
+
+
+def _delegates_of(people) -> list[str]:
+	"""People covering today (Out of office) for any of `people`."""
+	if not people or not frappe.db.table_exists("Anant Delegation"):
+		return []
+	day = frappe.utils.today()
+	return frappe.get_all(
+		"Anant Delegation",
+		filters={"from_user": ["in", list(people)], "active": 1, "from_date": ["<=", day], "to_date": [">=", day]},
+		pluck="to_user",
+		distinct=True,
+	)
+
+
+def share_with_delegate(from_user: str, to_user: str, company: str | None = None):
+	"""When someone starts covering for `from_user`, let them open the tasks now waiting at a
+	review level where `from_user` acts."""
+	from anant.services.reviews import OPEN
+	from anant.services.team import share_read, team_users
+
+	rounds = frappe.get_all("Anant Review Round", filters={"status": ["in", OPEN]}, pluck="task", limit=500)
+	for name in set(rounds):
+		task = frappe.get_doc("Task", name)
+		if company and task.get("company") != company:
+			continue
+		row = level_row(task, workflows.get_map(task.get("company")))
+		if row is None:
+			continue
+		team = team_users(task)
+		if to_user in team or from_user in team:
+			continue
+		if from_user in people_at(task, row, team):
+			share_read(task.name, to_user)
 
 
 def act(round_name: str, action: str, notes: str | None = None):
@@ -413,22 +488,31 @@ def act(round_name: str, action: str, notes: str | None = None):
 	require_access(task)
 	not_on_own_task(task, "review")
 	from anant.constants import DUTY_REVIEW
-	from anant.services.duties import acting_roles, can_act_on, check_delegation
+	from anant.services.duties import acting_for, acting_for_workflow_roles, acting_roles
+	from anant.services.team import is_member
 
 	wf_map = workflows.get_map(task.company)
 	row = level_row(task, wf_map)
 	if row is None:
 		frappe.throw(_("This task is not at a review level of the workflow."))
-	# the final level is a decision: a reviewer covering for a project manager acts with the
-	# manager's delegated duty there, even though they review on their own elsewhere
-	if is_final(row, wf_map):
-		boss = check_delegation(task, DUTY_DECIDE)
-	else:
-		boss = check_delegation(task, DUTY_REVIEW, DUTY_DECIDE)  # a delegate must be covered here
+	roles = roles_at(wf_map.workflow, row.workflow_state, wf_map)
 	me = frappe.session.user
+	# who the person covers for (Out of office): someone holding the workflow's own role at this
+	# level, or for older setups the review or decide duty
+	frappe.flags.anant_acting_for = None
+	boss = acting_for_workflow_roles(roles, task.company, me)
+	if not boss and me != "Administrator" and not (set(frappe.get_roles(me)) & set(roles)):
+		boss = acting_for(DUTY_DECIDE if is_final(row, wf_map) else DUTY_REVIEW, task.company, me)
+	if boss and is_member(task, boss):
+		frappe.throw(
+			_("You are acting for {0}, who is one of this task's users, so you cannot act on it.").format(full_name(boss)),
+			frappe.PermissionError,
+		)
+	frappe.flags.anant_acting_for = boss
 	if me != "Administrator":
 		earlier = [s for s in rnd.steps if s.by_user == me and s.outcome != "Skipped" and s.level != cint(row.review_level)]
 		if earlier:
+			frappe.flags.anant_acting_for = None
 			frappe.throw(
 				_("You already acted on this round at {0}, so someone else has to act at {1}.").format(
 					earlier[-1].level_label, label_of(row)
@@ -436,23 +520,34 @@ def act(round_name: str, action: str, notes: str | None = None):
 				frappe.PermissionError,
 			)
 	with acting_roles(boss):
-		step = next((t for t in actions_for(task, wf_map) if t["action"] == action), None)
+		step = next((t for t in actions_for(task, wf_map, boss) if t["action"] == action), None)
 	if not step:
+		frappe.flags.anant_acting_for = None
+		if roles and action in {t.action for t in frappe.get_cached_doc("Workflow", wf_map.workflow).transitions if t.state == row.workflow_state}:
+			frappe.throw(_("Only {0} can take this step on this task.").format(", ".join(roles)), frappe.PermissionError)
 		frappe.throw(_("'{0}' is not a step you can take on this task now.").format(_(action)))
 	notes = (notes or "").strip()
 	if step.get("needs_reason") and not notes:
 		frappe.throw(_("Please enter the reason for amendment."))
 	frappe.flags.anant_level_action = action
 	frappe.flags.anant_level_notes = notes or None
+	if boss:
+		from anant.services.team import share_read
+
+		share_read(task.name, me)  # the person covering can open the task they act on
 	try:
 		if step["stage"] == STAGE_CHANGES:
 			reviews.write_amendment_remarks(task, notes)
 			reviews._set_decision(rnd, "Sent back", notes)
 			frappe.flags.anant_decision_in_progress = True
 		elif not step["open_review"]:
-			# leaving the review levels (to done, or to a state where checks run) is the decision
-			if not can_act_on(task, DUTY_DECIDE):
-				frappe.throw(_("Only a project manager can make the final decision."), frappe.PermissionError)
+			# leaving the review levels (to done, or to a state where checks run) is the decision.
+			# The workflow offered this step to the person (or the one they cover for), so its own
+			# role decides: a Director or Client Approver needs no Anant duty for it.
+			if not is_final(row, wf_map) and step.get("next_state") not in {
+				t.next_state for t in frappe.get_cached_doc("Workflow", wf_map.workflow).transitions if t.state == row.workflow_state
+			}:
+				frappe.throw(_("The workflow does not allow this step from {0}.").format(label_of(row)), frappe.PermissionError)
 			reviews._set_decision(rnd, "Approved", notes)
 			frappe.flags.anant_decision_in_progress = True
 		reviews._apply(task, action)
@@ -471,17 +566,31 @@ def round_view(rnd, task=None, wf_map=None, actions=None) -> dict:
 	wf_map = wf_map if wf_map is not None else workflows.get_map(task.get("company"))
 	rows = level_rows(wf_map)
 	row = level_row(task, wf_map)
+	workflow = wf_map.workflow if wf_map else None
 	return {
 		"round": rnd.name,
 		"multi_level": len(rows) > 1,
-		"levels": [{"level": cint(r.review_level), "label": label_of(r), "final": is_final(r, wf_map)} for r in rows],
+		"levels": [
+			{
+				"level": cint(r.review_level),
+				"label": label_of(r),
+				"workflow_state": r.workflow_state,
+				"final": is_final(r, wf_map),
+				"roles": roles_at(workflow, r.workflow_state, wf_map),
+			}
+			for r in rows
+		],
 		"current_level": cint(row.review_level) if row else 0,
 		"current_label": label_of(row),
+		"current_state": row.workflow_state if row else workflows.task_state(task),
+		"current_roles": roles_at(workflow, row.workflow_state, wf_map) if (workflow and row) else [],
 		"at_final": bool(row and is_final(row, wf_map)),
 		"steps": [
 			{
 				"level": s.level,
 				"level_label": s.level_label,
+				"workflow_state": s.get("workflow_state") or "",
+				"role": s.get("role") or "",
 				"action": s.action,
 				"outcome": s.outcome,
 				"by": s.by_user,
@@ -502,10 +611,12 @@ NEVER_AUTO_DUTY = ("Administrator", "System Manager", "All", "Guest", "Desk User
 def ensure_review_duty(wf_map) -> list[str]:
 	"""Give the roles of a review chain the duties they need to act.
 
-	Roles at an earlier level get "Review submitted work" (Review Queue). Roles at the final level
-	make the decision, so they get "Decide on reviews and approve requests", unless they are roles
-	that do the work (hold "Work on tasks"; for example Projects User), which only get Review.
-	Roles that already hold Review or Decide are left alone. Returns "duty: role" for each row
+	Every review-level role gets "Review submitted work" (Review Queue and the project access it
+	needs). The workflow's own role is what lets them approve at the final level, so a Director or
+	Client Approver needs nothing more. Only when the map asks for it ("Give final-level roles Team
+	Board & Approvals access") do final-level roles get "Decide on reviews and approve requests",
+	and never roles that do the work (hold "Work on tasks"). Roles that already hold Review or
+	Decide are left alone. Returns "duty: role" for each row
 	added, so setup can say what changed."""
 	from anant.constants import DUTY_REVIEW, DUTY_WORK
 	from anant.services.duties import clear_cache, get_duty_roles
@@ -523,7 +634,7 @@ def ensure_review_duty(wf_map) -> list[str]:
 		for role in roles_at(wf_map.workflow, row.workflow_state, wf_map):
 			if role in NEVER_AUTO_DUTY or role in deciders:
 				continue
-			if final and role not in workers:
+			if final and cint(wf_map.get("grant_decide_duty_on_final")) and role not in workers:
 				duty = DUTY_DECIDE
 			elif role in have:
 				continue

@@ -101,6 +101,24 @@ def acting_for(duty: str, company: str | None = None, user: str | None = None) -
 	return None
 
 
+def acting_for_workflow_roles(roles, company: str | None = None, user: str | None = None) -> str | None:
+	"""The person `user` covers for (Out of office) who holds one of the workflow roles `roles`,
+	when `user` does not hold one themselves. None when they hold one, or no delegation covers it
+	for this company."""
+	import frappe.permissions as perms
+
+	user = user or frappe.session.user
+	roles = set(roles or ())
+	if not roles or user == "Administrator" or set(perms.get_roles(user)) & roles:
+		return None
+	for row in delegations_to(user):
+		if row.company and company and row.company != company:
+			continue
+		if set(perms.get_roles(row.from_user)) & roles:
+			return row.from_user
+	return None
+
+
 def can_act(duty: str, company: str | None = None, user: str | None = None) -> bool:
 	user = user or frappe.session.user
 	return duty in _own_duties(user) or bool(acting_for(duty, company, user))

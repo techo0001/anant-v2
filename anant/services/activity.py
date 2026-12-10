@@ -18,6 +18,7 @@ def log(
 	to_stage=None,
 	workflow_state=None,
 	user=None,
+	from_workflow_state=None,
 ):
 	"""task may be a Task document or a name."""
 	if isinstance(task, str):
@@ -37,6 +38,7 @@ def log(
 			"on": now_datetime(),
 			"from_stage": from_stage,
 			"to_stage": to_stage,
+			"from_workflow_state": from_workflow_state,
 			"workflow_state": workflow_state,
 			"reference_doctype": reference.doctype if reference else None,
 			"reference_name": reference.name if reference else None,

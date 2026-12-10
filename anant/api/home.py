@@ -54,12 +54,30 @@ def _task_fields() -> list[str]:
 
 
 def _with_stage(tasks):
-	"""Tasks made before Anant was installed have no stage yet: work it out from their status."""
+	"""Tasks made before Anant was installed have no stage yet: work it out from their status.
+	Every task also gets its state as people see it (the workflow's own state name)."""
+	closed = workflows.closed_state_names()
 	for t in tasks:
 		if not t.anant_stage:
 			t.anant_stage = TASK_STATUS_STAGE.get(t.status or "Open", STAGES[0])
 		t.setdefault("workflow_state", None)
+		t.display_state = workflows.task_display_state(t)
+		t.is_closed = t.display_state in closed or t.anant_stage in CLOSED_STAGES
 	return tasks
+
+
+def _by_state(tasks, states, skip_cancelled=False) -> dict:
+	"""Tasks grouped by state, in workflow order. A task in a state the workflow no longer has is
+	still listed, under its own state, so no task disappears."""
+	out = {m["name"]: [] for m in states if not (skip_cancelled and m["is_cancelled"])}
+	for t in tasks:
+		out.setdefault(t.display_state or "", []).append(t)
+	return out
+
+
+def _count_states(tasks, states, test) -> int:
+	names = {m["name"] for m in states if test(m)}
+	return len([t for t in tasks if t.display_state in names])
 
 
 def _with_blockers(tasks):
@@ -142,11 +160,7 @@ def _my_tasks(user):
 		t.transitions = actions.get(t.name, [])
 		t.my_role = role_of[t.name].member_role
 		t.my_share = role_of[t.name].share
-		t.overdue = bool(
-			t.exp_end_date
-			and getdate(t.exp_end_date) < getdate(today())
-			and t.anant_stage not in CLOSED_STAGES
-		)
+		t.overdue = bool(t.exp_end_date and getdate(t.exp_end_date) < getdate(today()) and not t.is_closed)
 	return tasks
 
 
@@ -158,6 +172,8 @@ def my_work():
 	by_stage = {s: [] for s in STAGES}
 	for t in tasks:
 		by_stage.setdefault(t.anant_stage or STAGES[0], []).append(t)
+	states = workflows.states_meta()
+	by_state = _by_state(tasks, states)
 	waiting = req_service.pending_for(user)
 	# work sent back to me, and changes a reviewer at an earlier level asked for
 	from anant.services import levels
@@ -218,10 +234,12 @@ def my_work():
 		h.to_name = full_name(h.to_user)
 	for h in mine["help"]:
 		h.to_name = full_name(h.ask_user)
-	open_count = len([t for t in tasks if t.anant_stage not in CLOSED_STAGES])
+	open_count = len([t for t in tasks if not t.is_closed])
 	return {
 		"delegation": _delegation_info(user),
 		"first_name": (frappe.db.get_value("User", user, "first_name") or ""),
+		"states": states,
+		"by_state": by_state,
 		"by_stage": by_stage,
 		"waiting": waiting,
 		"mine": mine,
@@ -233,11 +251,11 @@ def my_work():
 					t
 					for t in tasks
 					if t.exp_end_date
-					and t.anant_stage not in CLOSED_STAGES
+					and not t.is_closed
 					and getdate(today()) <= getdate(t.exp_end_date) <= getdate(add_days(today(), 7))
 				]
 			),
-			"in_review": len(by_stage.get("In review", [])),
+			"in_review": _count_states(tasks, states, lambda m: m["open_review"] or m["checks_must_pass"]),
 		},
 	}
 
@@ -271,7 +289,8 @@ def _team_tasks(project=None, person=None, with_actions=False, extra_filters=Non
 	tasks = frappe.get_all(
 		"Task", filters=filters, fields=_task_fields(), order_by="exp_end_date asc", limit=1000
 	)
-	tasks = [t for t in _with_stage(tasks) if t.anant_stage != "Cancelled"]
+	cancelled = workflows.cancelled_state_names()
+	tasks = [t for t in _with_stage(tasks) if t.anant_stage != "Cancelled" and t.display_state not in cancelled]
 	if with_actions:
 		_with_blockers(tasks)
 		actions = workflows.transitions_for_many(tasks, user)
@@ -290,11 +309,7 @@ def _team_tasks(project=None, person=None, with_actions=False, extra_filters=Non
 		owner = next((m.user for m in t.team if m.member_role == "Owner"), None)
 		t.owner_user = owner
 		t.owner_name = full_name(owner)
-		t.overdue = bool(
-			t.exp_end_date
-			and getdate(t.exp_end_date) < getdate(today())
-			and t.anant_stage not in CLOSED_STAGES
-		)
+		t.overdue = bool(t.exp_end_date and getdate(t.exp_end_date) < getdate(today()) and not t.is_closed)
 	return tasks
 
 
@@ -305,9 +320,11 @@ def team_board(project: str | None = None, person: str | None = None):
 	by_stage = {s: [] for s in STAGES if s != "Cancelled"}
 	for t in tasks:
 		by_stage.setdefault(t.anant_stage or STAGES[0], []).append(t)
+	states = workflows.states_meta()
+	by_state = _by_state(tasks, states, skip_cancelled=True)
 	workload = {}
 	for t in tasks:
-		if t.anant_stage in CLOSED_STAGES:
+		if t.is_closed:
 			continue
 		for m in t.team:
 			w = workload.setdefault(
@@ -329,6 +346,8 @@ def team_board(project: str | None = None, person: str | None = None):
 		project_filters["company"] = ["in", companies]
 	return {
 		"delegation": _delegation_info(frappe.session.user),
+		"states": states,
+		"by_state": by_state,
 		"by_stage": by_stage,
 		"overdue": [t for t in tasks if t.overdue],
 		"workload": sorted(workload.values(), key=lambda w: -w["open"]),
@@ -338,9 +357,9 @@ def team_board(project: str | None = None, person: str | None = None):
 			"Project", filters=project_filters, fields=["name", "project_name"], limit=200
 		),
 		"counts": {
-			"open": len([t for t in tasks if t.anant_stage not in CLOSED_STAGES]),
+			"open": len([t for t in tasks if not t.is_closed]),
 			"overdue": len([t for t in tasks if t.overdue]),
-			"in_review": len(by_stage.get("In review", [])),
+			"in_review": _count_states(tasks, states, lambda m: m["open_review"] or m["checks_must_pass"]),
 			"waiting": len(decisions) + len([a for a in approvals if a.get("actionable")]),
 		},
 	}
@@ -422,6 +441,10 @@ def reports(project: str | None = None, from_date: str | None = None, to_date: s
 	stage_counts = {s: 0 for s in STAGES}
 	for t in tasks:
 		stage_counts[t.anant_stage or STAGES[0]] = stage_counts.get(t.anant_stage or STAGES[0], 0) + 1
+	states = workflows.states_meta()
+	state_counts = {m["name"]: 0 for m in states}
+	for t in tasks:
+		state_counts[t.display_state] = state_counts.get(t.display_state, 0) + 1
 	names = [t.name for t in tasks] or [""]
 	rounds = frappe.get_all(
 		"Anant Review Round",
@@ -469,9 +492,9 @@ def reports(project: str | None = None, from_date: str | None = None, to_date: s
 			t.project or _("No project"),
 			{"project": t.project or _("No project"), "open": 0, "done": 0, "overdue": 0, "reworks": 0, "rounds": 0, "reviewed": 0},
 		)
-		if t.anant_stage == "Done":
+		if t.is_closed:
 			p["done"] += 1
-		elif t.anant_stage not in CLOSED_STAGES:
+		else:
 			p["open"] += 1
 		if t.overdue:
 			p["overdue"] += 1
@@ -496,6 +519,9 @@ def reports(project: str | None = None, from_date: str | None = None, to_date: s
 	for t in delays:
 		t.days_late = (getdate(today()) - getdate(t.exp_end_date)).days
 	return {
+		"states": states,
+		"state_counts": state_counts,
+		"state_cycle_time": _state_cycle_time([t.name for t in tasks], states),
 		"stage_counts": stage_counts,
 		"review_rounds": [{"rounds": k, "tasks": v} for k, v in sorted(round_hist.items())],
 		"checks": checks,
@@ -553,6 +579,38 @@ def _stage_cycle_time(task_names: list[str]) -> dict:
 		stage: {"avg_hours": round(totals[stage][0] / totals[stage][1], 1), "stays": totals[stage][1]}
 		for stage in ("In progress", "In review", "Changes needed")
 		if stage in totals
+	}
+
+
+def _state_cycle_time(task_names: list[str], states: list[dict]) -> dict:
+	"""Average hours a task spends in each workflow state (not the first state, and not closed or
+	cancelled ones), from the Anant Activity log. Older log lines without a workflow state count
+	under their stage."""
+	from frappe.utils import get_datetime, time_diff_in_hours
+
+	if not task_names:
+		return {}
+	rows = frappe.get_all(
+		"Anant Activity",
+		filters={"task": ["in", task_names], "activity_type": "Stage change"},
+		fields=["task", "to_stage", "workflow_state", "on"],
+		order_by="task asc, creation asc",
+	)
+	totals: dict = {}
+	for i, r in enumerate(rows[:-1]):
+		nxt = rows[i + 1]
+		key = r.workflow_state or r.to_stage
+		if nxt.task != r.task or not key:
+			continue
+		hours = max(time_diff_in_hours(get_datetime(nxt.on), get_datetime(r.on)), 0)
+		total = totals.setdefault(key, [0.0, 0])
+		total[0] += hours
+		total[1] += 1
+	wanted = [m["name"] for m in states if not (m["is_start"] or m["is_closed"] or m["is_cancelled"])]
+	return {
+		name: {"avg_hours": round(totals[name][0] / totals[name][1], 1), "stays": totals[name][1]}
+		for name in wanted
+		if name in totals
 	}
 
 

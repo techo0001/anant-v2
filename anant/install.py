@@ -329,6 +329,12 @@ def adopt_workflow():
 	except Exception:
 		frappe.db.rollback()
 		frappe.log_error(title="Anant could not set up the task workflow on its own")
+	try:
+		workflows.sync_kanban_board()  # the board shows the workflow's own states
+		frappe.db.commit()
+	except Exception:
+		frappe.db.rollback()
+		frappe.log_error(title="Anant could not update the Anant Stages board")
 
 
 def ensure_roles():
