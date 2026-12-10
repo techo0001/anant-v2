@@ -381,6 +381,8 @@ def save_readings(
 			continue
 		for field in ("reading", "remarks", "photo", "severity"):
 			if field in data:
+				if field == "photo" and data.get("photo") and data.get("photo") != row.photo:
+					_attach_photo(check, data.get("photo"))
 				row.set(field, data.get(field))
 		row.result = evaluate(row)
 	if notes is not None:
@@ -481,6 +483,9 @@ def raise_corrective_action(doctype: str, name: str):
 				},
 			)
 	qa.insert(ignore_permissions=True)
+	if responsible:
+		# the owner fixes it, so they can open it (Quality Action has no row for their role)
+		frappe.share.add_docshare("Quality Action", qa.name, responsible, read=1, write=0, flags={"ignore_share_permission": True}, notify=0)
 	frappe.db.set_value(doctype, name, "quality_action", qa.name)
 	activity.log(task, ACTIVITY[kind], _("Corrective action {0} raised").format(qa.name), reference=check)
 	activity.notify(responsible, _("Corrective action needed on {0}").format(task.subject), doc=qa)
@@ -604,6 +609,36 @@ def hide_inspector(task, user: str | None = None) -> bool:
 		or has_duty(MANAGE_CHECK_DUTY["Quality"], user)
 		or has_duty(MANAGE_CHECK_DUTY["Safety"], user)
 		or has_duty(DUTY_SETUP, user)
+	)
+
+
+def anant_inspector_name(check) -> str:
+	"""For the certificates: who checked, unless the reader is on the task and the company keeps
+	inspectors hidden from the team."""
+	if not check or not check.get("inspector"):
+		return ""
+	task = frappe.get_cached_doc("Task", check.task) if check.get("task") else None
+	if task is not None and hide_inspector(task):
+		return _("Assigned inspector")
+	return frappe.db.get_value("User", check.inspector, "full_name") or check.inspector
+
+
+def _attach_photo(check, url: str):
+	"""A photo uploaded from the check dialog (private, attached to nothing yet) is attached to the
+	check, so whoever may read the check may see it."""
+	if not url or not url.startswith("/"):
+		return
+	f = frappe.db.get_value(
+		"File", {"file_url": url}, ["name", "owner", "attached_to_doctype", "attached_to_name"], as_dict=True
+	)
+	if not f:
+		frappe.throw(_("The photo {0} was not found. Upload it again.").format(url))
+	if f.attached_to_doctype == check.doctype and f.attached_to_name == check.name:
+		return
+	if f.attached_to_name or f.owner != frappe.session.user:
+		frappe.throw(_("That photo belongs to another record. Upload it again."))
+	frappe.db.set_value(
+		"File", f.name, {"attached_to_doctype": check.doctype, "attached_to_name": check.name, "attached_to_field": "readings"}
 	)
 
 

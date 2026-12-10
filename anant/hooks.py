@@ -97,3 +97,6 @@ scheduler_events = {
 	"hourly": ["anant.services.sla.check_breaches"],
 	"daily": ["anant.services.sla.send_morning_digest"],
 }
+
+# Used by the check certificates: the inspector's name, or "Assigned inspector" under blind audit.
+jinja = {"methods": ["anant.services.checks.anant_inspector_name"]}

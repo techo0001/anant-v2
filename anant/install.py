@@ -16,6 +16,7 @@ from anant.constants import (
 	ERP_SAFETY_MGR,
 	FEATURES,
 	PAGE_DUTIES,
+	ROLE_ADMIN,
 	ROLE_QUALITY,
 	ROLE_QUALITY_MGR,
 	ROLE_SAFETY,
@@ -172,6 +173,22 @@ QUALITY_ACTION_ROLES = (ROLE_QUALITY, ROLE_SAFETY, ROLE_QUALITY_MGR, ROLE_SAFETY
 # it, it gets the same rights as Anant Safety Manager through Custom DocPerm rows.
 SITE_ROLE_PERMS = {ERP_SAFETY_MGR: ("Anant Safety Check", "Anant Check Template")}
 FULL_PTYPES = ("read", "write", "create", "report", "print")
+READ_PTYPES = ("read", "report", "print")
+
+# Records that only Anant's own services change (they save with ignore_permissions). People read
+# them in Desk, but nobody except administrators may create or edit them there or through the
+# REST API, so statuses and approvals cannot be set by hand.
+SERVICE_DOCTYPES = (
+	"Anant Quality Check",
+	"Anant Safety Check",
+	"Anant Deadline Extension",
+	"Anant Handover",
+	"Anant Collaboration Request",
+	"Anant Review Round",
+)
+ADMIN_ROLES = ("System Manager", ROLE_ADMIN)
+# Who checked is on permission level 1, which the task's own people cannot read (blind audit).
+INSPECTOR_HIDDEN_FROM = ("Anant Team Member", "Anant Viewer")
 
 WORKFLOW_STATES = {
 	"To Do": "",
@@ -237,6 +254,7 @@ def setup():
 	setup_settings()
 	setup_quality_action_permissions()
 	setup_site_role_permissions()
+	lock_service_doctypes()
 	setup_project_access()
 	setup_workflow_templates()
 	sync_page_roles()
@@ -310,8 +328,44 @@ def setup_site_role_permissions():
 			if frappe.db.exists("Custom DocPerm", {"parent": doctype, "role": role, "permlevel": 0}):
 				continue
 			add_permission(doctype, role, 0)
-			for ptype in FULL_PTYPES:
+			ptypes = READ_PTYPES if doctype in SERVICE_DOCTYPES else FULL_PTYPES
+			for ptype in ptypes:
 				update_permission_property(doctype, role, 0, ptype, 1, validate=False)
+
+
+def lock_service_doctypes():
+	"""Where a site keeps its own permission rows (Custom DocPerm) for Anant's service records,
+	bring them in line with the doctype files: read only for everyone but administrators, and the
+	inspector field readable only by people who are not on the task's team."""
+	for doctype in SERVICE_DOCTYPES:
+		rows = frappe.get_all(
+			"Custom DocPerm", filters={"parent": doctype}, fields=["name", "role", "permlevel"]
+		)
+		if not rows:
+			continue
+		for r in rows:
+			if r.role not in ADMIN_ROLES and r.permlevel == 0:
+				frappe.db.set_value(
+					"Custom DocPerm", r.name, {"write": 0, "create": 0, "delete": 0, "if_owner": 0}, update_modified=False
+				)
+		if doctype in ("Anant Quality Check", "Anant Safety Check"):
+			have = {(r.role, r.permlevel) for r in rows}
+			for r in rows:
+				if r.permlevel == 0 and r.role not in INSPECTOR_HIDDEN_FROM and (r.role, 1) not in have:
+					frappe.get_doc(
+						{
+							"doctype": "Custom DocPerm",
+							"parent": doctype,
+							"parenttype": "DocType",
+							"parentfield": "permissions",
+							"role": r.role,
+							"permlevel": 1,
+							"read": 1,
+							"write": 1 if r.role in ADMIN_ROLES else 0,
+						}
+					).insert(ignore_permissions=True)
+					have.add((r.role, 1))
+		frappe.clear_cache(doctype=doctype)
 
 
 def setup_settings():

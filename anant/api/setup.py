@@ -177,7 +177,7 @@ def save_features(features: str | dict):
 	for key in FEATURES:
 		if key in features:
 			settings.set(key, 1 if features[key] else 0)
-	settings.save()
+	settings.save(ignore_permissions=True)
 	return {k: bool(settings.get(k)) for k in FEATURES}
 
 
@@ -190,7 +190,7 @@ def save_duties(duties: str | list):
 	for row in duties:
 		if row.get("duty") in DUTIES and row.get("role"):
 			settings.append("duties", {"duty": row["duty"], "role": row["role"]})
-	settings.save()
+	settings.save(ignore_permissions=True)
 	return [{"duty": d.duty, "role": d.role} for d in settings.duties]
 
 
@@ -203,7 +203,7 @@ def save_companies(companies: str | list):
 		if frappe.db.exists("Anant Company Settings", name):
 			frappe.db.set_value("Anant Company Settings", name, "enabled", 1 if on else 0)
 		elif on:
-			frappe.get_doc({"doctype": "Anant Company Settings", "company": name, "enabled": 1}).insert()
+			frappe.get_doc({"doctype": "Anant Company Settings", "company": name, "enabled": 1}).insert(ignore_permissions=True)
 	return companies
 
 
@@ -232,6 +232,12 @@ def _apply_people(rows, companies):
 			roles = frappe.get_all(
 				"Has Role", filters={"parenttype": "Role Profile", "parent": profile}, pluck="role"
 			)
+			if "System Manager" not in frappe.get_roles():
+				# an Anant administrator may hand out Anant's own roles, nothing broader
+				from anant.constants import ANANT_ROLES
+
+				roles = [r for r in roles if r in ANANT_ROLES]
+			doc.flags.ignore_permissions = True
 			doc.add_roles(*roles)
 		for company in row.get("companies") or companies or []:
 			if not frappe.db.exists(
@@ -273,7 +279,7 @@ def apply_wizard(payload: str | dict):
 	settings = frappe.get_doc("Anant Settings")
 	settings.setup_complete = 1
 	settings.setup_completed_on = now_datetime()
-	settings.save()
+	settings.save(ignore_permissions=True)
 	from anant.services import activity
 
 	activity.log(None, "Setup", _("Setup Wizard finished by {0}").format(frappe.session.user))
@@ -363,7 +369,7 @@ def load_sample_templates():
 		for item in doc.items:
 			if item.required is None:
 				item.required = 1
-		doc.insert()
+		doc.insert(ignore_permissions=True)
 		made.append(doc.name)
 	return made
 
@@ -387,7 +393,7 @@ def create_demo(company: str | None = None):
 			"expected_start_date": today(),
 			"expected_end_date": add_days(today(), 30),
 		}
-	).insert()
+	).insert(ignore_permissions=True)
 	me = frappe.session.user
 	for idx, subject in enumerate(
 		[
@@ -408,9 +414,9 @@ def create_demo(company: str | None = None):
 				"exp_end_date": add_days(today(), idx * 2 - 2),
 				"anant_team": [{"user": me, "member_role": "Owner", "share": 100}],
 			}
-		).insert()
+		).insert(ignore_permissions=True)
 	settings.demo_project = project.name
-	settings.save()
+	settings.save(ignore_permissions=True)
 	return project.name
 
 
@@ -421,7 +427,7 @@ def delete_demo():
 	project = settings.demo_project
 	if not project or not frappe.db.exists("Project", project):
 		settings.demo_project = None
-		settings.save()
+		settings.save(ignore_permissions=True)
 		return None
 	for task in frappe.get_all("Task", filters={"project": project}, pluck="name", order_by="lft desc"):
 		for doctype in (
@@ -437,5 +443,5 @@ def delete_demo():
 		frappe.delete_doc("Task", task, ignore_permissions=True, force=True)
 	frappe.delete_doc("Project", project, ignore_permissions=True, force=True)
 	settings.demo_project = None
-	settings.save()
+	settings.save(ignore_permissions=True)
 	return project

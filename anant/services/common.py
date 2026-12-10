@@ -22,7 +22,7 @@ def people_with_duty_on(task, duty: str, exclude=()) -> list[str]:
 	return [
 		u
 		for u in users_with_duty(duty)
-		if u not in exclude and user_can_access_project(u, task.get("project"))
+		if u not in exclude and user_can_access_project(u, task.get("project"), task.get("company"))
 	]
 
 

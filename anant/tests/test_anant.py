@@ -777,9 +777,12 @@ class TestAssuranceManagers(AnantTestCase):
 		self.assertTrue(has_duty(DUTY_MANAGE_QUALITY, u("qm")))
 		self.assertFalse(has_duty(DUTY_MANAGE_SAFETY, u("qm")))
 		self.assertTrue(has_duty(DUTY_MANAGE_SAFETY, u("sm")))
-		for doctype in ("Anant Quality Check", "Anant Check Template", "Quality Action"):
+		for doctype in ("Anant Check Template", "Quality Action"):
 			self.assertTrue(frappe.has_permission(doctype, "write", user=u("qm")), doctype)
-		self.assertTrue(frappe.has_permission("Anant Safety Check", "write", user=u("sm")))
+		# checks themselves change only through Anant's screens, never by hand
+		self.assertTrue(frappe.has_permission("Anant Quality Check", "read", user=u("qm")))
+		self.assertFalse(frappe.has_permission("Anant Quality Check", "write", user=u("qm")))
+		self.assertFalse(frappe.has_permission("Anant Safety Check", "write", user=u("sm")))
 		self.assertTrue(frappe.has_permission("Quality Action", "create", user=u("sm")))
 
 	def test_quality_manager_runs_checks(self):
@@ -1660,3 +1663,98 @@ class TestAssignAndHandoverDuties(AnantTestCase):
 		self.assertEqual(row.files[0].file, f.file_url)
 		self.assertTrue(frappe.has_permission("File", "read", frappe.get_doc("File", f.name)))
 		frappe.set_user("Administrator")
+
+
+class TestAuditPermissions(AnantTestCase):
+	"""Batch 1 of the audit: permission and access fixes."""
+
+	def test_manager_on_the_task_takes_no_review_step(self):
+		from anant.services.step_rules import Rules
+
+		frappe.set_user(u("pm"))
+		rules = Rules()
+		review = dict(company=None, state="Submitted for Review", stage="In review", to_stage="Done", owner=False)
+		self.assertFalse(rules.allows(**review, member=True))
+		self.assertTrue(rules.allows(**review, member=False))
+		frappe.set_user("Administrator")
+
+	def test_owner_opens_the_fixes_on_a_corrective_action(self):
+		from anant.api.task import fix_list
+
+		task = self.make_task()
+		check = checks.plan_check(task, "Test panel check")
+		checks.open_check(check, u("qi"))
+		frappe.set_user(u("qi"))
+		checks.save_readings(check.doctype, check.name, [{"idx": 1, "reading": "2.5"}], finish=True)
+		qa = checks.raise_corrective_action(check.doctype, check.name)
+		frappe.set_user(u("owner"))
+		self.assertEqual(fix_list(qa.name)["rows"][0]["responsible"], u("owner"))
+		frappe.set_user("Administrator")
+		self.assertTrue(frappe.db.exists("DocShare", {"share_doctype": "Quality Action", "share_name": qa.name, "user": u("owner")}))
+
+	def test_service_records_cannot_be_written_directly(self):
+		for user, doctype in (
+			(u("owner"), "Anant Deadline Extension"),
+			(u("owner"), "Anant Handover"),
+			(u("owner"), "Anant Collaboration Request"),
+			(u("qi"), "Anant Quality Check"),
+			(u("so"), "Anant Safety Check"),
+			(u("pm"), "Anant Review Round"),
+		):
+			frappe.set_user(user)
+			self.assertFalse(frappe.has_permission(doctype, "create"), (user, doctype))
+			self.assertFalse(frappe.has_permission(doctype, "write"), (user, doctype))
+		frappe.set_user("Administrator")
+
+	def test_team_cannot_read_who_checked(self):
+		frappe.set_user(u("owner"))
+		meta = frappe.get_meta("Anant Quality Check")
+		self.assertNotIn(1, meta.get_permlevel_access("read"))
+		frappe.set_user(u("qi"))
+		self.assertIn(1, frappe.get_meta("Anant Quality Check").get_permlevel_access("read"))
+		frappe.set_user("Administrator")
+
+	def test_certificate_hides_the_inspector_under_blind_audit(self):
+		company = _company()
+		if not company:
+			self.skipTest("needs a company")
+		_company_settings(company, hide_inspector_from_team=1)
+		try:
+			task = self.make_task()
+			task.company = company
+			task.save()
+			check = checks.plan_check(task, "Test panel check")
+			checks.open_check(check, u("qi"))
+			check.reload()
+			frappe.set_user(u("owner"))
+			self.assertEqual(checks.anant_inspector_name(check), "Assigned inspector")
+			frappe.set_user(u("pm"))
+			self.assertNotEqual(checks.anant_inspector_name(check), "Assigned inspector")
+		finally:
+			frappe.set_user("Administrator")
+			_company_settings(company, hide_inspector_from_team=0)
+
+	def test_setting_anant_up_is_never_delegated(self):
+		from anant.services.duties import clear_delegation_cache, has_duty
+
+		d = frappe.get_doc(
+			{"doctype": "Anant Delegation", "from_user": "Administrator", "to_user": u("so"),
+			 "from_date": add_days(today(), -1), "to_date": add_days(today(), 1), "reason": "Test", "active": 1}
+		).insert(ignore_permissions=True)
+		try:
+			clear_delegation_cache()
+			self.assertTrue(has_duty(DUTY_DECIDE, u("so")))
+			self.assertFalse(has_duty("Manage Anant setup", u("so")))
+		finally:
+			frappe.delete_doc("Anant Delegation", d.name, ignore_permissions=True, force=True)
+			clear_delegation_cache()
+
+	def test_photo_is_attached_when_readings_are_saved(self):
+		task = self.make_task()
+		check = checks.plan_check(task, "Test panel check")
+		checks.open_check(check, u("qi"))
+		frappe.set_user(u("qi"))
+		f = frappe.get_doc({"doctype": "File", "file_name": "panel-photo.txt", "content": b"img", "is_private": 1}).insert()
+		checks.save_readings(check.doctype, check.name, [{"idx": 1, "reading": "0.4", "photo": f.file_url}])
+		frappe.set_user("Administrator")
+		self.assertEqual(frappe.db.get_value("File", f.name, "attached_to_name"), check.name)

@@ -536,7 +536,7 @@ anant.dialogs.record_check = (doctype, name) =>
 					$seg.find("[data-f=reading]").val(on ? $(this).data("value") : "");
 				});
 				// photos straight from the phone camera (or a file on a computer), uploaded with
-				// Frappe's own upload API and attached to this check
+				// Frappe's own upload API as private files; saving the readings attaches them to this check
 				$rows.on("change", "[data-photo-input]", function () {
 					const file = this.files && this.files[0];
 					if (!file) return;
@@ -544,8 +544,6 @@ anant.dialogs.record_check = (doctype, name) =>
 					const $label = $cell.find(".anant-photo-btn");
 					const form = new FormData();
 					form.append("file", file, file.name);
-					form.append("doctype", doctype);
-					form.append("docname", name);
 					form.append("is_private", 1);
 					$label.addClass("anant-busy");
 					fetch("/api/method/upload_file", {

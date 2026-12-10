@@ -82,13 +82,15 @@ class Rules:
 			return True
 		if to_stage == STAGE_CANCELLED:
 			return self.decider or owner
-		if self.decider:
-			return True
 		rows, reviewer_only = self._for_company(company)
 		row = rows.get(state) if state else None
 		in_review = bool(row and row.open_review) if row is not None else stage == "In review"
+		if in_review and member:
+			return False  # nobody reviews their own task, a project manager included
+		if self.decider:
+			return True
 		if in_review:
-			return not member  # reviewers act; nobody reviews their own task
+			return True
 		if state and state in reviewer_only:
 			return not member
 		if not member:

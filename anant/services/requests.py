@@ -109,7 +109,7 @@ def step_approvers(ext, task=None) -> list[str]:
 			pluck="parent",
 			distinct=True,
 		)
-		users = [u for u in users if user_can_access_project(u, task.project)]
+		users = [u for u in users if user_can_access_project(u, task.project, task.company)]
 	else:
 		users = deciders_for(task)
 	return [u for u in users if u not in exclude]

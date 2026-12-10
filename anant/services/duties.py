@@ -10,6 +10,7 @@ from frappe import _
 from anant.constants import DUTIES, HOME_BY_DUTY
 
 CACHE_KEY = "anant:duty_roles"
+NOT_DELEGATED = {"Manage Anant setup"}
 
 
 def get_duty_roles() -> dict[str, set[str]]:
@@ -41,7 +42,8 @@ def get_user_duties(user: str | None = None, own_only: bool = False) -> list[str
 	held = _own_duties(user)
 	if not own_only:
 		for row in delegations_to(user):
-			held |= _own_duties(row.from_user)
+			# setting Anant up is never handed on while someone is away
+			held |= _own_duties(row.from_user) - NOT_DELEGATED
 	return [d for d in DUTIES if d in held] + sorted(held - set(DUTIES))
 
 
@@ -87,7 +89,7 @@ def acting_for(duty: str, company: str | None = None, user: str | None = None) -
 	"""The person `user` acts for when the duty is not their own (None when it is their own, or
 	when no delegation covers it for this company)."""
 	user = user or frappe.session.user
-	if duty in _own_duties(user):
+	if duty in _own_duties(user) or duty in NOT_DELEGATED:
 		return None
 	for row in delegations_to(user):
 		if row.company and company and row.company != company:

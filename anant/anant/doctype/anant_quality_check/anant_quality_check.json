@@ -105,7 +105,8 @@
    "in_list_view": 1,
    "in_standard_filter": 1,
    "label": "Inspector",
-   "options": "User"
+   "options": "User",
+   "permlevel": 1
   },
   {
    "fieldname": "due_date",
@@ -210,7 +211,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-09 12:00:00.000000",
+ "modified": "2026-12-10 10:00:00.000000",
  "modified_by": "Administrator",
  "module": "Anant",
  "name": "Anant Quality Check",
@@ -241,22 +242,18 @@
    "write": 1
   },
   {
-   "create": 1,
    "email": 1,
    "print": 1,
    "read": 1,
    "report": 1,
-   "role": "Anant Project Manager",
-   "write": 1
+   "role": "Anant Project Manager"
   },
   {
-   "create": 1,
    "email": 1,
    "print": 1,
    "read": 1,
    "report": 1,
-   "role": "Anant Quality Inspector",
-   "write": 1
+   "role": "Anant Quality Inspector"
   },
   {
    "print": 1,
@@ -272,8 +269,6 @@
   },
   {
    "read": 1,
-   "write": 1,
-   "create": 1,
    "report": 1,
    "print": 1,
    "email": 1,
@@ -283,14 +278,44 @@
   },
   {
    "read": 1,
-   "write": 1,
-   "create": 1,
    "report": 1,
    "print": 1,
    "email": 1,
    "export": 1,
    "permlevel": 0,
    "role": "Quality Manager"
+  },
+  {
+   "role": "System Manager",
+   "read": 1,
+   "permlevel": 1,
+   "write": 1
+  },
+  {
+   "role": "Anant Administrator",
+   "read": 1,
+   "permlevel": 1,
+   "write": 1
+  },
+  {
+   "role": "Anant Project Manager",
+   "read": 1,
+   "permlevel": 1
+  },
+  {
+   "role": "Anant Quality Inspector",
+   "read": 1,
+   "permlevel": 1
+  },
+  {
+   "role": "Anant Quality Manager",
+   "read": 1,
+   "permlevel": 1
+  },
+  {
+   "role": "Quality Manager",
+   "read": 1,
+   "permlevel": 1
   }
  ],
  "row_format": "Dynamic",

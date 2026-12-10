@@ -325,7 +325,15 @@ def open_check_now(doctype: str, name: str):
 def check_detail(doctype: str, name: str):
 	doctype = _check_doctype(doctype)
 	doc = frappe.get_doc(doctype, name)
-	if not (doc.inspector == frappe.session.user or doc.has_permission("read")):
+	kind = checks.kind_of(doctype)
+	# duties can come from roles with no permission rows on the check doctypes (Projects Manager,
+	# custom roles), so the duty decides here, as on the check screens
+	if not (
+		doc.inspector == frappe.session.user
+		or checks.can_record(doc)
+		or checks.can_manage(kind)
+		or doc.has_permission("read")
+	):
 		frappe.throw(_("Not permitted"), frappe.PermissionError)
 	require_access(frappe.get_doc("Task", doc.task))
 	task = frappe.get_doc("Task", doc.task)
@@ -456,9 +464,22 @@ def decide_help(name: str, approve: int, notes: str | None = None):
 def fix_list(quality_action: str):
 	"""Open fixes on a corrective action, for the 'Mark fixed' dialog."""
 	qa = frappe.get_doc("Quality Action", quality_action)
-	qa.check_permission("read")
+	me = frappe.session.user
 	if qa.get("anant_task"):
-		require_access(frappe.get_doc("Task", qa.anant_task))
+		# the people a fix is assigned to, the task's users and check managers may see the fixes
+		task = frappe.get_doc("Task", qa.anant_task)
+		require_access(task)
+		allowed = (
+			any(r.responsible == me for r in qa.resolutions)
+			or is_member(task, me)
+			or has_duty(DUTY_DECIDE)
+			or checks.can_manage(checks.kind_of(qa.get("anant_check_doctype") or "Anant Quality Check"))
+			or qa.has_permission("read")
+		)
+		if not allowed:
+			frappe.throw(_("Not permitted"), frappe.PermissionError)
+	else:
+		qa.check_permission("read")
 	return {
 		"name": qa.name,
 		"status": qa.status,
@@ -699,7 +720,7 @@ def set_delegation(to_user: str, from_date: str, to_date: str, reason: str | Non
 @frappe.whitelist(methods=["POST"])
 def end_delegation(name: str):
 	doc = frappe.get_doc("Anant Delegation", name)
-	if doc.from_user != frappe.session.user and not has_duty(DUTY_SETUP):
+	if doc.from_user != frappe.session.user and not has_duty(DUTY_SETUP, own_only=True):
 		frappe.throw(_("Only the person who is away can end this."), frappe.PermissionError)
 	doc.active = 0
 	doc.save(ignore_permissions=True)

@@ -159,7 +159,7 @@ def people_at(task, row, exclude=()) -> list[str]:
 	enabled = set(
 		frappe.get_all("User", filters={"name": ["in", users or [""]], "enabled": 1, "user_type": "System User"}, pluck="name")
 	)
-	return sorted(u for u in enabled if u not in exclude and user_can_access_project(u, task.get("project")))
+	return sorted(u for u in enabled if u not in exclude and user_can_access_project(u, task.get("project"), task.get("company")))
 
 
 # ---------------------------------------------------------------- steps on a round
