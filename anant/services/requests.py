@@ -6,7 +6,7 @@ on them like any other document. Approvals are listed together on the Approvals 
 
 import frappe
 from frappe import _
-from frappe.utils import date_diff, flt, get_datetime, getdate, now_datetime
+from frappe.utils import cint, date_diff, flt, get_datetime, getdate, now_datetime
 
 from anant.constants import DUTY_DECIDE, DUTY_HANDOVER, DUTY_SETUP, DUTY_WORK
 from anant.services import activity
@@ -37,6 +37,7 @@ from anant.services.team import (
 def request_extension(task_name: str, new_end_date: str, reason: str, evidence: str | None = None):
 	require_feature("enable_extensions", "Deadline extensions")
 	require_duty(DUTY_WORK)
+	frappe.db.get_value("Task", task_name, "name", for_update=True)  # one request at a time
 	task = get_task(task_name)
 	if not is_member(task):
 		frappe.throw(_("Only the task users can ask for more time."), frappe.PermissionError)
@@ -109,7 +110,7 @@ def step_approvers(ext, task=None) -> list[str]:
 			pluck="parent",
 			distinct=True,
 		)
-		users = [u for u in users if user_can_access_project(u, task.project)]
+		users = [u for u in users if user_can_access_project(u, task.project, task.company)]
 	else:
 		users = deciders_for(task)
 	return [u for u in users if u not in exclude]
@@ -194,7 +195,9 @@ def decide_extension(name: str, approve: bool, notes: str | None = None):
 
 
 def withdraw(doctype: str, name: str):
-	doc = frappe.get_doc(doctype, name)
+	if doctype not in ("Anant Deadline Extension", "Anant Collaboration Request", "Anant Handover"):
+		frappe.throw(_("Unknown request type."))
+	doc = _lock(doctype, name)
 	owner_field = {
 		"Anant Deadline Extension": "requested_by",
 		"Anant Collaboration Request": "requested_by",
@@ -206,6 +209,8 @@ def withdraw(doctype: str, name: str):
 		frappe.throw(_("This request is already closed."))
 	doc.status = "Withdrawn"
 	doc.save(ignore_permissions=True)
+	if doctype == "Anant Collaboration Request":
+		_revoke_invite(doc)
 	return doc
 
 
@@ -232,6 +237,7 @@ def start_handover(
 	project manager, who picks the new owner when the person leaving owns the task.
 	"""
 	require_feature("enable_handover", "Hand over and leave a task")
+	frappe.db.get_value("Task", task_name, "name", for_update=True)  # one request at a time
 	task = get_task(task_name)
 	require_access(task)
 	me = frappe.session.user
@@ -248,17 +254,12 @@ def start_handover(
 		frappe.throw(_("You already have a hand over or leave request waiting on this task."))
 	ho = frappe.new_doc("Anant Handover")
 	ho.update({"handover_type": handover_type, "task": task.name, "from_user": me, "reason": reason})
-	items = (
-		checklist
-		if checklist is not None
-		else [
-			{"item": line.strip(), "done": 0}
-			for line in (get_settings().exit_checklist or "").splitlines()
-			if line.strip()
-		]
-	)
-	for row in items:
-		ho.append("checklist", {"item": row.get("item"), "done": row.get("done")})
+	# the checklist is the one in Anant Settings: every line has to be there and ticked, whatever
+	# the screen sends
+	required = [line.strip() for line in (get_settings().exit_checklist or "").splitlines() if line.strip()]
+	ticked = {(r.get("item") or "").strip() for r in (checklist or []) if cint(r.get("done"))}
+	for item in required:
+		ho.append("checklist", {"item": item, "done": 1 if item in ticked else 0})
 	if any(not r.done for r in ho.checklist):
 		frappe.throw(_("Tick every item on the checklist before you leave the task."))
 	# the owner's place has to be filled by a manager, so an owner always waits for approval
@@ -304,6 +305,7 @@ def _link_files(ho):
 
 def _manager_handover(task, reason, to_user, from_user, instructions=None, files=None):
 	require_duty(DUTY_HANDOVER)
+	check_delegation(task, DUTY_HANDOVER)  # a delegate must be covered for this company
 	me = frappe.session.user
 	from_user = from_user or task_owner(task)
 	if not from_user or not is_member(task, from_user):
@@ -374,7 +376,7 @@ def _needs_approval(task) -> bool:
 
 
 def respond_handover(name: str, accept: bool, notes: str | None = None):
-	ho = frappe.get_doc("Anant Handover", name)
+	ho = _lock("Anant Handover", name)
 	if ho.status != "Waiting for new owner":
 		frappe.throw(_("This hand over is not waiting for an answer."))
 	if ho.to_user != frappe.session.user:
@@ -388,7 +390,7 @@ def respond_handover(name: str, accept: bool, notes: str | None = None):
 			task, "Hand over", _("{0} declined to take over").format(full_name(ho.to_user)), reference=ho
 		)
 		activity.notify(
-			ho.from_user,
+			[ho.from_user, ho.decided_by],
 			_("{0} declined {1}").format(full_name(ho.to_user), task.subject),
 			doc=ho,
 			message=notes,
@@ -518,6 +520,7 @@ def ask_for_help(
 	cannot see the project yet needs a manager's approval first, unless a manager asked.
 	"""
 	require_feature("enable_collaboration", "Collaboration")
+	frappe.db.get_value("Task", task_name, "name", for_update=True)  # shares offered one at a time
 	task = get_task(task_name)
 	require_access(task)
 	me = frappe.session.user
@@ -550,6 +553,10 @@ def ask_for_help(
 					_("You") if giver == me else full_name(giver), flt(max(free, 0), 2)
 				)
 			)
+	from anant.services.duties import user_can_access_company
+
+	if not user_can_access_company(ask_user, task.company):
+		frappe.throw(_("{0} works in another company and cannot join this task.").format(full_name(ask_user)))
 	can_see = user_can_access_project(ask_user, task.project, task.company)
 	needs_approval = not can_see and not manager
 	req = frappe.new_doc("Anant Collaboration Request")
@@ -592,8 +599,20 @@ def ask_for_help(
 
 
 def _let_invitee_in(task, user: str):
-	"""Read access to the task, and to its project when User Permissions limit the person."""
+	"""While the person decides: read access to this task only."""
 	share_read(task.name, user)
+
+
+def _revoke_invite(req):
+	"""A declined or withdrawn invitation takes back the task share it gave."""
+	from anant.services.team import _has_open_work, unshare
+
+	if not is_member(req.task, req.ask_user) and not _has_open_work(req.task, req.ask_user):
+		unshare(req.task, req.ask_user)
+
+
+def _let_collaborator_in(task, user: str):
+	"""Once they accept: the project too, when User Permissions limit them to some projects."""
 	if task.project and not user_can_access_project(user, task.project, task.company):
 		from frappe.core.doctype.user_permission.user_permission import get_user_permissions
 
@@ -680,9 +699,12 @@ def respond_help(name: str, accept: bool, notes: str | None = None):
 		)
 		task.flags.anant_internal = True
 		task.save(ignore_permissions=True)
+		_let_collaborator_in(task, req.ask_user)
 		activity.log(
 			task, "Team change", _("{0} joined as a collaborator").format(full_name(req.ask_user)), reference=req
 		)
+	else:
+		_revoke_invite(req)
 	activity.log(
 		task,
 		"Collaboration",
@@ -746,12 +768,15 @@ def approvals_for(user: str | None = None) -> list[dict]:
 	user may see."""
 	user = user or frappe.session.user
 	out = []
-	for name in frappe.get_all(
-		"Anant Deadline Extension", filters={"status": "Waiting for approval"}, pluck="name", limit=500
+	for row in frappe.get_all(
+		"Anant Deadline Extension",
+		filters={"status": "Waiting for approval"},
+		fields=["name", "project", "company"],
+		limit=500,
 	):
-		ext = frappe.get_doc("Anant Deadline Extension", name)
-		if not _can_see(user, ext):
+		if not _can_see(user, row):  # only load the requests this person may see
 			continue
+		ext = frappe.get_doc("Anant Deadline Extension", row.name)
 		approvers = step_approvers(ext)
 		boss = None
 		if user not in approvers and user != "Administrator":

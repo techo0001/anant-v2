@@ -119,9 +119,11 @@ def workflow_preview(workflow: str, company: str | None = None):
 			for s, r in zip(wf.states, workflows.suggested_rows(workflow), strict=False)
 		]
 		status = existing.status
+		changes_actions = existing.get("changes_actions") or ""
 	else:
 		rows = workflows.suggested_rows(workflow)
 		status = None
+		changes_actions = ""
 	clean = [
 		{
 			k: r.get(k)
@@ -158,15 +160,33 @@ def workflow_preview(workflow: str, company: str | None = None):
 			for t in wf.transitions
 		],
 		"problems": workflows.check_map(probe),
+		"warnings": workflows.check_map_warnings(probe),
+		"changes_actions": changes_actions,
+		"company": company or None,
+		"companies": frappe.get_all("Company", pluck="name", order_by="name asc"),
 	}
 
 
 @frappe.whitelist(methods=["POST"])
-def save_workflow_map(workflow: str, rows: str | list, company: str | None = None, activate: int = 0):
+def save_workflow_map(
+	workflow: str,
+	rows: str | list,
+	company: str | None = None,
+	activate: int = 0,
+	changes_actions: str | None = None,
+):
 	_guard()
 	rows = frappe.parse_json(rows) if isinstance(rows, str) else rows
-	wf_map, problems = workflows.save_map(workflow, rows, company or None, activate=bool(cint(activate)))
-	return {"name": wf_map.name, "status": wf_map.status, "problems": problems}
+	wf_map, problems = workflows.save_map(
+		workflow, rows, company or None, activate=bool(cint(activate)), changes_actions=changes_actions
+	)
+	return {
+		"name": wf_map.name,
+		"status": wf_map.status,
+		"problems": problems,
+		"warnings": workflows.check_map_warnings(wf_map),
+		"duties_added": wf_map.flags.duties_added or [],
+	}
 
 
 @frappe.whitelist(methods=["POST"])
@@ -177,7 +197,7 @@ def save_features(features: str | dict):
 	for key in FEATURES:
 		if key in features:
 			settings.set(key, 1 if features[key] else 0)
-	settings.save()
+	settings.save(ignore_permissions=True)
 	return {k: bool(settings.get(k)) for k in FEATURES}
 
 
@@ -190,7 +210,7 @@ def save_duties(duties: str | list):
 	for row in duties:
 		if row.get("duty") in DUTIES and row.get("role"):
 			settings.append("duties", {"duty": row["duty"], "role": row["role"]})
-	settings.save()
+	settings.save(ignore_permissions=True)
 	return [{"duty": d.duty, "role": d.role} for d in settings.duties]
 
 
@@ -203,7 +223,7 @@ def save_companies(companies: str | list):
 		if frappe.db.exists("Anant Company Settings", name):
 			frappe.db.set_value("Anant Company Settings", name, "enabled", 1 if on else 0)
 		elif on:
-			frappe.get_doc({"doctype": "Anant Company Settings", "company": name, "enabled": 1}).insert()
+			frappe.get_doc({"doctype": "Anant Company Settings", "company": name, "enabled": 1}).insert(ignore_permissions=True)
 	return companies
 
 
@@ -232,6 +252,12 @@ def _apply_people(rows, companies):
 			roles = frappe.get_all(
 				"Has Role", filters={"parenttype": "Role Profile", "parent": profile}, pluck="role"
 			)
+			if "System Manager" not in frappe.get_roles():
+				# an Anant administrator may hand out Anant's own roles, nothing broader
+				from anant.constants import ANANT_ROLES
+
+				roles = [r for r in roles if r in ANANT_ROLES]
+			doc.flags.ignore_permissions = True
 			doc.add_roles(*roles)
 		for company in row.get("companies") or companies or []:
 			if not frappe.db.exists(
@@ -273,7 +299,7 @@ def apply_wizard(payload: str | dict):
 	settings = frappe.get_doc("Anant Settings")
 	settings.setup_complete = 1
 	settings.setup_completed_on = now_datetime()
-	settings.save()
+	settings.save(ignore_permissions=True)
 	from anant.services import activity
 
 	activity.log(None, "Setup", _("Setup Wizard finished by {0}").format(frappe.session.user))
@@ -363,7 +389,7 @@ def load_sample_templates():
 		for item in doc.items:
 			if item.required is None:
 				item.required = 1
-		doc.insert()
+		doc.insert(ignore_permissions=True)
 		made.append(doc.name)
 	return made
 
@@ -387,7 +413,7 @@ def create_demo(company: str | None = None):
 			"expected_start_date": today(),
 			"expected_end_date": add_days(today(), 30),
 		}
-	).insert()
+	).insert(ignore_permissions=True)
 	me = frappe.session.user
 	for idx, subject in enumerate(
 		[
@@ -408,9 +434,9 @@ def create_demo(company: str | None = None):
 				"exp_end_date": add_days(today(), idx * 2 - 2),
 				"anant_team": [{"user": me, "member_role": "Owner", "share": 100}],
 			}
-		).insert()
+		).insert(ignore_permissions=True)
 	settings.demo_project = project.name
-	settings.save()
+	settings.save(ignore_permissions=True)
 	return project.name
 
 
@@ -421,7 +447,7 @@ def delete_demo():
 	project = settings.demo_project
 	if not project or not frappe.db.exists("Project", project):
 		settings.demo_project = None
-		settings.save()
+		settings.save(ignore_permissions=True)
 		return None
 	for task in frappe.get_all("Task", filters={"project": project}, pluck="name", order_by="lft desc"):
 		for doctype in (
@@ -437,5 +463,5 @@ def delete_demo():
 		frappe.delete_doc("Task", task, ignore_permissions=True, force=True)
 	frappe.delete_doc("Project", project, ignore_permissions=True, force=True)
 	settings.demo_project = None
-	settings.save()
+	settings.save(ignore_permissions=True)
 	return project

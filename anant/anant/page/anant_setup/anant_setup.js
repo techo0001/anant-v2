@@ -62,34 +62,55 @@ anant.ui.register("anant-setup", __("Anant Setup"), (page) => {
 			`<div class="anant-map-host"></div>`);
 		$p.find("[data-copy]").on("click", function () {
 			const wf = $(this).data("copy");
-			frappe.confirm(__("Make an inactive copy of {0} without the steps that cannot run here? The original is not changed.", [wf]),
+			frappe.confirm(__("Make an inactive copy of {0} without the steps that cannot run here? The original is not changed.", [anant.esc(wf)]),
 				() => anant.call("setup.make_working_copy", { workflow: wf }, this).then((name) => {
 					frappe.show_alert({ message: __("Created {0}. Map its stages and press 'Use this workflow'.", [name]), indicator: "green" }, 8);
 					render();
 				}));
 		});
-				$p.find("[data-map]").on("click", function () {
-			const wf = $(this).data("map");
+		const open_map = (wf, company) => {
 			const $host = $p.find(".anant-map-host").html(anant.ui.loading(3));
-			anant.get("setup.workflow_preview", { workflow: wf }).then((pv) => {
-				$host.html(anant.ui.section(__("Stages for {0}", [wf]), `<div class="anant-map"></div>`,
+			anant.get("setup.workflow_preview", { workflow: wf, company: company || null }).then((pv) => {
+				const companies = pv.companies || [];
+				const picker = companies.length > 1
+					? `<label class="anant-map-company">${__("Map for")}
+						<select class="form-control input-sm" data-company aria-label="${__("Company")}">
+							<option value="">${__("All companies")}</option>
+							${companies.map((c) => `<option value="${anant.esc(c)}" ${c === company ? "selected" : ""}>${anant.esc(c)}</option>`).join("")}
+						</select></label>
+						<p class="text-muted small">${__("ERPNext runs one task workflow at a time. A company map gives that workflow different stages, review levels and checks for one company; put company conditions on the workflow's steps for different paths.")}</p>`
+					: "";
+				const actions = [...new Set((pv.transitions || []).map((t) => t.action))];
+				$host.html(anant.ui.section(__("Stages for {0}", [anant.esc(wf)]), `${picker}<div class="anant-map"></div>
+					<div class="anant-map-changes"><label for="anant-changes-actions"><b>${__("Steps that ask for changes")}</b></label>
+					<p class="text-muted small">${__("One action per line. These steps need a reason and count as asking for changes, whatever their name. This workflow's actions: {0}", [actions.map((a) => anant.esc(a)).join(", ")])}</p>
+					<textarea id="anant-changes-actions" class="form-control" rows="2" data-changes>${anant.esc(pv.changes_actions || "")}</textarea></div>
+					${(pv.warnings || []).length ? `<div class="anant-callout is-amber"><ul>${pv.warnings.map((w) => `<li>${anant.esc(w)}</li>`).join("")}</ul></div>` : ""}`,
 					`<div class="anant-item-actions"><button class="btn btn-xs btn-default" data-save="0">${__("Save map")}</button>
 					<button class="btn btn-xs btn-primary" data-save="1">${__("Use this workflow")}</button></div>`));
+				$host.find("[data-company]").on("change", function () { open_map(wf, $(this).val() || null); });
 				const read = anant.setup.map_editor($host.find(".anant-map"), pv);
 				$host.find("[data-save]").on("click", function () {
 					const activate = $(this).data("save");
-					const go = () => anant.call("setup.save_workflow_map", { workflow: wf, rows: read(), activate }, this).then((r) => {
+					const args = { workflow: wf, rows: read(), activate, company: company || null, changes_actions: $host.find("[data-changes]").val() || "" };
+					const go = () => anant.call("setup.save_workflow_map", args, this).then((r) => {
 						if (r.problems.length) return anant.setup.show_problems($host.find(".anant-problems"), r.problems);
-						frappe.show_alert({ message: activate ? __("{0} is now the task workflow", [wf]) : __("Map saved"), indicator: "green" });
-						frappe.boot.anant && (frappe.boot.anant.setup_complete = frappe.boot.anant.setup_complete);
+						frappe.show_alert({ message: activate ? __("{0} is now the task workflow", [anant.esc(wf)]) : __("Map saved"), indicator: "green" });
+						const notes = [
+							...(r.duties_added || []).map((d) => __("Duty given: {0}", [anant.esc(d)])),
+							...(r.warnings || []).map((w) => anant.esc(w)),
+						];
+						if (notes.length)
+							frappe.msgprint({ title: __("Check these"), indicator: "orange", message: `<ul>${notes.map((n) => `<li>${n}</li>`).join("")}</ul>` });
 						render();
 					});
 					if (activate && !pv.is_active) {
-						frappe.confirm(__("Switch every task on this site to the workflow {0}? ERPNext allows one task workflow at a time, so the current one is switched off.", [wf]), go);
+						frappe.confirm(__("Switch every task on this site to the workflow {0}? ERPNext allows one task workflow at a time, so the current one is switched off.", [anant.esc(wf)]), go);
 					} else go();
 				});
 			});
-		});
+		};
+		$p.find("[data-map]").on("click", function () { open_map($(this).data("map"), null); });
 	};
 
 	const duties = ($p, s) => {

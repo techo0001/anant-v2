@@ -153,19 +153,20 @@ anant.drawer.render = (d, $root, changed) => {
 		${tabs.map(([k, , html], i) => `<div class="anant-drawer-tab" data-dpanel="${k}" ${i ? "hidden" : ""}>${html}</div>`).join("")}
 	`);
 
-	const $b = $root.find(".anant-drawer-body");
-	$b.on("click", "[data-dtab]", function () {
+	// the body stays across reloads, so drop the last render's handlers first
+	const $b = $root.find(".anant-drawer-body").off(".anant-drawer-body");
+	$b.on("click.anant-drawer-body", "[data-dtab]", function () {
 		const k = $(this).data("dtab");
 		$b.find("[data-dtab]").removeClass("active").attr("aria-selected", "false");
 		$(this).addClass("active").attr("aria-selected", "true");
 		$b.find("[data-dpanel]").attr("hidden", true);
 		$b.find(`[data-dpanel="${k}"]`).attr("hidden", false);
 	});
-	$b.on("click", "[data-drawer-step]", function () {
+	$b.on("click.anant-drawer-body", "[data-drawer-step]", function () {
 		const step = steps.find((t) => t.action === String($(this).data("drawer-step")));
 		if (step) anant.dialogs.run_step(task, step).then(changed);
 	});
-	$b.on("click", "[data-quick]", function (e) {
+	$b.on("click.anant-drawer-body", "[data-quick]", function (e) {
 		e.preventDefault();
 		const k = $(this).data("quick");
 		if (k === "help") anant.dialogs.ask_for_help(task, me && me.share).then(changed);
@@ -173,10 +174,10 @@ anant.drawer.render = (d, $root, changed) => {
 		if (k === "leave") anant.dialogs.leave(task, d.exit_checklist).then(changed);
 		if (k === "handover") anant.dialogs.hand_over(task, d.team).then(changed);
 	});
-	$b.on("click", "[data-record]", function () {
+	$b.on("click.anant-drawer-body", "[data-record]", function () {
 		anant.dialogs.record_check($(this).data("dt"), $(this).data("record")).then(changed);
 	});
-	$b.on("click", "[data-add-comment]", function () {
+	$b.on("click.anant-drawer-body", "[data-add-comment]", function () {
 		const text = $b.find("[data-comment]").val();
 		if (!(text || "").trim()) return;
 		anant.call("task.add_comment", { task, content: text }, $(this)).then(() => anant.drawer.load(task, $root, changed));

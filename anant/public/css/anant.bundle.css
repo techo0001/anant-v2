@@ -147,8 +147,12 @@
 	.anant-skeleton { animation: none; }
 	.anant-track-bar { transition: none; }
 }
+.anant-row.anant-row-3 { grid-template-columns: minmax(0, 1fr) auto auto; }
+.anant-row.anant-row-pick { grid-template-columns: minmax(0, 1fr) 260px; }
 @media (max-width: 767px) {
-	.anant-row { grid-template-columns: minmax(0, 1fr) auto; }
+	.anant-row, .anant-row.anant-row-3, .anant-row.has-actions { grid-template-columns: minmax(0, 1fr) auto; }
+	.anant-row.anant-row-pick { grid-template-columns: minmax(0, 1fr); }
+	.anant-row.anant-row-3 .anant-row-due { display: block; }
 	.anant-row-person, .anant-row-share, .anant-row-due { display: none; }
 }
 .anant-grid-2 > div { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
@@ -291,7 +295,10 @@
 @media (max-width: 767px) {
 	.anant-bar-row { grid-template-columns: minmax(0, 1fr) 48px; }
 	.anant-bar-row svg { grid-column: 1 / -1; grid-row: 2; }
-	.anant-row.has-select { grid-template-columns: 24px minmax(0, 1fr) auto; }
+	.anant-row.has-select, .anant-row.has-select.has-actions { grid-template-columns: 24px minmax(0, 1fr) auto; }
+	/* buttons get their own line under the task, never under the tick box */
+	.anant-row.has-actions .anant-row-actions { grid-column: 1 / -1; justify-content: flex-start; }
+	.anant-row.has-select .anant-row-actions { grid-column: 2 / -1; }
 }
 .anant-comment-box textarea.form-control { min-height: 60px; height: 60px; resize: vertical; }
 

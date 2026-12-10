@@ -6,7 +6,8 @@ role alone would let anyone cancel or move anyone's task. Anant narrows that dow
 - Cancelling a task: a project manager (the "Decide on reviews" duty) or the task's own Task Owner.
 - A project manager may take every step the workflow gives their role.
 - People on the task (task users) take the working steps: start, submit for review, resubmit,
-  and complete once the task is approved. They do not take review steps on their own task, and
+  and complete once the task is approved (from a state reached only through review, such as
+  "Approved"). They do not take review steps on their own task, and
   they cannot jump a task to done while it still needs a review.
 - People who are not on the task only take review steps: steps from a review state, and steps
   from a state that only reviewers can act on (for example passing an amendment on to the owner).
@@ -61,7 +62,8 @@ class Rules:
 	def __init__(self, user: str | None = None, company: str | None = None):
 		self.user = user or frappe.session.user
 		self.admin = self.user == "Administrator"
-		self.decider = self.admin or has_duty(DUTY_DECIDE, self.user)
+		self.decider = self.admin or has_duty(DUTY_DECIDE, self.user, own_only=True)
+		self._delegated: dict = {}
 		self.reviews_on = feature_on("enable_reviews")
 		self.workflow = workflows.active_workflow() if workflows.state_field() else None
 		self._maps: dict = {}
@@ -70,31 +72,50 @@ class Rules:
 	def _for_company(self, company):
 		if company not in self._maps:
 			wf_map = workflows.get_map(company)
+			gated = (
+				workflows.gated_states(frappe.get_cached_doc("Workflow", self.workflow), wf_map)
+				if self.workflow and wf_map
+				else set()
+			)
 			self._maps[company] = (
 				{r.workflow_state: r for r in (wf_map.states if wf_map else [])},
 				reviewer_only_states(self.workflow, wf_map),
+				gated,
 			)
 		return self._maps[company]
+
+	def decides_for(self, company) -> bool:
+		"""Their own decide duty, or one they hold through Out of office for this company."""
+		if self.decider:
+			return True
+		if company not in self._delegated:
+			from anant.services.duties import acting_for
+
+			self._delegated[company] = bool(acting_for(DUTY_DECIDE, company, self.user))
+		return self._delegated[company]
 
 	def allows(self, *, company, state, stage, to_stage, member: bool, owner: bool) -> bool:
 		"""May this user take a step from `state`/`stage` to `to_stage` on a task?"""
 		if self.admin:
 			return True
+		decider = self.decides_for(company)
 		if to_stage == STAGE_CANCELLED:
-			return self.decider or owner
-		if self.decider:
-			return True
-		rows, reviewer_only = self._for_company(company)
+			return decider or owner
+		rows, reviewer_only, gated = self._for_company(company)
 		row = rows.get(state) if state else None
 		in_review = bool(row and row.open_review) if row is not None else stage == "In review"
+		if in_review and member:
+			return False  # nobody reviews their own task, a project manager included
+		if decider:
+			return True
 		if in_review:
-			return not member  # reviewers act; nobody reviews their own task
+			return True
 		if state and state in reviewer_only:
 			return not member
 		if not member:
 			return False
-		if to_stage == STAGE_DONE and stage != STAGE_DONE and self.reviews_on:
-			return False  # done only after the review approves it
+		if to_stage == STAGE_DONE and stage != STAGE_DONE and self.reviews_on and state not in gated:
+			return False  # done only after the review approves it (an "Approved" state counts)
 		return True
 
 	def filter(self, task, steps: list[dict], member: bool, owner: bool, company: str | None = None) -> list[dict]:

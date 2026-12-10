@@ -10,8 +10,25 @@ anant.checks.screen = (page, kind) => {
 	const can_stop = anant.has_duty("SAFETY") || anant.has_duty("MANAGE_SAFETY");
 	// anyone with the duty carries out any open check on the projects they can see
 	const everyone = 1;
-	page.set_primary_action(__("New check"), () => frappe.new_doc(doctype), "add");
+	// a check always belongs to a task: pick the task and one of this kind's templates
+	if (manager)
+		page.set_primary_action(__("New check"), () =>
+			anant.get("task.check_templates").then((templates) => {
+				const mine = templates.filter((t) => t.check_type === kind);
+				if (!mine.length) return frappe.msgprint(__("There are no check templates you can add. Add one in Anant Setup."));
+				frappe.prompt(
+					[
+						{ fieldtype: "Link", fieldname: "task", label: __("Task"), options: "Task", reqd: 1 },
+						{ fieldtype: "Select", fieldname: "template", label: __("Check"), reqd: 1,
+							options: mine.map((t) => ({ value: t.name, label: t.name })) },
+					],
+					(v) => anant.call("task.add_check", v).then(render),
+					safety ? __("New safety check") : __("New quality check"),
+					__("Add")
+				);
+			}), "add");
 
+	anant.ui.out_of_office_button(page, () => render());
 	const render = () =>
 		anant.ui.load(page, "task.check_list", { kind, everyone }, (d) => {
 			const due_today = d.open.filter((c) => c.due_today || c.overdue);
@@ -93,10 +110,11 @@ anant.checks.screen = (page, kind) => {
 					${c.due_date ? ` · <span class="${c.overdue ? "text-danger" : ""}">${__("Due {0}", [anant.ui.date(c.due_date)])}</span>` : ""}
 					${c.on_own_task ? ` · <span class="text-muted">${__("You are on this task, so someone else records it")}</span>` : ""}</div></div>
 					<div class="anant-item-actions">
-						${c.can_record ? `<button class="btn btn-xs btn-primary" data-act="record" data-name="${c.name}">${safety ? __("Answer") : __("Record readings")}</button>` : ""}
-						${manager && c.status === "Open" ? `<button class="btn btn-xs btn-default" data-act="postpone" data-name="${c.name}">${__("Postpone")}</button>` : ""}
-						${manager ? `<button class="btn btn-xs btn-default" data-act="waive" data-name="${c.name}">${__("Waive")}</button>` : ""}
-						${safety && !c.stop_work && can_stop ? `<button class="btn btn-xs btn-danger" data-act="stop" data-name="${c.name}">${__("Stop work")}</button>` : ""}
+						${c.can_record ? `<button class="btn btn-xs btn-primary" data-act="record" data-name="${anant.esc(c.name)}">${safety ? __("Answer") : __("Record readings")}</button>` : ""}
+						${manager ? `<button class="btn btn-xs btn-default" data-act="assign" data-name="${anant.esc(c.name)}">${__("Reassign")}</button>` : ""}
+						${manager && c.status === "Open" ? `<button class="btn btn-xs btn-default" data-act="postpone" data-name="${anant.esc(c.name)}">${__("Postpone")}</button>` : ""}
+						${manager ? `<button class="btn btn-xs btn-default" data-act="waive" data-name="${anant.esc(c.name)}">${__("Waive")}</button>` : ""}
+						${safety && !c.stop_work && can_stop ? `<button class="btn btn-xs btn-danger" data-act="stop" data-name="${anant.esc(c.name)}">${__("Stop work")}</button>` : ""}
 					</div></div>`)
 					.join("")
 			: anant.ui.empty(empty);
@@ -107,23 +125,23 @@ anant.checks.screen = (page, kind) => {
 				rows.map((c) => `<div class="anant-item"><div class="anant-item-main">
 					<div class="anant-item-title">${anant.esc(c.template)}</div>
 					<div class="anant-item-meta">${anant.ui.task_link(c.task, c.task_subject)} · ${anant.esc(c.project || "")}</div></div>
-					<div class="anant-item-actions"><button class="btn btn-xs btn-default" data-act="open" data-name="${c.name}">${__("Open now")}</button></div></div>`).join("")
+					<div class="anant-item-actions"><button class="btn btn-xs btn-default" data-act="open" data-name="${anant.esc(c.name)}">${__("Open now")}</button></div></div>`).join("")
 			: anant.ui.empty(__("No planned checks."));
 
 	const recent = (rows) =>
 		rows.length
 			? rows
 					.map((c) => `<div class="anant-item"><div class="anant-item-main">
-					<div class="anant-item-title"><a href="/app/${frappe.router.slug(doctype)}/${c.name}">${anant.esc(c.template)}</a>
+					<div class="anant-item-title"><a href="/app/${frappe.router.slug(doctype)}/${encodeURIComponent(c.name)}">${anant.esc(c.template)}</a>
 					<span class="indicator-pill ${c.status === "Failed" ? "red" : c.status === "Waived" ? "gray" : "green"}">${__(c.status)}</span></div>
 					<div class="anant-item-meta">${anant.ui.task_link(c.task, c.task_subject)} · ${anant.ui.ago(c.checked_on)}</div></div>
 					<div class="anant-item-actions"><a class="btn btn-xs btn-default" target="_blank" rel="noopener"
 						href="${anant.ui.certificate_url({ doctype, name: c.name })}">${__("Print PDF")}</a>${
 						c.status === "Failed"
-							? `<button class="btn btn-xs btn-default" data-act="recheck" data-name="${c.name}">${__("Re-check")}</button>
-							${c.quality_action ? `<a class="btn btn-xs btn-default" href="/app/quality-action/${c.quality_action}">${__("Corrective action")}</a>`
-								: `<button class="btn btn-xs btn-default" data-act="action" data-name="${c.name}">${__("Raise corrective action")}</button>`}
-							${safety && !c.stop_work && can_stop ? `<button class="btn btn-xs btn-danger" data-act="stop" data-name="${c.name}">${__("Stop work")}</button>` : ""}`
+							? `<button class="btn btn-xs btn-default" data-act="recheck" data-name="${anant.esc(c.name)}">${__("Re-check")}</button>
+							${c.quality_action ? `<a class="btn btn-xs btn-default" href="/app/quality-action/${encodeURIComponent(c.quality_action)}">${__("Corrective action")}</a>`
+								: `<button class="btn btn-xs btn-default" data-act="action" data-name="${anant.esc(c.name)}">${__("Raise corrective action")}</button>`}
+							${safety && !c.stop_work && can_stop ? `<button class="btn btn-xs btn-danger" data-act="stop" data-name="${anant.esc(c.name)}">${__("Stop work")}</button>` : ""}`
 							: ""
 					}</div></div>`)
 					.join("")
@@ -143,9 +161,9 @@ anant.checks.screen = (page, kind) => {
 		rows.length
 			? rows
 					.map((a) => `<div class="anant-item"><div class="anant-item-main">
-					<div class="anant-item-title"><a href="/app/quality-action/${a.name}">${anant.esc(a.name)}</a></div>
+					<div class="anant-item-title"><a href="/app/quality-action/${encodeURIComponent(a.name)}">${anant.esc(a.name)}</a></div>
 					<div class="anant-item-meta">${a.anant_task ? anant.ui.task_link(a.anant_task, a.anant_task) : ""} · ${anant.ui.date(a.date)}</div></div>
-					<div class="anant-item-actions"><button class="btn btn-xs btn-default" data-act="fixes" data-name="${a.name}">${__("Mark fixes done")}</button></div></div>`)
+					<div class="anant-item-actions"><button class="btn btn-xs btn-default" data-act="fixes" data-name="${anant.esc(a.name)}">${__("Mark fixes done")}</button></div></div>`)
 					.join("")
 			: anant.ui.empty(__("No open corrective actions."));
 	return render;

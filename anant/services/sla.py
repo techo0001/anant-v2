@@ -65,59 +65,64 @@ def _already_escalated(doctype: str, name: str) -> bool:
 
 
 def _escalate(task_name: str, doc, users, subject: str):
-	if _already_escalated(doc.doctype, doc.name):
-		return False
 	activity.log(task_name, "Escalation", subject, reference=doc, user="Administrator")
 	activity.notify(users, subject, doc=doc)
 	return True
+
+
+def _late_items(doctype: str, rows, kind: str, since_fields=("creation",)):
+	"""Rows over their service level that have not been escalated yet, with their task loaded.
+	A row whose task was deleted is skipped, so one orphan does not stop the hourly job."""
+	now = now_datetime()
+	for r in rows:
+		since = next((r.get(f) for f in since_fields if r.get(f)), None)
+		if not since or time_diff_in_hours(now, get_datetime(since)) <= sla_hours(kind, r.company):
+			continue
+		if _already_escalated(doctype, r.name):
+			continue
+		if not r.task or not frappe.db.exists("Task", r.task):
+			continue
+		yield r, frappe.get_doc("Task", r.task), frappe.get_doc(doctype, r.name)
 
 
 def check_breaches():
 	"""Hourly: tell managers once about each review, approval or check that is over its service
 	level."""
 	sent = 0
-	now = now_datetime()
-	for r in frappe.get_all(
+	for r, task, doc in _late_items(
 		"Anant Review Round",
-		filters={"status": ["in", ["Waiting for review", "Recommended"]]},
-		fields=["name", "task", "task_subject", "company", "submitted_on", "creation"],
+		frappe.get_all(
+			"Anant Review Round",
+			filters={"status": ["in", ["Waiting for review", "Recommended"]]},
+			fields=["name", "task", "task_subject", "company", "submitted_on", "creation"],
+		),
+		"review",
+		("submitted_on", "creation"),
 	):
-		since = r.submitted_on or r.creation
-		if time_diff_in_hours(now, get_datetime(since)) <= sla_hours("review", r.company):
-			continue
-		task = frappe.get_doc("Task", r.task)
 		users = people_with_duty_on(task, DUTY_DECIDE, exclude=[m.user for m in task.anant_team])
-		doc = frappe.get_doc("Anant Review Round", r.name)
 		sent += _escalate(r.task, doc, users, _("Review of {0} is over its service level").format(r.task_subject))
 	for doctype, filters, label in (
 		("Anant Deadline Extension", {"status": "Waiting for approval"}, _("Request for more time")),
 		("Anant Handover", {"status": "Waiting for approval"}, _("Hand over request")),
 		("Anant Collaboration Request", {"status": "Waiting for approval"}, _("Collaboration request")),
 	):
-		for r in frappe.get_all(doctype, filters=filters, fields=["name", "task", "task_subject", "company", "creation"]):
-			if time_diff_in_hours(now, get_datetime(r.creation)) <= sla_hours("approval", r.company):
-				continue
-			task = frappe.get_doc("Task", r.task)
+		rows = frappe.get_all(doctype, filters=filters, fields=["name", "task", "task_subject", "company", "creation"])
+		for r, task, doc in _late_items(doctype, rows, "approval"):
 			users = people_with_duty_on(task, DUTY_DECIDE, exclude=[m.user for m in task.anant_team])
-			doc = frappe.get_doc(doctype, r.name)
 			sent += _escalate(
 				r.task, doc, users, _("{0} on {1} is over its service level").format(label, r.task_subject)
 			)
 	for kind, doctype in CHECK_DOCTYPES.items():
-		for r in frappe.get_all(
+		rows = frappe.get_all(
 			doctype,
 			filters={"status": "Open"},
 			fields=["name", "task", "task_subject", "company", "opened_on", "creation", "inspector"],
-		):
-			since = r.opened_on or r.creation
-			if time_diff_in_hours(now, get_datetime(since)) <= sla_hours("check", r.company):
-				continue
-			task = frappe.get_doc("Task", r.task)
+		)
+		for r, task, doc in _late_items(doctype, rows, "check", ("opened_on", "creation")):
 			team = [m.user for m in task.anant_team]
 			users = people_with_duty_on(task, MANAGE_CHECK_DUTY[kind], exclude=team) + people_with_duty_on(
 				task, DUTY_DECIDE, exclude=team
 			)
-			doc = frappe.get_doc(doctype, r.name)
 			sent += _escalate(
 				r.task,
 				doc,
@@ -139,6 +144,7 @@ def digest_for(user: str, companies: set) -> dict:
 	from anant.services.reviews import queue
 	from anant.services.requests import approvals_for
 
+	prev_user = frappe.session.user
 	frappe.set_user(user)
 	try:
 		mine = frappe.get_all(
@@ -152,10 +158,11 @@ def digest_for(user: str, companies: set) -> dict:
 		open_tasks = [t for t in tasks if t.anant_stage not in CLOSED_STAGES and t.exp_end_date]
 		due_today = [t for t in open_tasks if str(t.exp_end_date)[:10] == today()]
 		late = [t for t in open_tasks if str(t.exp_end_date)[:10] < today()]
+		# queue() returns at once for people with no review duty
 		reviews = [r for r in queue(user) if r.company in companies]
 		approvals = [a for a in approvals_for(user) if a.get("actionable") and a.get("company") in companies]
 	finally:
-		frappe.set_user("Administrator")
+		frappe.set_user(prev_user)
 	return {"due_today": len(due_today), "late": len(late), "reviews": len(reviews), "approvals": len(approvals)}
 
 

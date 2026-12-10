@@ -34,34 +34,8 @@ before_uninstall = "anant.install.before_uninstall"
 
 boot_session = "anant.api.home.boot_session"
 
-# Roles and role profiles ship as fixtures. Everything else Anant needs is a doctype file or is
-# created idempotently by anant.install.setup().
-fixtures = [
-	{
-		"dt": "Role",
-		"filters": [
-			[
-				"name",
-				"in",
-				[
-					"Anant Administrator",
-					"Anant Project Manager",
-					"Anant Reviewer",
-					"Anant Quality Inspector",
-					"Anant Safety Officer",
-					"Anant Team Member",
-					"Anant Viewer",
-					"Anant Quality Manager",
-					"Anant Safety Manager",
-				],
-			]
-		],
-	},
-	{
-		"dt": "Role Profile",
-		"filters": [["name", "like", "Anant %"]],
-	},
-]
+# Roles and role profiles are created by anant.install.setup() only when missing, so a site's
+# own edits to them survive bench migrate (fixtures would overwrite them).
 
 # Document events ----------------------------------------------------------
 # One handler module per doctype. anant.events.task calls the feature modules in a fixed order.
@@ -97,3 +71,6 @@ scheduler_events = {
 	"hourly": ["anant.services.sla.check_breaches"],
 	"daily": ["anant.services.sla.send_morning_digest"],
 }
+
+# Used by the check certificates: the inspector's name, or "Assigned inspector" under blind audit.
+jinja = {"methods": ["anant.services.checks.anant_inspector_name"]}

@@ -4,12 +4,15 @@ Anant Settings has a Duties table (duty -> role). A user holds a duty when they 
 mapped to it. Administrator holds every duty.
 """
 
+from contextlib import contextmanager
+
 import frappe
 from frappe import _
 
 from anant.constants import DUTIES, HOME_BY_DUTY
 
 CACHE_KEY = "anant:duty_roles"
+NOT_DELEGATED = {"Manage Anant setup"}
 
 
 def get_duty_roles() -> dict[str, set[str]]:
@@ -41,7 +44,8 @@ def get_user_duties(user: str | None = None, own_only: bool = False) -> list[str
 	held = _own_duties(user)
 	if not own_only:
 		for row in delegations_to(user):
-			held |= _own_duties(row.from_user)
+			# setting Anant up is never handed on while someone is away
+			held |= _own_duties(row.from_user) - NOT_DELEGATED
 	return [d for d in DUTIES if d in held] + sorted(held - set(DUTIES))
 
 
@@ -87,7 +91,7 @@ def acting_for(duty: str, company: str | None = None, user: str | None = None) -
 	"""The person `user` acts for when the duty is not their own (None when it is their own, or
 	when no delegation covers it for this company)."""
 	user = user or frappe.session.user
-	if duty in _own_duties(user):
+	if duty in _own_duties(user) or duty in NOT_DELEGATED:
 		return None
 	for row in delegations_to(user):
 		if row.company and company and row.company != company:
@@ -128,6 +132,43 @@ def check_delegation(task, *duties: str) -> str | None:
 		)
 	frappe.flags.anant_acting_for = boss
 	return boss
+
+
+@contextmanager
+def acting_roles(boss: str | None):
+	"""While a delegate acts for `boss` on one task (after check_delegation), ERPNext's workflow
+	sees the delegate with the boss's roles too, so the boss's workflow steps can be taken. Only
+	for the signed-in user and only inside this block."""
+	if not boss:
+		yield
+		return
+	import frappe.permissions as perms
+
+	me = frappe.session.user
+	extra = set(perms.get_roles(boss))
+	base_frappe, base_perms = frappe.get_roles, perms.get_roles
+
+	def roles(username=None, *args, **kwargs):
+		out = base_perms(username or me, *args, **kwargs)
+		return sorted(set(out) | extra) if (username or me) == me else out
+
+	frappe.get_roles, perms.get_roles = roles, roles
+	try:
+		yield
+	finally:
+		frappe.get_roles, perms.get_roles = base_frappe, base_perms
+
+
+def can_act_on(task, duty: str, user: str | None = None) -> bool:
+	"""Holds the duty for this task: their own, or through a delegation that covers the task's
+	company from someone who is not on the task."""
+	from anant.services.team import is_member
+
+	user = user or frappe.session.user
+	if user == "Administrator" or duty in _own_duties(user):
+		return True
+	boss = acting_for(duty, task.get("company"), user)
+	return bool(boss) and not is_member(task, boss)
 
 
 def require_duty(*duties: str, user: str | None = None):

@@ -1,10 +1,6 @@
 // My Work: home for team members.
 anant.ui.register("anant-my-work", __("My Work"), (page) => {
-	if (anant.has_duty("DECIDE") || anant.has_duty("REVIEW") || anant.has_duty("MANAGE_QUALITY") || anant.has_duty("MANAGE_SAFETY")) {
-		page.add_inner_button(__("Out of office"), () => {
-			anant.dialogs.out_of_office().then(() => render());
-		});
-	}
+	anant.ui.out_of_office_button(page, () => render());
 	const render = () =>
 		anant.ui.load(page, "home.my_work", {}, (d) => {
 			const hour = new Date().getHours();
@@ -62,7 +58,7 @@ anant.ui.register("anant-my-work", __("My Work"), (page) => {
 				${r.note ? `<div class="anant-item-meta">${anant.esc(r.note)}</div>` : ""}</div>
 				<div class="anant-item-actions">${
 					r.kind === "help" || r.kind === "handover"
-						? `<button class="btn btn-xs btn-primary" data-answer="${r.kind}" data-name="${r.name}">${__("Answer")}</button>`
+						? `<button class="btn btn-xs btn-primary" data-answer="${anant.esc(r.kind)}" data-name="${anant.esc(r.name)}">${__("Answer")}</button>`
 						: `<a class="btn btn-xs btn-default" href="/app/task/${encodeURIComponent(r.task)}">${__("Open task")}</a>`
 				}</div></div>`
 			)
@@ -84,7 +80,7 @@ anant.ui.register("anant-my-work", __("My Work"), (page) => {
 			.map(
 				(r) => `<div class="anant-item"><div class="anant-item-main"><div class="anant-item-title">${anant.esc(r.title)}</div>
 				<div class="anant-item-meta">${anant.esc(r.meta)}</div></div>
-				<div class="anant-item-actions"><button class="btn btn-xs btn-default" data-withdraw="${r.dt}" data-name="${r.name}">${__("Withdraw")}</button></div></div>`
+				<div class="anant-item-actions"><button class="btn btn-xs btn-default" data-withdraw="${anant.esc(r.dt)}" data-name="${anant.esc(r.name)}">${__("Withdraw")}</button></div></div>`
 			)
 			.join("");
 	};
