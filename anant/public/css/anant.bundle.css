@@ -328,3 +328,20 @@
 .anant-level-steps li { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .anant-level-steps .anant-quote { flex-basis: 100%; }
 .anant-level-name { font-weight: 500; }
+
+/* Anant Setup > Workflows: the workflow in use, the other workflows as a table, templates apart */
+.anant-wf-head { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; padding: 6px 0; }
+.anant-wf-states { margin-top: 6px; }
+.anant-wf-states > summary, .anant-wf-templates > summary { cursor: pointer; color: var(--text-muted); font-size: var(--text-sm); padding: 4px 0; }
+.anant-wf-templates { margin-top: 10px; }
+.anant-wf-table td, .anant-state-table td { vertical-align: middle; }
+.anant-wf-table .anant-row-actions { justify-content: flex-end; }
+.anant-wf-name { font-weight: 500; }
+.anant-wf-search { max-width: 280px; margin: 4px 0 8px; }
+.anant-state-table td .indicator-pill { white-space: nowrap; }
+.anant-row-faded { opacity: 0.55; }
+
+/* Task tabs: search and the "Group by" switch on one line */
+.anant-list-tools { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.anant-list-tools > :first-child { flex: 1; min-width: 180px; }
+.anant-group-toggle { display: inline-flex; gap: 4px; align-items: center; }

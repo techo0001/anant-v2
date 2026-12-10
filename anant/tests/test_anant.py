@@ -2819,3 +2819,42 @@ class TestMeaningsOnWorkflow(AnantTestCase):
 		mark_workflow_templates()
 		rows = {r.name: r for r in workflows.task_workflows()}
 		self.assertEqual(rows[WF].is_template, 1)
+
+
+class TestSetupScreen(AnantTestCase):
+	"""Patch 3: what the Anant Setup > Workflows screen and the task tabs read."""
+
+	def test_states_follow_the_flow_with_their_meanings(self):
+		meta = {m["name"]: m for m in workflows.states_meta(None, WF)}
+		self.assertEqual(meta["To Do"]["flow_index"], 0)
+		self.assertLess(meta["Checks Pending"]["flow_index"], meta["Completed"]["flow_index"])
+		self.assertTrue(all(m["reachable"] for m in meta.values()))
+		self.assertEqual(meta["Completed"]["meaning"], "Done")
+		self.assertEqual(meta["Cancelled"]["meaning"], "Cancelled")
+		self.assertIn("Working", meta["To Do"]["leads_to"])
+
+	def test_unreachable_states_are_marked(self):
+		wf = frappe._dict(
+			states=[frappe._dict(state=s) for s in ("Open", "Done", "Template")],
+			transitions=[frappe._dict(state="Open", next_state="Done")],
+		)
+		flow = workflows.flow_order(wf)
+		self.assertEqual(flow["Open"], (0, True))
+		self.assertFalse(flow["Template"][1])
+		self.assertGreater(flow["Template"][0], flow["Done"][0])
+
+	def test_copy_of_a_template_is_the_customers_own(self):
+		from anant.api.setup import copy_workflow
+
+		name = f"Our flow {frappe.generate_hash(length=5)}"
+		try:
+			self.assertEqual(copy_workflow(WF, name), name)
+			copy = frappe.get_doc("Workflow", name)
+			self.assertFalse(copy.is_active)
+			if frappe.get_meta("Workflow").has_field("anant_template"):
+				self.assertFalse(copy.get("anant_template"))
+			self.assertEqual([s.state for s in copy.states], [s.state for s in frappe.get_doc("Workflow", WF).states])
+			self.assertRaises(frappe.ValidationError, copy_workflow, WF, name)
+		finally:
+			if frappe.db.exists("Workflow", name):
+				frappe.delete_doc("Workflow", name, force=True)
