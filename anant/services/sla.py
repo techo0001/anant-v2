@@ -64,8 +64,10 @@ def _already_escalated(doctype: str, name: str) -> bool:
 	)
 
 
-def _escalate(task_name: str, doc, users, subject: str):
-	activity.log(task_name, "Escalation", subject, reference=doc, user="Administrator")
+def _escalate(task_name: str, doc, users, subject: str, log_subject: str | None = None):
+	"""log_subject is what the task's activity shows (the task's users can read it), when it has
+	to say less than the managers' alert, for example without the inspector's name."""
+	activity.log(task_name, "Escalation", log_subject or subject, reference=doc, user="Administrator")
 	activity.notify(users, subject, doc=doc)
 	return True
 
@@ -130,6 +132,7 @@ def check_breaches():
 				_("{0} check on {1} ({2}) is over its service level").format(
 					_(kind), r.task_subject, full_name(r.inspector) or _("no one assigned")
 				),
+				log_subject=_("{0} check on {1} is over its service level").format(_(kind), r.task_subject),
 			)
 	return sent
 

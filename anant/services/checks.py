@@ -48,9 +48,9 @@ CLOSED = ("Passed", "Re-checked", "Cancelled", "Waived")
 RECORDABLE = ("Open", "Postponed")
 
 
-def can_manage(kind: str, user: str | None = None) -> bool:
+def can_manage(kind: str, user: str | None = None, company: str | None = None) -> bool:
 	"""Project managers and the quality / safety manager of this kind run checks for everyone."""
-	return has_duty(DUTY_DECIDE, user) or has_duty(MANAGE_CHECK_DUTY[kind], user)
+	return has_duty(DUTY_DECIDE, user, company=company) or has_duty(MANAGE_CHECK_DUTY[kind], user, company=company)
 
 
 
@@ -440,11 +440,7 @@ def _finish(check, task):
 		_close_chain(check.doctype, check.recheck_of)
 	verb = _("passed") if check.status == "Passed" else _("failed")
 	activity.log(task, ACTIVITY[kind], _("{0} {1}").format(check.template, verb), reference=check)
-	activity.notify(
-		team_users(task) + deciders_for(task),
-		_("{0} check on {1} {2}").format(_(kind), task.subject, verb),
-		doc=check,
-	)
+	notify_team_and_managers(task, _("{0} check on {1} {2}").format(_(kind), task.subject, verb), check)
 
 
 def _close_chain(doctype, name):
@@ -573,12 +569,7 @@ def stop_work(name: str, reason: str):
 	check.stopped_on = now_datetime()
 	check.save(ignore_permissions=True)
 	activity.log(task, "Stop work", _("Work stopped: {0}").format(reason), reference=check)
-	activity.notify(
-		team_users(task) + deciders_for(task),
-		_("Work stopped on {0}").format(task.subject),
-		doc=check,
-		message=reason,
-	)
+	notify_team_and_managers(task, _("Work stopped on {0}").format(task.subject), check, message=reason)
 	return check
 
 
@@ -645,20 +636,42 @@ def waive(doctype: str, name: str, reason: str):
 
 def hide_inspector(task, user: str | None = None) -> bool:
 	"""Blind audit: the task's users do not see who checks their work, when the company says so."""
-	from anant.services.settings import company_settings
-
 	user = user or frappe.session.user
-	cs = company_settings(task.get("company"))
-	if not (cs and cs.get("hide_inspector_from_team")):
+	if not blind_audit_on(task):
 		return False
 	if user == "Administrator":
 		return False
+	company = task.get("company")
 	return not (
-		has_duty(DUTY_DECIDE, user)
-		or has_duty(MANAGE_CHECK_DUTY["Quality"], user)
-		or has_duty(MANAGE_CHECK_DUTY["Safety"], user)
-		or has_duty(DUTY_SETUP, user)
+		has_duty(DUTY_DECIDE, user, company=company)
+		or has_duty(MANAGE_CHECK_DUTY["Quality"], user, company=company)
+		or has_duty(MANAGE_CHECK_DUTY["Safety"], user, company=company)
+		or has_duty(DUTY_SETUP, user, own_only=True)
 	)
+
+
+def blind_audit_on(task) -> bool:
+	"""The company keeps inspectors hidden from the task's own people."""
+	from anant.services.settings import company_settings
+
+	cs = company_settings(task.get("company"))
+	return bool(cs and cs.get("hide_inspector_from_team"))
+
+
+def notify_team_and_managers(task, subject: str, doc, message: str | None = None, extra=()):
+	"""Tell the task's users and its project managers about a check. Under blind audit the task's
+	users get the notification from Administrator, so the bell does not show who checked."""
+	team = team_users(task)
+	managers = [u for u in deciders_for(task) + list(extra or ()) if u and u not in team]
+	if blind_audit_on(task):
+		activity.notify(team, subject, doc=doc, message=message, from_user="Administrator")
+		activity.notify(managers, subject, doc=doc, message=message)
+	else:
+		activity.notify(team + managers, subject, doc=doc, message=message)
+
+
+# Activity lines that name the inspector (or the safety officer who stopped work).
+INSPECTOR_ACTIVITY = ("Quality check", "Safety check", "Stop work")
 
 
 def anant_inspector_name(check) -> str:

@@ -177,7 +177,13 @@ def decide_extension(name: str, approve: bool, notes: str | None = None):
 			new_end = new_end.replace(hour=old_end.hour, minute=old_end.minute, second=old_end.second)
 		task.exp_end_date = new_end
 		task.flags.anant_internal = True
-		task.save(ignore_permissions=True)
+		# ERPNext moves the dates of tasks that depend on this one in the same save; those saves
+		# carry no Anant flag of their own, so mark the approved extension for the whole request
+		frappe.flags.anant_extension_in_progress = True
+		try:
+			task.save(ignore_permissions=True)
+		finally:
+			frappe.flags.anant_extension_in_progress = False
 		activity.log(
 			task, "Deadline extension", _("New due date {0}").format(ext.new_end_date), reference=ext
 		)
@@ -498,9 +504,13 @@ def _apply_handover(ho, task):
 HELP_PENDING = ("Waiting for approval", "Waiting for answer")
 
 
-def _is_manager(user: str | None = None) -> bool:
+def _is_manager(user: str | None = None, company: str | None = None) -> bool:
 	user = user or frappe.session.user
-	return user == "Administrator" or has_duty(DUTY_DECIDE, user) or has_duty(DUTY_SETUP, user)
+	return (
+		user == "Administrator"
+		or has_duty(DUTY_DECIDE, user, company=company)
+		or has_duty(DUTY_SETUP, user, own_only=True)
+	)
 
 
 def pending_offers(task_name: str, giver: str, exclude: str | None = None) -> float:
@@ -529,7 +539,7 @@ def ask_for_help(
 	require_access(task)
 	me = frappe.session.user
 	member = is_member(task, me)
-	manager = _is_manager(me)
+	manager = _is_manager(me, task.get("company"))
 	if not member and not manager:
 		frappe.throw(_("Only the task users or a project manager can request collaboration."), frappe.PermissionError)
 	if not ask_user or not frappe.db.exists("User", {"name": ask_user, "enabled": 1}):

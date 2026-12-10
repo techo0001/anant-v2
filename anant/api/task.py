@@ -101,7 +101,7 @@ def panel(task: str):
 			c.doctype = doctype
 			c.inspector_name = full_name(c.inspector)
 			c.can_record = c.status in ("Open", "Postponed") and checks.can_record(c) and not on_team
-			c.can_manage = checks.can_manage(kind)
+			c.can_manage = checks.can_manage(kind, company=doc.company)
 			check_rows.append(c)
 	# follow-up on failed and stopped checks, right on the task (not only in recent results)
 	reopened = {c.recheck_of for c in check_rows if c.recheck_of and c.status in ("Planned", "Open", "Postponed")}
@@ -145,7 +145,7 @@ def panel(task: str):
 		),
 	}
 	can_decide = has_duty(DUTY_DECIDE)
-	manage = {kind: checks.can_manage(kind) for kind in CHECK_DOCTYPES}
+	manage = {kind: checks.can_manage(kind, company=doc.company) for kind in CHECK_DOCTYPES}
 	if checks.hide_inspector(doc):
 		for c in check_rows:
 			c.inspector = None
@@ -364,17 +364,23 @@ def check_detail(doctype: str, name: str):
 		or doc.has_permission("read")
 	):
 		frappe.throw(_("Not permitted"), frappe.PermissionError)
-	require_access(frappe.get_doc("Task", doc.task))
 	task = frappe.get_doc("Task", doc.task)
+	require_access(task)
 	out = doc.as_dict()
 	out.inspector_name = full_name(doc.inspector)
 	if doc.recheck_of:
 		out.previous = frappe.get_doc(doctype, doc.recheck_of).as_dict()
 	if checks.hide_inspector(task):
-		out.inspector = None
 		out.inspector_name = _("Assigned inspector")
-		if out.get("previous"):
-			out.previous.inspector = None
+		# who saved the check is its inspector too, so the record's own user fields go as well
+		for d in [out, out.get("previous")]:
+			if not d:
+				continue
+			for field in ("inspector", "stopped_by", "owner", "modified_by"):
+				d.pop(field, None)
+			for row in d.get("readings") or []:
+				row.pop("owner", None)
+				row.pop("modified_by", None)
 	return out
 
 
@@ -583,8 +589,14 @@ def drawer_detail(task: str):
 		order_by="creation desc",
 		limit=30,
 	)
+	hide = checks.hide_inspector(doc)
 	for a in out["activity"]:
-		a.user_name = full_name(a.user)
+		if hide and a.activity_type in checks.INSPECTOR_ACTIVITY:
+			# blind audit: the task's people do not see who checked or stopped the work
+			a.user = None
+			a.user_name = _("Assigned inspector")
+		else:
+			a.user_name = full_name(a.user)
 	out["can_handover"] = (
 		has_duty(DUTY_HANDOVER)
 		and bool(get_settings().enable_handover)
@@ -646,7 +658,13 @@ def _bulk(tasks, fn) -> dict:
 		except Exception as e:
 			frappe.db.rollback(save_point=sp)
 			frappe.clear_last_message()
-			out["failed"].append({"task": name, "error": frappe.utils.strip_html(str(e)) or e.__class__.__name__})
+			if isinstance(e, (frappe.ValidationError, frappe.PermissionError, frappe.DoesNotExistError)):
+				error = frappe.utils.strip_html(str(e)) or e.__class__.__name__
+			else:
+				# an unexpected error: keep the details in the Error Log, not on the screen
+				frappe.log_error(title=f"Anant bulk action failed on {name}")
+				error = _("Something went wrong. The details are in the Error Log.")
+			out["failed"].append({"task": name, "error": error})
 		finally:
 			frappe.flags.anant_acting_for = None
 			frappe.flags.anant_amendment_notes = None
@@ -806,13 +824,10 @@ def check_certificate(doctype: str, name: str):
 	check = frappe.get_doc(doctype, name)
 	task = frappe.get_doc("Task", check.task)
 	kind = checks.kind_of(doctype)
-	if not (checks.can_record(check) or has_duty(DUTY_DECIDE)):
-		require_access(task)
-	elif frappe.session.user != "Administrator":
-		from anant.services.duties import user_can_access_project
-
-		if not user_can_access_project(frappe.session.user, task.project, task.company):
-			frappe.throw(_("You cannot see this task's project."), frappe.PermissionError)
+	if not (checks.can_record(check) or has_duty(DUTY_DECIDE, company=task.company)):
+		# everyone else needs to be able to open the task itself (its users, people it is shared with)
+		task.check_permission("read")
+	require_access(task)
 	if check.status not in ("Passed", "Failed", "Re-checked", "Waived"):
 		frappe.throw(_("A certificate is made once the check is finished."))
 	fmt = "Anant Safety Certificate" if kind == "Safety" else "Anant Quality Certificate"

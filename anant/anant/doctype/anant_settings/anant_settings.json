@@ -21,6 +21,7 @@
   "notify_manager_on_stage_change",
   "cb_defaults",
   "exit_checklist",
+  "protected_task_fields",
   "duties_tab",
   "duties_help",
   "duties"
@@ -125,6 +126,12 @@
    "label": "Leave-task checklist"
   },
   {
+   "fieldname": "protected_task_fields",
+   "fieldtype": "Small Text",
+   "label": "Protected task fields",
+   "description": "Extra Task fields (one fieldname per line) that only project managers may change, for example custom_anant_qc_required. Anant's own counters, and the due date while deadline extensions are on, are always protected."
+  },
+  {
    "fieldname": "duties_tab",
    "fieldtype": "Tab Break",
    "label": "Duties and roles"
@@ -144,7 +151,7 @@
  "index_web_pages_for_search": 0,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-09 12:00:00.000000",
+ "modified": "2026-12-10 17:30:00.000000",
  "modified_by": "Administrator",
  "module": "Anant",
  "name": "Anant Settings",

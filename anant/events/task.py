@@ -41,6 +41,8 @@ def validate(doc, method=None):
 
 	wf_map = workflows.get_map(doc.company)
 	before = None if doc.is_new() else doc.get_doc_before_save()
+	if before is not None:
+		_check_protected_fields(doc, before)
 	old_stage = before.get("anant_stage") if before else None
 	old_state = workflows.task_state(before)
 	if (
@@ -64,7 +66,9 @@ def validate(doc, method=None):
 		or (old_stage or STAGE_NOT_STARTED) != new_stage
 	)
 	if moved and not doc.flags.get("anant_internal") and not _bulk_load():
+		_check_mapped_state(doc, old_state, wf_map)
 		_gate(doc, before, old_stage, new_stage, wf_map)
+		_check_self_approval(doc, before, old_state)
 	doc.anant_stage = new_stage
 	doc.flags.anant_old_stage = old_stage
 	doc.flags.anant_old_state = old_state
@@ -88,7 +92,7 @@ def _check_team_change(doc):
 		or _bulk_load()
 		or doc.get("is_template")
 		or doc.get("template_task")
-		or has_duty(DUTY_ASSIGN)
+		or has_duty(DUTY_ASSIGN, company=doc.get("company"))
 	):
 		return
 	if doc.is_new():
@@ -111,6 +115,103 @@ def _check_team_change(doc):
 			frappe.PermissionError,
 			title=_("Not allowed"),
 		)
+
+
+# Task fields that only Anant's own flows (or a project manager) change. People on a task can edit
+# the task through its share, and ERPNext's "read only" only hides a field on the form, so these
+# are checked on save. Sites can add their own fields in Anant Settings (Protected task fields).
+PROTECTED_FIELDS = ("anant_checks_required", "anant_review_round", "anant_review_via", "anant_rework_count")
+
+
+def protected_fields() -> list[str]:
+	from anant.services.reviews import MIRROR_REWORK_FIELDS
+
+	meta = frappe.get_meta("Task")
+	fields = list(PROTECTED_FIELDS) + [f for f in MIRROR_REWORK_FIELDS if meta.has_field(f)]
+	extra = get_settings().get("protected_task_fields") or ""
+	fields += [line.strip() for line in extra.splitlines() if line.strip() and meta.has_field(line.strip())]
+	if get_settings().get("enable_extensions"):
+		fields.append("exp_end_date")  # more time goes through a deadline extension request
+	return list(dict.fromkeys(fields))
+
+
+def _check_protected_fields(doc, before):
+	"""Block changes to protected Task fields by people who are not project managers."""
+	from anant.constants import DUTY_DECIDE, DUTY_SETUP
+	from anant.services.duties import has_duty
+
+	if (
+		frappe.session.user == "Administrator"
+		or doc.flags.get("anant_internal")
+		or frappe.flags.get("anant_extension_in_progress")
+		or _bulk_load()
+	):
+		return
+	changed = [f for f in protected_fields() if not _same_value(f, doc.get(f), before.get(f))]
+	if not changed:
+		return
+	if has_duty(DUTY_DECIDE, company=doc.get("company")) or has_duty(DUTY_SETUP, own_only=True):
+		return
+	labels = ", ".join(_(frappe.get_meta("Task").get_label(f)) for f in changed)
+	frappe.throw(
+		_("Only a project manager can change {0} on a task. Use the Anant requests (for example Ask for more time) instead.").format(labels),
+		frappe.PermissionError,
+		title=_("Not allowed"),
+	)
+
+
+def _same_value(fieldname: str, a, b) -> bool:
+	"""Compare a field the way it is stored: dates as dates, numbers as numbers (a form sends
+	strings where the database gives dates and ints)."""
+	from frappe.utils import cint, flt, get_datetime
+
+	df = frappe.get_meta("Task").get_field(fieldname)
+	kind = df.fieldtype if df else "Data"
+	if not a and not b:
+		return True
+	if kind in ("Date", "Datetime"):
+		if not a or not b:
+			return False
+		return get_datetime(a) == get_datetime(b)
+	if kind in ("Int", "Check"):
+		return cint(a) == cint(b)
+	if kind in ("Float", "Currency", "Percent"):
+		return flt(a) == flt(b)
+	return str(a or "") == str(b or "")
+
+
+def _check_mapped_state(doc, old_state, wf_map):
+	"""A task cannot move into a workflow state that is not set up in Anant yet: Anant would not
+	know whether it is a review, a checks step or a closed state, so its gates could be skipped.
+	Tasks already in such a state can still move out of it."""
+	new_state = workflows.task_state(doc)
+	if not wf_map or not new_state or new_state == old_state:
+		return
+	if workflows.state_row(doc, wf_map) is None:
+		frappe.throw(
+			_("The workflow state '{0}' is not set up in Anant yet. An Anant administrator has to set it up in Anant Setup > Workflows > Configure before tasks can move there.").format(new_state),
+			title=_("State not set up"),
+		)
+
+
+def _check_self_approval(doc, before, old_state):
+	"""ERPNext checks "Allow Self Approval" only for its own workflow buttons. A state changed on
+	the field (the Kanban board, the API) gets the same check here."""
+	new_state = workflows.task_state(doc)
+	if not new_state or new_state == old_state or not old_state:
+		return
+	from frappe.model.workflow import get_workflow, has_approval_access, is_transition_condition_satisfied
+
+	user = frappe.session.user
+	roles = set(frappe.get_roles(user))
+	steps = [
+		t
+		for t in get_workflow("Task").transitions
+		if t.state == old_state and t.next_state == new_state and (user == "Administrator" or t.allowed in roles)
+	]
+	steps = [t for t in steps if not t.condition or is_transition_condition_satisfied(t, before)]
+	if steps and not any(has_approval_access(user, before, t) for t in steps):
+		frappe.throw(_("Self approval is not allowed"), frappe.PermissionError)
 
 
 def _gate(doc, before, old_stage, new_stage, wf_map):

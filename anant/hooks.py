@@ -61,6 +61,27 @@ doc_events = {
 	},
 }
 
+# Row-level access to Anant's records in Desk and the REST API (see anant/permissions.py).
+permission_query_conditions = {
+	"Anant Quality Check": "anant.permissions.quality_check_query",
+	"Anant Safety Check": "anant.permissions.safety_check_query",
+	"Anant Review Round": "anant.permissions.review_round_query",
+	"Anant Deadline Extension": "anant.permissions.extension_query",
+	"Anant Handover": "anant.permissions.handover_query",
+	"Anant Collaboration Request": "anant.permissions.collaboration_query",
+}
+has_permission = {
+	doctype: "anant.permissions.has_permission"
+	for doctype in (
+		"Anant Quality Check",
+		"Anant Safety Check",
+		"Anant Review Round",
+		"Anant Deadline Extension",
+		"Anant Handover",
+		"Anant Collaboration Request",
+	)
+}
+
 # The activity log never blocks deleting a task (on_trash removes it).
 ignore_links_on_delete = ["Anant Activity"]
 

@@ -2619,3 +2619,111 @@ class TestNativeUpgrade(AnantTestCase):
 		self.assertEqual(rows["Changes Needed"].is_rework, 1)
 		self.assertEqual(rows["Working"].is_closed + rows["Working"].is_rework, 0)
 		self.assertEqual(workflows.derive_stage(frappe._dict(is_rework=1)), "Changes needed")
+
+
+class TestSecurityFollowUp(AnantTestCase):
+	"""Review of 10 Dec 2026: protected task fields, row-level access, company-scoped delegations."""
+
+	def tearDown(self):
+		super().tearDown()
+		frappe.db.delete("Anant Delegation", {"from_user": u("pm")})
+		from anant.services.duties import clear_delegation_cache
+
+		clear_delegation_cache()
+
+	def test_task_users_cannot_change_protected_fields(self):
+		task = self.make_task()
+		frappe.set_user(u("owner"))
+		doc = frappe.get_doc("Task", task.name)
+		doc.exp_end_date = add_days(today(), 30)
+		self.assertRaises(frappe.PermissionError, doc.save)
+		doc = frappe.get_doc("Task", task.name)
+		doc.anant_checks_required = 1
+		self.assertRaises(frappe.PermissionError, doc.save)
+		doc = frappe.get_doc("Task", task.name)
+		doc.anant_rework_count = 5
+		self.assertRaises(frappe.PermissionError, doc.save)
+		# an unchanged save (the form sends dates as text) still works
+		doc = frappe.get_doc("Task", task.name)
+		doc.exp_end_date = str(doc.exp_end_date)
+		doc.description = "Notes"
+		doc.save()
+
+	def test_project_manager_may_change_the_due_date(self):
+		task = self.make_task()
+		frappe.set_user(u("pm"))
+		doc = frappe.get_doc("Task", task.name)
+		doc.exp_end_date = add_days(today(), 30)
+		doc.save(ignore_permissions=True)
+		frappe.set_user("Administrator")
+		self.assertEqual(getdate(frappe.db.get_value("Task", task.name, "exp_end_date")), getdate(add_days(today(), 30)))
+
+	def test_site_can_protect_its_own_fields(self):
+		frappe.db.set_single_value("Anant Settings", "protected_task_fields", "description")
+		frappe.clear_cache(doctype="Anant Settings")
+		try:
+			task = self.make_task()
+			frappe.set_user(u("owner"))
+			doc = frappe.get_doc("Task", task.name)
+			doc.description = "Changed by the owner"
+			self.assertRaises(frappe.PermissionError, doc.save)
+		finally:
+			frappe.set_user("Administrator")
+			frappe.db.set_single_value("Anant Settings", "protected_task_fields", None)
+			frappe.clear_cache(doctype="Anant Settings")
+
+	def test_requests_are_visible_only_to_their_task(self):
+		task = self.make_task()
+		frappe.set_user(u("owner"))
+		ext = requests.request_extension(task.name, add_days(today(), 10), "Late delivery")
+		frappe.set_user("Administrator")
+		self.assertTrue(frappe.has_permission("Anant Deadline Extension", "read", doc=ext, user=u("owner")))
+		self.assertFalse(frappe.has_permission("Anant Deadline Extension", "read", doc=ext, user=u("helper")))
+		self.assertTrue(frappe.has_permission("Anant Deadline Extension", "read", doc=ext, user=u("pm")))
+		frappe.set_user(u("helper"))
+		self.assertFalse(frappe.get_list("Anant Deadline Extension", filters={"name": ext.name}, pluck="name"))
+
+	def test_delegated_duties_stay_in_their_company(self):
+		first, other = _other_company()
+		if not first:
+			self.skipTest("needs a company")
+		frappe.set_user("Administrator")
+		frappe.get_doc(
+			{
+				"doctype": "Anant Delegation",
+				"from_user": u("pm"),
+				"to_user": u("helper"),
+				"from_date": add_days(today(), -1),
+				"to_date": add_days(today(), 2),
+				"company": first,
+				"active": 1,
+			}
+		).insert()
+		from anant.services.duties import clear_delegation_cache
+
+		clear_delegation_cache()
+		self.assertTrue(has_duty(DUTY_DECIDE, u("helper"), company=first))
+		self.assertFalse(has_duty(DUTY_DECIDE, u("helper"), company=other))
+
+	def test_expression_values_are_not_written_as_text(self):
+		wf = frappe.get_doc("Workflow", WF)
+		row = wf.states[1]
+		old = (row.update_field, row.update_value, row.get("evaluate_as_expression"))
+		frappe.db.set_value(
+			"Workflow Document State",
+			row.name,
+			{"update_field": "description", "update_value": "doc.subject", "evaluate_as_expression": 1},
+		)
+		frappe.clear_cache(doctype="Workflow")
+		frappe.clear_document_cache("Workflow", WF)
+		try:
+			self.assertNotIn("description", workflows.state_update_values(row.state))
+			task = self.make_task()
+			self.assertEqual(workflows.state_update_values(row.state, task).get("description"), task.subject)
+		finally:
+			frappe.db.set_value(
+				"Workflow Document State",
+				row.name,
+				{"update_field": old[0], "update_value": old[1], "evaluate_as_expression": old[2] or 0},
+			)
+			frappe.clear_document_cache("Workflow", WF)

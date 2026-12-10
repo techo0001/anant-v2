@@ -169,18 +169,28 @@ def apply_requested_stage(doc, before, stage: str):
 	)
 
 
-def state_update_values(state) -> dict:
-	from frappe.model.workflow import get_workflow
+def state_update_values(state, doc=None) -> dict:
+	"""The field values a workflow state sets (its "Update Field"), worked out the way ERPNext's
+	own workflow buttons do. A value marked "Evaluate as expression" needs the task to work it
+	out: without one it is left out rather than written as the expression's text."""
+	from frappe.model.workflow import evaluate_workflow_value, get_workflow
 
-	return {r.update_field: r.update_value for r in get_workflow("Task").states if r.state == state and r.update_field}
+	out = {}
+	for r in get_workflow("Task").states:
+		if r.state != state or not r.update_field:
+			continue
+		if r.get("evaluate_as_expression"):
+			if doc is None:
+				continue
+			out[r.update_field] = evaluate_workflow_value(r.update_value, 1, doc)
+		else:
+			out[r.update_field] = r.update_value
+	return out
 
 
 def _apply_state_update(doc, state):
-	from frappe.model.workflow import get_workflow
-
-	for row in get_workflow("Task").states:
-		if row.state == state and row.update_field:
-			doc.set(row.update_field, row.update_value)
+	for field, value in state_update_values(state, doc).items():
+		doc.set(field, value)
 
 
 # ---------------------------------------------------------------- what each state means
@@ -591,7 +601,12 @@ def check_map_flaws(wf_map) -> list[str]:
 	edit_roles = {s.state: s.allow_edit for s in wf.states}
 	no_edit: dict[str, list[str]] = {}  # one line per role, listing its steps
 	for t in wf.transitions:
-		if edit_roles.get(t.state) and t.allowed != edit_roles[t.state] and t.allowed not in ("All",):
+		if (
+			edit_roles.get(t.state)
+			and t.allowed != edit_roles[t.state]
+			and t.allowed not in ("All", "Desk User")
+			and edit_roles[t.state] not in ("All", "Desk User")
+		):
 			step = f"'{t.action}' from '{t.state}'"
 			if step not in no_edit.setdefault(t.allowed, []):
 				no_edit[t.allowed].append(step)
@@ -1077,7 +1092,11 @@ def transitions_for(task) -> list[dict]:
 	rows = {r.workflow_state: r for r in (wf_map.states if wf_map else [])}
 	try:
 		transitions = get_transitions(task)
+	except frappe.PermissionError:
+		return []
 	except Exception:
+		# a broken condition or state hides every step; keep why, so it can be fixed
+		frappe.log_error(title=f"Anant: could not read the workflow steps of {task.name}")
 		return []
 	out = []
 	for t in transitions:
@@ -1194,6 +1213,7 @@ def transitions_for_many(tasks, user: str | None = None) -> dict[str, list[dict]
 					if not is_transition_condition_satisfied(tr, doc):
 						continue
 				except Exception:
+					frappe.log_error(title=f"Anant: the condition on step '{tr.action}' failed for {t.name}")
 					continue
 			if tr.action in seen:
 				continue
@@ -1359,26 +1379,35 @@ def enable_workflow(
 	flaws = [] if (skip_flaw_check or not cint(wf_map.flaw_check_enabled)) else (wf_map.flags.get("flaws") or [])
 	stage_of = {r.workflow_state: r.stage for r in wf_map.states}
 	migrated = 0
+	moved_names: list[str] = []
 
 	def move(names, new_st):
 		values = {new_field: new_st, **state_update_values(new_st)}
 		values["anant_stage"] = stage_of.get(new_st) or STAGE_IN_PROGRESS
 		for name in names:
 			frappe.db.set_value("Task", name, values, update_modified=False)
+		moved_names.extend(names)
 		return len(names)
 
 	read_field = old_field or new_field
-	for old_st, new_st in state_mapping.items():
+	moves = dict(state_mapping)
+	if read_field != new_field:
+		# the new workflow keeps its state in another field: tasks in states both workflows have
+		# keep their state (otherwise they would look empty and go back to the first state)
+		for st in target_states:
+			moves.setdefault(st, st)
+	for old_st, new_st in moves.items():
 		if old_st in target_states and read_field == new_field:
 			continue
 		names = frappe.get_all("Task", filters={**OPEN_TASK_FILTERS, read_field: old_st}, pluck="name")
 		if names:
 			migrated += move(names, new_st)
-			activity.log(
-				None,
-				"Setup",
-				_("{0} open tasks moved from '{1}' to '{2}' when {3} was switched on.").format(len(names), old_st, new_st, workflow),
-			)
+			if old_st != new_st:
+				activity.log(
+					None,
+					"Setup",
+					_("{0} open tasks moved from '{1}' to '{2}' when {3} was switched on.").format(len(names), old_st, new_st, workflow),
+				)
 	if target_states:
 		empty = frappe.get_all("Task", filters={**OPEN_TASK_FILTERS, new_field: ["is", "not set"]}, pluck="name")
 		if empty:
@@ -1388,6 +1417,7 @@ def enable_workflow(
 				"Setup",
 				_("{0} open tasks with no workflow state were put in '{1}'.").format(len(empty), target_states[0]),
 			)
+	_reconcile_rounds(moved_names, wf_map, workflow)
 	duties_added = wf_map.flags.get("duties_added") or levels.ensure_review_duty(wf_map)
 	sync_kanban_board(workflow)
 	from anant.services import backfill
@@ -1400,6 +1430,32 @@ def enable_workflow(
 		"flaws": flaws,
 		"migrated": migrated,
 	}
+
+
+def _reconcile_rounds(task_names: list[str], wf_map, workflow: str):
+	"""Tasks moved by a workflow switch skip the Task save, so their review rounds are put in step
+	here: a round left open on a task that is no longer in a review state is withdrawn, and a task
+	moved into a review state gets its round."""
+	from anant.services import activity, levels, reviews
+	from anant.services.settings import feature_on
+
+	if not task_names or not feature_on("enable_reviews"):
+		return
+	for name in set(task_names):
+		task = frappe.get_doc("Task", name)
+		row = state_row(task, wf_map)
+		in_review = bool(row and row.open_review)
+		rnd_name = reviews.open_round(name)
+		if rnd_name and not in_review:
+			rnd = frappe.get_doc("Anant Review Round", rnd_name)
+			rnd.status = "Withdrawn"
+			rnd.save(ignore_permissions=True)
+			activity.log(
+				task, "Review", _("Review round {0} withdrawn when {1} was switched on").format(rnd.round_no, workflow), reference=rnd
+			)
+		elif in_review and not rnd_name:
+			reviews.on_enter_review_state(task)
+			levels.on_state_change(task, None, None, row, wf_map)
 
 
 KANBAN_BOARD = "Anant Stages"

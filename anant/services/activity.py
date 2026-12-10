@@ -55,8 +55,11 @@ def log(
 	return doc
 
 
-def notify(users, subject: str, doc=None, doctype=None, name=None, message: str | None = None):
-	"""Send an ERPNext notification (bell icon) to each user except the sender."""
+def notify(
+	users, subject: str, doc=None, doctype=None, name=None, message: str | None = None, from_user: str | None = None
+):
+	"""Send an ERPNext notification (bell icon) to each user except the sender. from_user shows
+	someone else as the sender (blind audit sends check results to the team as Administrator)."""
 	from frappe.desk.doctype.notification_log.notification_log import enqueue_create_notification
 
 	if isinstance(users, str):
@@ -74,6 +77,6 @@ def notify(users, subject: str, doc=None, doctype=None, name=None, message: str 
 			"document_name": name,
 			"subject": subject,
 			"email_content": message or subject,
-			"from_user": frappe.session.user,
+			"from_user": from_user or frappe.session.user,
 		},
 	)

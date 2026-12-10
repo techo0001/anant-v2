@@ -24,7 +24,7 @@ from anant.constants import (
 )
 from anant.services import activity, workflows
 from anant.services.common import full_name, not_on_own_task
-from anant.services.duties import require_access, user_can_access_project
+from anant.services.duties import clears_acting_for, require_access, user_can_access_project
 
 OUTCOMES = ("Recommended approval", "Recommended changes", "Passed on", "Approved", "Sent back", "Skipped")
 
@@ -416,7 +416,7 @@ def _arrived(task, rnd, row, wf_map):
 		row = final
 	team = team_users(task)
 	people = people_at(task, row, team)
-	for user in people + [d for d in _delegates_of(people) if d not in team]:
+	for user in people + [d for d in _delegates_of(people, task) if d not in team]:
 		share_read(task.name, user)  # so "Open task" works from the Review Queue (and for anyone covering)
 	if is_multi(wf_map):
 		activity.notify(people, _("{0} is waiting for {1}").format(task.subject, label_of(row)), doc=task)
@@ -442,17 +442,27 @@ def actions_for(task, wf_map=None, boss: str | None = None) -> list[dict]:
 			task.flags.ignore_permissions = False
 
 
-def _delegates_of(people) -> list[str]:
-	"""People covering today (Out of office) for any of `people`."""
+def _delegates_of(people, task=None) -> list[str]:
+	"""People covering today (Out of office) for any of `people`, for the task's company and
+	project when a task is given (a delegation for one company never opens another's tasks)."""
 	if not people or not frappe.db.table_exists("Anant Delegation"):
 		return []
 	day = frappe.utils.today()
-	return frappe.get_all(
+	rows = frappe.get_all(
 		"Anant Delegation",
 		filters={"from_user": ["in", list(people)], "active": 1, "from_date": ["<=", day], "to_date": [">=", day]},
-		pluck="to_user",
-		distinct=True,
+		fields=["to_user", "company"],
 	)
+	out = []
+	for r in rows:
+		if task is not None:
+			if r.company and task.get("company") and r.company != task.get("company"):
+				continue
+			if not user_can_access_project(r.to_user, task.get("project"), task.get("company")):
+				continue
+		if r.to_user not in out:
+			out.append(r.to_user)
+	return out
 
 
 def share_with_delegate(from_user: str, to_user: str, company: str | None = None):
@@ -472,10 +482,13 @@ def share_with_delegate(from_user: str, to_user: str, company: str | None = None
 		team = team_users(task)
 		if to_user in team or from_user in team:
 			continue
+		if not user_can_access_project(to_user, task.get("project"), task.get("company")):
+			continue  # the person covering cannot see this project, so it is not shared with them
 		if from_user in people_at(task, row, team):
 			share_read(task.name, to_user)
 
 
+@clears_acting_for
 def act(round_name: str, action: str, notes: str | None = None):
 	"""Take a workflow step at the task's current review level, with the reason when it sends
 	work back. The step is kept on the round."""
