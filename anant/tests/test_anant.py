@@ -28,6 +28,18 @@ USERS = {
 WF = "Anant With Review and Checks"
 
 
+def _exit_list(done=1):
+	"""The exit checklist from Anant Settings, every line ticked (or not)."""
+	from anant.services.settings import get_settings
+
+	lines = [x.strip() for x in (get_settings().exit_checklist or "").splitlines() if x.strip()]
+	if not lines:
+		frappe.db.set_single_value("Anant Settings", "exit_checklist", "Notes written")
+		frappe.clear_cache(doctype="Anant Settings")
+		lines = ["Notes written"]
+	return [{"item": x, "done": done} for x in lines]
+
+
 def u(key):
 	return USERS[key][0]
 
@@ -338,7 +350,7 @@ class TestRequests(AnantTestCase):
 		from anant.api.task import hand_over
 
 		ho = frappe._dict(
-			hand_over(task.name, "Leave this task", "Leaving", to_user=u("helper"), checklist=[{"item": "Notes", "done": 1}])
+			hand_over(task.name, "Leave this task", "Leaving", to_user=u("helper"), checklist=_exit_list())
 		)
 		self.assertFalse(ho.to_user)
 		self.assertEqual(ho.status, "Waiting for approval")
@@ -372,11 +384,19 @@ class TestRequests(AnantTestCase):
 			"Leave this task",
 			"Leaving",
 			None,
-			[{"item": "Notes written", "done": 0}],
+			_exit_list(done=0),
 		)
-		ho = requests.start_handover(
-			task.name, "Leave this task", "Leaving", None, [{"item": "Notes written", "done": 1}]
+		# a made-up line does not stand in for the real checklist
+		self.assertRaises(
+			frappe.ValidationError,
+			requests.start_handover,
+			task.name,
+			"Leave this task",
+			"Leaving",
+			None,
+			[{"item": "Something else", "done": 1}],
 		)
+		ho = requests.start_handover(task.name, "Leave this task", "Leaving", None, _exit_list())
 		frappe.set_user(u("pm"))
 		requests.decide_handover(ho.name, True)
 		frappe.set_user("Administrator")
@@ -933,12 +953,16 @@ class TestHelpRequests(AnantTestCase):
 		self.assertEqual(req.status, "Waiting for answer")
 		self.assertEqual(req.approved_by, u("pm"))
 		self.assertTrue(frappe.db.exists("DocShare", {"share_name": task.name, "user": u("helper"), "read": 1}))
-		self.assertTrue(
+		# project access comes only when the invitee says yes
+		self.assertFalse(
 			frappe.db.exists("User Permission", {"user": u("helper"), "allow": "Project", "for_value": here.name})
 		)
 		frappe.set_user(u("helper"))
 		requests.respond_help(req.name, True)
 		frappe.set_user("Administrator")
+		self.assertTrue(
+			frappe.db.exists("User Permission", {"user": u("helper"), "allow": "Project", "for_value": here.name})
+		)
 		task.reload()
 		self.assertIn(u("helper"), [r.user for r in task.anant_team])
 
@@ -1758,3 +1782,98 @@ class TestAuditPermissions(AnantTestCase):
 		checks.save_readings(check.doctype, check.name, [{"idx": 1, "reading": "0.4", "photo": f.file_url}])
 		frappe.set_user("Administrator")
 		self.assertEqual(frappe.db.get_value("File", f.name, "attached_to_name"), check.name)
+
+
+class TestAuditStateMachine(AnantTestCase):
+	"""Batch 2 of the audit: delegation, reviews and the check state machine."""
+
+	def tearDown(self):
+		super().tearDown()
+		frappe.db.delete("Anant Delegation", {"from_user": u("pm")})
+		from anant.services.duties import clear_delegation_cache
+
+		clear_delegation_cache()
+		frappe.flags.anant_acting_for = None
+
+	def test_stopped_check_cannot_be_waived(self):
+		task = self.make_task()
+		sc = checks.plan_check(task, "Test height check")
+		checks.open_check(sc, u("so"))
+		frappe.set_user(u("sm"))
+		checks.stop_work(sc.name, "No edge protection")
+		frappe.set_user(u("pm"))
+		self.assertRaises(frappe.ValidationError, checks.waive, sc.doctype, sc.name, "Not needed")
+		frappe.set_user("Administrator")
+		self.assertEqual(checks.stopping_check(task.name), sc.name)
+
+	def test_project_manager_does_not_record(self):
+		task = self.make_task()
+		check = checks.plan_check(task, "Test panel check")
+		checks.open_check(check, u("qi"))
+		frappe.set_user(u("pm"))
+		self.assertRaises(
+			(frappe.ValidationError, frappe.PermissionError),
+			checks.save_readings,
+			check.doctype,
+			check.name,
+			[{"idx": 1, "reading": "0.5"}],
+			True,
+		)
+
+	def test_quality_manager_cannot_add_a_safety_check(self):
+		task = self.make_task()
+		frappe.set_user(u("qm"))
+		self.assertRaises(frappe.PermissionError, checks.add_planned, task.name, "Test height check")
+
+	def test_reading_with_unit_and_text(self):
+		row = frappe._dict(reading="", min_value=0, max_value=1, answer_type="Reading", expected_value=None)
+		row.reading = "0.4mm"
+		self.assertEqual(checks.evaluate(row), "Pass")
+		row.reading = "1.2 mm (top)"
+		self.assertEqual(checks.evaluate(row), "Fail")
+
+	def test_delegate_approval_moves_the_task(self):
+		frappe.set_user(u("pm"))
+		from anant.api.task import set_delegation
+		from anant.services.duties import clear_delegation_cache
+
+		set_delegation(u("so"), add_days(today(), -1), add_days(today(), 3), "Leave")
+		clear_delegation_cache()
+		task = self.make_task()
+		task = self.act("owner", task, "Start")
+		task = self.act("owner", task, "Submit for Review")
+		before = workflows.task_state(task)
+		frappe.set_user(u("so"))
+		reviews.decide(reviews.open_round(task.name), "Approved", "Covering for the PM")
+		frappe.set_user("Administrator")
+		task.reload()
+		after = workflows.task_state(task)
+		self.assertNotEqual(before, after)
+		self.assertFalse(frappe.flags.anant_acting_for)
+
+	def test_declined_invite_loses_access(self):
+		task = self.make_task()
+		frappe.set_user(u("owner"))
+		req = requests.ask_for_help(task.name, u("helper"), "Need a hand", 10)
+		frappe.set_user(u("helper"))
+		requests.respond_help(req.name, False, "Busy")
+		frappe.set_user("Administrator")
+		self.assertFalse(frappe.db.exists("DocShare", {"share_name": task.name, "user": u("helper")}))
+
+	def test_leaving_closes_assigned_to(self):
+		from frappe.desk.form.assign_to import add as assign
+
+		task = self.make_task(helpers=["helper"])
+		assign({"doctype": "Task", "name": task.name, "assign_to": [u("helper")]})
+		frappe.set_user(u("helper"))
+		ho = requests.start_handover(task.name, "Leave this task", "Leaving", None, _exit_list())
+		frappe.set_user(u("pm"))
+		requests.decide_handover(ho.name, True)
+		frappe.set_user("Administrator")
+		self.assertFalse(
+			frappe.db.exists(
+				"ToDo", {"reference_type": "Task", "reference_name": task.name, "allocated_to": u("helper"), "status": "Open"}
+			)
+		)
+		task.reload()
+		self.assertNotIn(u("helper"), [r.user for r in task.anant_team])

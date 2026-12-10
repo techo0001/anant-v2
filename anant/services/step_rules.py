@@ -61,7 +61,8 @@ class Rules:
 	def __init__(self, user: str | None = None, company: str | None = None):
 		self.user = user or frappe.session.user
 		self.admin = self.user == "Administrator"
-		self.decider = self.admin or has_duty(DUTY_DECIDE, self.user)
+		self.decider = self.admin or has_duty(DUTY_DECIDE, self.user, own_only=True)
+		self._delegated: dict = {}
 		self.reviews_on = feature_on("enable_reviews")
 		self.workflow = workflows.active_workflow() if workflows.state_field() else None
 		self._maps: dict = {}
@@ -76,18 +77,29 @@ class Rules:
 			)
 		return self._maps[company]
 
+	def decides_for(self, company) -> bool:
+		"""Their own decide duty, or one they hold through Out of office for this company."""
+		if self.decider:
+			return True
+		if company not in self._delegated:
+			from anant.services.duties import acting_for
+
+			self._delegated[company] = bool(acting_for(DUTY_DECIDE, company, self.user))
+		return self._delegated[company]
+
 	def allows(self, *, company, state, stage, to_stage, member: bool, owner: bool) -> bool:
 		"""May this user take a step from `state`/`stage` to `to_stage` on a task?"""
 		if self.admin:
 			return True
+		decider = self.decides_for(company)
 		if to_stage == STAGE_CANCELLED:
-			return self.decider or owner
+			return decider or owner
 		rows, reviewer_only = self._for_company(company)
 		row = rows.get(state) if state else None
 		in_review = bool(row and row.open_review) if row is not None else stage == "In review"
 		if in_review and member:
 			return False  # nobody reviews their own task, a project manager included
-		if self.decider:
+		if decider:
 			return True
 		if in_review:
 			return True

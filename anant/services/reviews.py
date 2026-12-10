@@ -160,7 +160,9 @@ def validate_stage_move(task, old_stage: str, new_stage: str, old_row):
 		and new_stage == STAGE_CHANGES
 	):
 		return  # a reviewer at an earlier level may send work back when the workflow lets them
-	if not has_duty(DUTY_DECIDE):
+	from anant.services.duties import can_act_on
+
+	if not can_act_on(task, DUTY_DECIDE):
 		frappe.throw(_("Only a project manager can decide on a submitted task."), frappe.PermissionError)
 	not_on_own_task(task, "decide on")
 
@@ -232,6 +234,14 @@ def recommend(round_name: str, recommendation: str, notes: str | None = None):
 
 def decide(round_name: str, decision: str, notes: str | None = None):
 	"""The project manager's decision. Moves the task through the workflow."""
+	try:
+		return _decide(round_name, decision, notes)
+	finally:
+		# a delegate acts for someone on this one task only (bulk actions loop over many)
+		frappe.flags.anant_acting_for = None
+
+
+def _decide(round_name: str, decision: str, notes: str | None = None):
 	require_duty(DUTY_DECIDE)
 	if decision not in ("Approved", "Sent back"):
 		frappe.throw(_("Pick Approve or Send back."))
@@ -272,7 +282,10 @@ def decide(round_name: str, decision: str, notes: str | None = None):
 		if decision == "Approved":
 			moved = _move_forward(task)
 		else:
-			moved = workflows.apply_to_stage(task, STAGE_CHANGES, required=False)
+			from anant.services.duties import acting_roles
+
+			with acting_roles(frappe.flags.get("anant_acting_for")):
+				moved = workflows.apply_to_stage(task, STAGE_CHANGES, required=False)
 	finally:
 		frappe.flags.anant_decision_in_progress = False
 		frappe.flags.anant_amendment_notes = None
@@ -315,7 +328,10 @@ def _move_forward(task) -> bool:
 	"""Approve: prefer a Done state, else the next state that is not a step back."""
 	if not workflows.task_state(task):
 		return workflows.apply_to_stage(task, STAGE_DONE, required=False)
-	options = workflows.transitions_for(task)
+	from anant.services.duties import acting_roles
+
+	with acting_roles(frappe.flags.get("anant_acting_for")):
+		options = workflows.transitions_for(task)
 	for preferred in (STAGE_DONE,):
 		for t in options:
 			if t["stage"] == preferred:
@@ -327,9 +343,14 @@ def _move_forward(task) -> bool:
 
 
 def _apply(task, action):
+	"""Take a workflow step. A delegate takes it with the roles of the person they act for, so
+	the workflow lets them take that person's steps."""
 	from frappe.model.workflow import apply_workflow
 
-	apply_workflow({"doctype": "Task", "name": task.name}, action)
+	from anant.services.duties import acting_roles
+
+	with acting_roles(frappe.flags.get("anant_acting_for")):
+		apply_workflow({"doctype": "Task", "name": task.name}, action)
 	return True
 
 
@@ -382,8 +403,11 @@ def queue(user: str | None = None) -> list[dict]:
 		r.reviewer_name = full_name(r.reviewer)
 		task_doc = frappe.get_doc("Task", r.task)
 		wf_map = workflows.get_map(r.company)
-		r.update(levels.round_view(frappe.get_doc("Anant Review Round", r.name), task_doc, wf_map,
-			levels.actions_for(task_doc, wf_map) if levels.is_multi(wf_map) else []))
+		from anant.services.duties import acting_roles
+
+		with acting_roles(boss):  # a delegate sees the steps of the person they act for
+			actions = levels.actions_for(task_doc, wf_map) if levels.is_multi(wf_map) else []
+		r.update(levels.round_view(frappe.get_doc("Anant Review Round", r.name), task_doc, wf_map, actions))
 		r.earlier = frappe.get_all(
 			"Anant Review Round",
 			filters={"task": r.task, "round_no": ["<", r.round_no]},

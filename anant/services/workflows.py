@@ -169,6 +169,12 @@ def apply_requested_stage(doc, before, stage: str):
 	)
 
 
+def state_update_values(state) -> dict:
+	from frappe.model.workflow import get_workflow
+
+	return {r.update_field: r.update_value for r in get_workflow("Task").states if r.state == state and r.update_field}
+
+
 def _apply_state_update(doc, state):
 	from frappe.model.workflow import get_workflow
 
@@ -682,6 +688,12 @@ def _narrow(task, steps: list[dict]) -> list[dict]:
 	return step_rules.Rules(user).filter(task, steps, is_member(task, user), task_owner(task) == user)
 
 
+def _closed_checks():
+	from anant.services.checks import CLOSED
+
+	return CLOSED
+
+
 def transitions_for_many(tasks, user: str | None = None) -> dict[str, list[dict]]:
 	"""Actions the user can take on each task, for list screens (My Work, Team Board).
 
@@ -702,7 +714,7 @@ def transitions_for_many(tasks, user: str | None = None) -> dict[str, list[dict]
 	stopped = set(
 		frappe.get_all(
 			"Anant Safety Check",
-			filters={"task": ["in", names], "stop_work": 1, "status": ["not in", ["Passed", "Re-checked", "Cancelled"]]},
+			filters={"task": ["in", names], "stop_work": 1, "status": ["not in", list(_closed_checks())]},
 			pluck="task",
 		)
 	)

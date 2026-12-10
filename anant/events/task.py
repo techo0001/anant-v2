@@ -55,7 +55,10 @@ def validate(doc, method=None):
 		workflows.apply_requested_stage(doc, before, doc.anant_stage)
 	new_stage = workflows.stage_for(doc, wf_map)
 	moved = before is not None and (
-		old_state != workflows.task_state(doc) or before.get("status") != doc.get("status")
+		old_state != workflows.task_state(doc)
+		or before.get("status") != doc.get("status")
+		# with no workflow, In progress and Changes needed share the Working status
+		or (old_stage or STAGE_NOT_STARTED) != new_stage
 	)
 	if moved and not doc.flags.get("anant_internal") and not _bulk_load():
 		_gate(doc, before, old_stage, new_stage, wf_map)
