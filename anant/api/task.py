@@ -78,6 +78,7 @@ def panel(task: str):
 		if is_open:
 			review_level = view
 	check_rows = []
+	on_team = is_member(doc, me)  # nobody records a check on their own task
 	for kind, doctype in CHECK_DOCTYPES.items():
 		for c in frappe.get_all(
 			doctype,
@@ -98,9 +99,23 @@ def panel(task: str):
 			c.kind = kind
 			c.doctype = doctype
 			c.inspector_name = full_name(c.inspector)
-			c.can_record = c.status == "Open" and checks.can_record(c)
+			c.can_record = c.status in ("Open", "Postponed") and checks.can_record(c) and not on_team
 			c.can_manage = checks.can_manage(kind)
 			check_rows.append(c)
+	# follow-up on failed and stopped checks, right on the task (not only in recent results)
+	reopened = {c.recheck_of for c in check_rows if c.recheck_of and c.status in ("Planned", "Open", "Postponed")}
+	for c in check_rows:
+		kind_duties = (checks.DUTY[c.kind], DUTY_DECIDE, MANAGE_CHECK_DUTY[c.kind])
+		c.can_follow_up = (
+			c.status == "Failed" and not on_team and c.name not in reopened and any(has_duty(d) for d in kind_duties)
+		)
+		c.can_stop = (
+			c.kind == "Safety"
+			and c.status not in checks.CLOSED
+			and not c.get("stop_work")
+			and not on_team
+			and (has_duty(DUTY_SAFETY) or has_duty(MANAGE_CHECK_DUTY["Safety"]))
+		)
 	team = [
 		{
 			"user": r.user,

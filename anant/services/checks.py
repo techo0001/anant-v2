@@ -165,10 +165,17 @@ def remove_planned(doctype: str, name: str):
 
 
 def _task_in_checks_state(task) -> bool:
-	from anant.services.workflows import state_row
+	"""Checks added now should open at once: the task is in a "checks must pass" state, or it is
+	already up for review on a workflow (or no workflow) that has no checks step of its own."""
+	from anant.constants import STAGE_IN_REVIEW
+	from anant.services.workflows import get_map, state_row
 
-	row = state_row(task)
-	return bool(row and row.checks_must_pass)
+	wf_map = get_map(task.get("company"))
+	row = state_row(task, wf_map)
+	if row and row.checks_must_pass:
+		return True
+	has_checks_step = bool(wf_map and any(r.checks_must_pass for r in wf_map.states))
+	return task.get("anant_stage") == STAGE_IN_REVIEW and not has_checks_step
 
 
 # ---------------------------------------------------------------- opening and assigning
@@ -495,7 +502,8 @@ def raise_corrective_action(doctype: str, name: str):
 			qa.append(
 				"resolutions",
 				{
-					"problem": f"{row.check_point}: {row.reading or ''}"
+					"problem": (f"[{_(row.severity)}] " if row.get("severity") else "")
+					+ f"{row.check_point}: {row.reading or ''}"
 					+ (f" ({row.remarks})" if row.remarks else ""),
 					"status": "Open",
 					"responsible": responsible,
@@ -779,9 +787,18 @@ def inspector_list(
 		stopped = _visible_rows(user, 
 			doctype,
 			filters={"stop_work": 1, "status": ["not in", list(CLOSED)]},
-			fields=["name", "task", "task_subject", "stop_work_reason", "stopped_by", "stopped_on"],
+			fields=["name", "task", "task_subject", "template", "status", "quality_action", "stop_work_reason", "stopped_by", "stopped_on"],
 			limit=50,
 		)
+		open_rechecks = set(
+			frappe.get_all(
+				doctype,
+				filters={"recheck_of": ["in", [r.name for r in stopped] or [""]], "status": ["in", ["Planned", *RECORDABLE]]},
+				pluck="recheck_of",
+			)
+		)
+		for r in stopped:
+			r.recheck_open = 1 if r.name in open_rechecks else 0
 	for row in open_checks:
 		row.overdue = bool(row.due_date and str(row.due_date) < today())
 		row.due_today = str(row.due_date) == today()

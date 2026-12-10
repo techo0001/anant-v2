@@ -2051,3 +2051,63 @@ class TestCustomWorkflows(AnantTestCase):
 		wf_map, problems = workflows.save_map(CUSTOM_WF, self.rows(), None)
 		self.assertFalse(problems)
 		self.assertEqual(wf_map.status, "Active")
+
+
+class TestSafetyFollowUp(AnantTestCase):
+	"""Safety fixes: checks added during review open at once, follow-up on the task, certificate."""
+
+	def test_check_added_in_review_opens_at_once(self):
+		# a workflow with no checks step of its own: checks run while the task is in review
+		rows = workflows.suggested_rows(WF)
+		for r in rows:
+			r["checks_must_pass"] = 0
+		workflows.save_map(WF, rows, None, activate=True)
+		frappe.clear_cache()
+		try:
+			task = self.make_task()
+			task = self.act("owner", task, "Start")
+			task = self.act("owner", task, "Submit for Review")
+			frappe.set_user(u("sm"))
+			check = checks.add_planned(task.name, "Test height check")
+			self.assertEqual(frappe.db.get_value(check.doctype, check.name, "status"), "Open")
+			self.assertTrue(frappe.db.get_all("Anant Check Reading", filters={"parent": check.name}))
+		finally:
+			frappe.set_user("Administrator")
+			workflows.save_map(WF, workflows.suggested_rows(WF), None, activate=True)
+			frappe.clear_cache()
+
+	def test_failed_check_follow_up_on_the_task(self):
+		from anant.api import task as task_api
+
+		task = self.make_task()
+		sc = checks.plan_check(task, "Test height check")
+		checks.open_check(sc, u("so"))
+		frappe.set_user(u("so"))
+		checks.save_readings(sc.doctype, sc.name, [{"idx": 1, "reading": "Not safe"}], finish=True)
+		row = next(c for c in task_api.panel(task.name)["checks"] if c.name == sc.name)
+		self.assertEqual(row.status, "Failed")
+		self.assertTrue(row.can_follow_up)
+		self.assertTrue(row.can_stop)
+		checks.create_recheck(sc.doctype, sc.name)
+		row = next(c for c in task_api.panel(task.name)["checks"] if c.name == sc.name)
+		self.assertFalse(row.can_follow_up)  # a re-check is already open
+		# someone on the task gets no follow-up buttons
+		frappe.set_user(u("owner"))
+		row = next(c for c in task_api.panel(task.name)["checks"] if c.name == sc.name)
+		self.assertFalse(row.can_follow_up or row.can_stop or row.can_record)
+
+	def test_postponed_check_can_still_be_recorded(self):
+		from anant.api import task as task_api
+
+		task = self.make_task()
+		check = checks.plan_check(task, "Test panel check")
+		checks.open_check(check, u("qi"))
+		frappe.set_user(u("qi"))
+		checks.postpone(check.doctype, check.name, add_days(today(), 2), "Rain")
+		row = next(c for c in task_api.panel(task.name)["checks"] if c.name == check.name)
+		self.assertTrue(row.can_record)
+
+	def test_safety_certificate_shows_severity_and_stop(self):
+		html = frappe.db.get_value("Print Format", "Anant Safety Certificate", "html")
+		self.assertIn("r.severity", html)
+		self.assertIn("stop_work_reason", html)

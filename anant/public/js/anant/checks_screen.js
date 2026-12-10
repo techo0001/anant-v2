@@ -112,7 +112,7 @@ anant.checks.screen = (page, kind) => {
 					<div class="anant-item-actions">
 						${c.can_record ? `<button class="btn btn-xs btn-primary" data-act="record" data-name="${anant.esc(c.name)}">${safety ? __("Answer") : __("Record readings")}</button>` : ""}
 						${manager ? `<button class="btn btn-xs btn-default" data-act="assign" data-name="${anant.esc(c.name)}">${__("Reassign")}</button>` : ""}
-						${manager && c.status === "Open" ? `<button class="btn btn-xs btn-default" data-act="postpone" data-name="${anant.esc(c.name)}">${__("Postpone")}</button>` : ""}
+						${(manager || c.can_record) && c.status === "Open" ? `<button class="btn btn-xs btn-default" data-act="postpone" data-name="${anant.esc(c.name)}">${__("Postpone")}</button>` : ""}
 						${manager ? `<button class="btn btn-xs btn-default" data-act="waive" data-name="${anant.esc(c.name)}">${__("Waive")}</button>` : ""}
 						${safety && !c.stop_work && can_stop ? `<button class="btn btn-xs btn-danger" data-act="stop" data-name="${anant.esc(c.name)}">${__("Stop work")}</button>` : ""}
 					</div></div>`)
@@ -147,13 +147,31 @@ anant.checks.screen = (page, kind) => {
 					.join("")
 			: anant.ui.empty(__("No results yet."));
 
+	// a stopped check is answered (open), or re-checked and fixed (failed); the re-check passing
+	// lifts the stop
+	const can_follow = anant.has_duty("SAFETY") || anant.has_duty("MANAGE_SAFETY") || anant.has_duty("DECIDE");
+	const stopped_actions = (s) => {
+		const b = [];
+		const n = anant.esc(s.name);
+		if (["Open", "Postponed"].includes(s.status) && (anant.has_duty("SAFETY") || anant.has_duty("MANAGE_SAFETY")))
+			b.push(`<button class="btn btn-xs btn-primary" data-act="record" data-name="${n}">${__("Answer")}</button>`);
+		if (s.status === "Failed" && can_follow && !s.recheck_open)
+			b.push(`<button class="btn btn-xs btn-primary" data-act="recheck" data-name="${n}">${__("Re-check")}</button>`);
+		if (s.status === "Failed" && can_follow)
+			b.push(s.quality_action
+				? `<a class="btn btn-xs btn-default" href="/app/quality-action/${encodeURIComponent(s.quality_action)}">${__("Corrective action")}</a>`
+				: `<button class="btn btn-xs btn-default" data-act="action" data-name="${n}">${__("Raise corrective action")}</button>`);
+		return b.join("");
+	};
 	const stopped = (rows) =>
 		rows.length
 			? rows
 					.map((s) => `<div class="anant-item"><div class="anant-item-main">
-					<div class="anant-item-title">${anant.ui.task_link(s.task, s.task_subject)}</div>
+					<div class="anant-item-title">${anant.ui.task_link(s.task, s.task_subject)} · ${anant.esc(s.template || "")}
+						<span class="indicator-pill ${s.status === "Failed" ? "red" : "orange"}">${__(s.status || "")}</span></div>
 					<div class="anant-quote">${anant.esc(s.stop_work_reason || "")}</div>
-					<div class="anant-item-meta">${anant.ui.ago(s.stopped_on)}</div></div></div>`)
+					<div class="anant-item-meta">${anant.ui.ago(s.stopped_on)}${s.recheck_open ? " · " + __("Re-check open") : ""}</div></div>
+					<div class="anant-item-actions">${stopped_actions(s)}</div></div>`)
 					.join("")
 			: anant.ui.empty(__("No work is stopped."));
 
