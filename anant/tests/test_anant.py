@@ -2727,3 +2727,95 @@ class TestSecurityFollowUp(AnantTestCase):
 				{"update_field": old[0], "update_value": old[1], "evaluate_as_expression": old[2] or 0},
 			)
 			frappe.clear_document_cache("Workflow", WF)
+
+
+class TestMeaningsOnWorkflow(AnantTestCase):
+	"""Patch 2: what each state and step means lives on ERPNext's own workflow."""
+
+	def _state(self, wf, name):
+		return next(s for s in wf.states if s.state == name)
+
+	def tearDown(self):
+		frappe.set_user("Administrator")
+		workflows.save_map(WF, workflows.suggested_rows(WF), None, activate=True)
+		frappe.local.anant_reason_overrides = None
+		super().tearDown()
+
+	def test_saving_a_map_writes_meanings_onto_the_workflow(self):
+		if not workflows.meanings_supported():
+			self.skipTest("custom fields not installed")
+		wf = frappe.get_doc("Workflow", WF)
+		self.assertEqual(self._state(wf, "Completed").anant_meaning, "Done")
+		self.assertEqual(self._state(wf, "Cancelled").anant_meaning, "Cancelled")
+		self.assertEqual(self._state(wf, "Changes Needed").anant_meaning, "Changes needed")
+		self.assertIn(self._state(wf, "Submitted for Review").anant_meaning, ("Review", "Final decision"))
+		self.assertEqual(self._state(wf, "Checks Pending").anant_meaning, "Checks")
+
+	def test_map_rows_come_from_the_workflow(self):
+		if not workflows.meanings_supported():
+			self.skipTest("custom fields not installed")
+		wf = frappe.get_doc("Workflow", WF)
+		working = self._state(wf, "Working")
+		frappe.db.set_value("Workflow Document State", working.name, "anant_meaning", "Checks")
+		frappe.clear_document_cache("Workflow", WF)
+		rows = {r["workflow_state"]: r for r in workflows.workflow_rows(WF)}
+		self.assertEqual(rows["Working"]["checks_must_pass"], 1)
+		self.assertEqual(rows["Completed"]["is_closed"], 1)
+		# a state with no meaning is not guessed: the map reports it as not set up
+		frappe.db.set_value("Workflow Document State", working.name, "anant_meaning", None)
+		frappe.clear_document_cache("Workflow", WF)
+		self.assertNotIn("Working", {r["workflow_state"] for r in workflows.workflow_rows(WF)})
+
+	def test_editing_the_workflow_in_erpnext_updates_the_map(self):
+		if not workflows.meanings_supported():
+			self.skipTest("custom fields not installed")
+		wf = frappe.get_doc("Workflow", WF)
+		self._state(wf, "Working").anant_notify_manager = 1
+		wf.save()
+		frappe.clear_cache()
+		wf_map = workflows.get_map(None)
+		row = next(r for r in wf_map.states if r.workflow_state == "Working")
+		self.assertEqual(row.notify_manager, 1)
+		self.assertEqual(wf_map.status, "Active")
+
+	def test_a_state_left_without_a_meaning_flags_the_map(self):
+		if not workflows.meanings_supported():
+			self.skipTest("custom fields not installed")
+		wf = frappe.get_doc("Workflow", WF)
+		self._state(wf, "Working").anant_meaning = None
+		wf.save()
+		name = frappe.db.get_value("Anant Workflow Map", {"workflow": WF, "company": ["is", "not set"]}, "name")
+		self.assertEqual(frappe.db.get_value("Anant Workflow Map", name, "status"), "Needs review")
+
+	def test_step_reason_set_in_erpnext_comes_first(self):
+		if not frappe.get_meta("Workflow Transition").has_field("anant_reason"):
+			self.skipTest("custom fields not installed")
+		self.assertFalse(workflows.needs_reason("Start", None))
+		self.assertTrue(workflows.needs_reason("Send Back", None))
+		wf = frappe.get_doc("Workflow", WF)
+		for t in wf.transitions:
+			if t.action == "Start":
+				frappe.db.set_value("Workflow Transition", t.name, "anant_reason", workflows.REASON_YES)
+			if t.action == "Send Back":
+				frappe.db.set_value("Workflow Transition", t.name, "anant_reason", workflows.REASON_NO)
+		frappe.clear_document_cache("Workflow", WF)
+		frappe.local.anant_reason_overrides = None
+		try:
+			self.assertTrue(workflows.needs_reason("Start", None))
+			self.assertFalse(workflows.needs_reason("Send Back", None))
+			# going into a changes-needed state always needs the reason
+			self.assertTrue(workflows.needs_reason("Send Back", "Changes needed"))
+		finally:
+			for t in wf.transitions:
+				if t.action in ("Start", "Send Back"):
+					frappe.db.set_value("Workflow Transition", t.name, "anant_reason", None)
+			frappe.clear_document_cache("Workflow", WF)
+
+	def test_templates_are_flagged_not_named(self):
+		if not frappe.get_meta("Workflow").has_field("anant_template"):
+			self.skipTest("custom fields not installed")
+		from anant.install import mark_workflow_templates
+
+		mark_workflow_templates()
+		rows = {r.name: r for r in workflows.task_workflows()}
+		self.assertEqual(rows[WF].is_template, 1)

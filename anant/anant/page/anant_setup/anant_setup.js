@@ -60,7 +60,7 @@ anant.ui.register("anant-setup", __("Anant Setup"), (page) => {
 					<div class="anant-item-title">${anant.esc(w.name)} ${badge(w)}
 					${m && m.status === "Needs review" ? `<span class="indicator-pill orange">${__("Changed in ERPNext")}</span>` : ""}
 					${w.flaw_count ? `<span class="indicator-pill orange">${__("{0} advice", [w.flaw_count])}</span>` : ""}</div>
-					<div class="anant-item-meta">${w.name.startsWith("Anant ") ? __("Ready-made template") : __("Built in ERPNext")}</div>
+					<div class="anant-item-meta">${w.is_template ? __("Ready-made template") : __("Built in ERPNext")}</div>
 					${strip(w)}
 					${w.broken.length ? `<div class="text-danger small">${__("{0} step(s) cannot run on this site, so saving tasks can fail.", [w.broken.length])}
 						<details><summary>${__("Details")}</summary><ul>${w.broken.map((b) => `<li>${anant.esc(b)}</li>`).join("")}</ul></details></div>` : ""}</div>

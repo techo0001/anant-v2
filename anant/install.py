@@ -168,7 +168,61 @@ PROJECT_FIELDS = [
 	},
 ]
 
-CUSTOM_FIELDS = {"Task": TASK_FIELDS, "Quality Action": QUALITY_ACTION_FIELDS, "Project": PROJECT_FIELDS}
+# What each state and step means to Anant, kept on ERPNext's own workflow so a customer sets up
+# everything in the Workflow builder (Anant's map is filled from these; see workflows.workflow_rows).
+WORKFLOW_STATE_FIELDS = [
+	{
+		"fieldname": "anant_meaning",
+		"label": "Meaning in Anant",
+		"fieldtype": "Select",
+		"options": "\nTo do\nWorking\nReview\nFinal decision\nChecks\nChanges needed\nDone\nCancelled",
+		"insert_after": "allow_edit",
+		"description": "What this state means to Anant. Review opens a review round (Final decision ends it), "
+		"Checks opens planned checks that must pass, Done and Cancelled close the task.",
+	},
+	{
+		"fieldname": "anant_level_label",
+		"label": "Review level name (Anant)",
+		"fieldtype": "Data",
+		"insert_after": "anant_meaning",
+		"depends_on": "eval:in_list(['Review', 'Final decision'], doc.anant_meaning)",
+	},
+	{
+		"fieldname": "anant_notify_manager",
+		"label": "Tell managers when a task gets here (Anant)",
+		"fieldtype": "Check",
+		"insert_after": "anant_level_label",
+	},
+]
+WORKFLOW_TRANSITION_FIELDS = [
+	{
+		"fieldname": "anant_reason",
+		"label": "Reason needed (Anant)",
+		"fieldtype": "Select",
+		"options": "\nAsk for a reason\nNo reason",
+		"insert_after": "allow_self_approval",
+		"description": "Ask for a reason: the step needs Amendment Remarks and counts as asking for changes. "
+		"Blank: Anant decides from the step's name.",
+	},
+]
+WORKFLOW_FIELDS = [
+	{
+		"fieldname": "anant_template",
+		"label": "Anant ready-made template",
+		"fieldtype": "Check",
+		"read_only": 1,
+		"insert_after": "send_email_alert",
+	},
+]
+
+CUSTOM_FIELDS = {
+	"Task": TASK_FIELDS,
+	"Quality Action": QUALITY_ACTION_FIELDS,
+	"Project": PROJECT_FIELDS,
+	"Workflow Document State": WORKFLOW_STATE_FIELDS,
+	"Workflow Transition": WORKFLOW_TRANSITION_FIELDS,
+	"Workflow": WORKFLOW_FIELDS,
+}
 
 # Roles that may create and edit Quality Actions, shipped as Custom DocPerm rows.
 QUALITY_ACTION_ROLES = (ROLE_QUALITY, ROLE_SAFETY, ROLE_QUALITY_MGR, ROLE_SAFETY_MGR, ERP_QUALITY_MGR, ERP_SAFETY_MGR)
@@ -279,10 +333,35 @@ def setup():
 	lock_service_doctypes()
 	setup_project_access()
 	setup_workflow_templates()
+	mark_workflow_templates()
 	sync_page_roles()
 	add_indexes()
 	frappe.db.commit()
 	adopt_workflow()
+	meanings_onto_workflows()
+
+
+def mark_workflow_templates():
+	"""Flag Anant's ready-made workflows, so screens tell them from a customer's own (never by name)."""
+	if not frappe.get_meta("Workflow").has_field("anant_template"):
+		return
+	for name in workflow_templates():
+		if frappe.db.exists("Workflow", name) and not frappe.db.get_value("Workflow", name, "anant_template"):
+			frappe.db.set_value("Workflow", name, "anant_template", 1, update_modified=False)
+			frappe.clear_document_cache("Workflow", name)
+
+
+def meanings_onto_workflows():
+	"""Workflows loaded before the meanings lived on the workflow get them from their Anant map, so
+	the ERPNext Workflow builder shows them. Workflows that already have meanings are left alone."""
+	from anant.services import workflows
+
+	try:
+		workflows.backfill_meanings()
+		frappe.db.commit()
+	except Exception:
+		frappe.db.rollback()
+		frappe.log_error(title="Anant could not copy state meanings onto the task workflows")
 
 
 def setup_amendment_remarks():

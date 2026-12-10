@@ -87,7 +87,7 @@ def adopt_workflow() -> dict:
 	rows = (
 		[r.as_dict() for r in frappe.get_doc("Anant Workflow Map", name).states]
 		if name
-		else suggested_rows(target)
+		else workflow_rows(target)
 	)
 	_map, problems = save_map(target, rows, None, activate=True)
 	if problems:
@@ -436,12 +436,13 @@ def fingerprint(workflow) -> str:
 
 
 def task_workflows() -> list[dict]:
-	return frappe.get_all(
-		"Workflow",
-		filters={"document_type": "Task"},
-		fields=["name", "is_active", "modified"],
-		order_by="is_active desc, modified desc",
-	)
+	fields = ["name", "is_active", "modified"]
+	if frappe.get_meta("Workflow").has_field("anant_template"):
+		fields.append("anant_template as is_template")
+	rows = frappe.get_all("Workflow", filters={"document_type": "Task"}, fields=fields, order_by="is_active desc, modified desc")
+	for r in rows:
+		r.is_template = cint(r.get("is_template"))
+	return rows
 
 
 _CANCEL_RE = re.compile(r"cancel|abandon|drop|void")
@@ -488,6 +489,196 @@ def suggested_rows(workflow: str) -> list[dict]:
 		r["level_label"] = ""
 		r["stage"] = derive_stage(r, is_start=i == 0)
 	return rows
+
+
+# ---------------------------------------------------------------- meanings kept on the workflow
+#
+# A customer says what each state and step means in ERPNext's own Workflow builder (custom fields
+# that install.py adds). Anant's map is filled from them, and saving a map in Anant Setup writes
+# them back, so both screens always agree. Name-based guesses (suggested_rows, the reason words)
+# are only used where nothing has been set.
+
+MEANINGS = ("To do", "Working", "Review", "Final decision", "Checks", "Changes needed", "Done", "Cancelled")
+MEANING_FLAGS = {
+	"To do": {},
+	"Working": {"start_timer": 1},
+	"Review": {"open_review": 1},
+	"Final decision": {"open_review": 1, "final_level": 1},
+	"Checks": {"checks_must_pass": 1},
+	"Changes needed": {"is_rework": 1},
+	"Done": {"is_closed": 1},
+	"Cancelled": {"is_cancelled": 1},
+}
+REASON_YES = "Ask for a reason"
+REASON_NO = "No reason"
+_ROW_FLAGS = ("start_timer", "is_closed", "is_cancelled", "is_rework", "open_review", "final_level", "checks_must_pass")
+
+
+def meanings_supported() -> bool:
+	"""The custom fields exist (they are added on install and migrate)."""
+	return frappe.get_meta("Workflow Document State").has_field("anant_meaning")
+
+
+def has_meanings(wf) -> bool:
+	if isinstance(wf, str):
+		wf = frappe.get_doc("Workflow", wf)
+	return meanings_supported() and any(s.get("anant_meaning") for s in wf.states)
+
+
+def meaning_of(row, final: bool | None = None) -> str:
+	"""The meaning a map row stands for. final: whether the row is the final review level."""
+	flags = _row_flags(row)
+	if flags["is_cancelled"]:
+		return "Cancelled"
+	if flags["is_closed"]:
+		return "Done"
+	if flags["is_rework"]:
+		return "Changes needed"
+	if _flag(row, "open_review"):
+		return "Final decision" if (final if final is not None else _flag(row, "final_level")) else "Review"
+	if _flag(row, "checks_must_pass"):
+		return "Checks"
+	if _flag(row, "start_timer"):
+		return "Working"
+	stage = row.get("stage") if hasattr(row, "get") else None
+	return "To do" if stage in (None, "", STAGE_NOT_STARTED) else "Working"
+
+
+def workflow_rows(workflow: str) -> list[dict]:
+	"""Map rows for a workflow: from the meanings set on it in ERPNext, or (when none are set yet)
+	the suggestions read from its state names. With meanings set, a state without one is left out,
+	so the map reports it as not set up instead of guessing."""
+	wf = frappe.get_doc("Workflow", workflow)
+	if not has_meanings(wf):
+		return suggested_rows(workflow)
+	rows = []
+	for i, s in enumerate(wf.states):
+		meaning = s.get("anant_meaning")
+		if meaning not in MEANING_FLAGS:
+			continue
+		r = {k: 0 for k in _ROW_FLAGS}
+		r.update(MEANING_FLAGS[meaning])
+		r.update(
+			workflow_state=s.state,
+			level_label=s.get("anant_level_label") or "",
+			notify_manager=cint(s.get("anant_notify_manager")),
+			review_level=0,
+			freeze_points=0,
+		)
+		r["stage"] = derive_stage(r, is_start=None if meaning == "To do" else i == 0)
+		rows.append(r)
+	from anant.services import levels
+
+	finals = [r["workflow_state"] for r in rows if r["final_level"]]
+	rows = levels.detect(workflow, rows, force=True)
+	if finals:
+		# the state the customer marked "Final decision" ends the round, wherever it is
+		for r in rows:
+			r["final_level"] = 1 if r["workflow_state"] == finals[-1] else 0
+	for r in rows:
+		r["level_label"] = (wf_state_label(wf, r["workflow_state"]) or "") if r.get("open_review") else ""
+	return rows
+
+
+def wf_state_label(wf, state: str) -> str | None:
+	for s in wf.states:
+		if s.state == state:
+			return s.get("anant_level_label")
+	return None
+
+
+def write_meanings(wf_map, changes_actions: str | None = None):
+	"""Write an all-companies map onto its workflow's states (and the steps an administrator listed
+	as asking for changes), so the ERPNext Workflow builder shows what Anant uses. Written straight
+	to the rows: saving the workflow again would mark the map changed."""
+	if not wf_map or wf_map.get("company") or not meanings_supported():
+		return
+	from anant.services import levels
+
+	wf = frappe.get_doc("Workflow", wf_map.workflow)
+	rows = {r.workflow_state: r for r in wf_map.states}
+	for s in wf.states:
+		row = rows.get(s.state)
+		if row is None:
+			continue
+		values = {
+			"anant_meaning": meaning_of(row, final=levels.is_final(row, wf_map) if row.open_review else False),
+			"anant_level_label": (row.level_label or None) if row.open_review else None,
+			"anant_notify_manager": cint(row.notify_manager),
+		}
+		if any((s.get(k) or None) != (v or None) for k, v in values.items()):
+			frappe.db.set_value("Workflow Document State", s.name, values, update_modified=False)
+	if changes_actions is not None:
+		listed = {line.strip().lower() for line in changes_actions.splitlines() if line.strip()}
+		for t in wf.transitions:
+			name = (t.action or "").strip().lower()
+			if name in listed and t.get("anant_reason") != REASON_YES:
+				frappe.db.set_value("Workflow Transition", t.name, "anant_reason", REASON_YES, update_modified=False)
+			elif name not in listed and t.get("anant_reason") == REASON_YES and not _REASON_WORDS.search(name):
+				# it was only asking for a reason because it was listed here before
+				frappe.db.set_value("Workflow Transition", t.name, "anant_reason", None, update_modified=False)
+	frappe.clear_document_cache("Workflow", wf.name)
+	frappe.local.anant_reason_overrides = None
+
+
+def backfill_meanings():
+	"""Workflows with an all-companies Anant map but no meanings yet get them from the map."""
+	if not meanings_supported():
+		return
+	for m in frappe.get_all("Anant Workflow Map", filters={"company": ["is", "not set"]}, fields=["name", "workflow", "changes_actions"]):
+		if not frappe.db.exists("Workflow", m.workflow) or has_meanings(m.workflow):
+			continue
+		write_meanings(frappe.get_doc("Anant Workflow Map", m.name), m.changes_actions or None)
+
+
+def sync_map_from_workflow(wf) -> bool:
+	"""After the workflow was saved in ERPNext: bring its live all-companies map in step with the
+	meanings set there. Returns False (the map is then marked for review) when the workflow has no
+	meanings, no live map, or would leave a state not set up. Never stops the workflow from saving."""
+	if not has_meanings(wf):
+		return False
+	name = frappe.db.get_value(
+		"Anant Workflow Map",
+		{"workflow": wf.name, "company": ["is", "not set"], "status": ["in", ["Active", "Needs review"]]},
+		"name",
+	)
+	if not name:
+		return False
+	try:
+		rows = workflow_rows(wf.name)
+		probe = frappe.new_doc("Anant Workflow Map")
+		probe.workflow = wf.name
+		for r in rows:
+			probe.append("states", {k: r.get(k) for k in MAP_ROW_FIELDS})
+		if check_map_fatal(probe):
+			return False
+		status = frappe.db.get_value("Anant Workflow Map", name, "status")
+		save_map(wf.name, rows, None, activate=status == "Active" and bool(wf.is_active))
+		return True
+	except Exception:
+		frappe.log_error(title=f"Anant could not update its map from workflow {wf.name}")
+		return False
+
+
+def _reason_overrides() -> dict[str, bool]:
+	"""Steps of the live workflow set to ask (or not ask) for a reason in ERPNext, by action name."""
+	cached = getattr(frappe.local, "anant_reason_overrides", None)
+	if cached is not None:
+		return cached
+	out: dict[str, bool] = {}
+	workflow = active_workflow()
+	if (
+		workflow
+		and frappe.get_meta("Workflow Transition").has_field("anant_reason")
+		and frappe.db.exists("Anant Workflow Map", {"workflow": workflow, "status": ["in", ["Active", "Needs review"]]})
+	):
+		votes: dict[str, list[bool]] = {}
+		for t in frappe.get_cached_doc("Workflow", workflow).transitions:
+			if t.get("anant_reason") in (REASON_YES, REASON_NO):
+				votes.setdefault((t.action or "").strip().lower(), []).append(t.anant_reason == REASON_YES)
+		out = {a: any(v) for a, v in votes.items()}
+	frappe.local.anant_reason_overrides = out
+	return out
 
 
 def suggested_rows_with_levels(workflow: str) -> list[dict]:
@@ -734,35 +925,6 @@ def working_copy(workflow: str) -> str:
 	return copy.name
 
 
-# Anant v1 kept its two-level review (project engineer, then project manager) in its own records
-# and read them in workflow conditions. Anant v2 keeps the levels itself, so those conditions are
-# rewritten: the state already says which level the task is at, and doc.anant_review_via says
-# whether the open round came through an earlier level.
-_DROP = object()
-_V1_ROUND = "Anant Task Review Round"
-_V1_ROUTE = "custom_anant_pe_review_enabled"
-
-
-def translate_v1_condition(condition: str | None):
-	"""The v2 form of a v1 review condition: a new condition (None for none), _DROP to leave the
-	step out, or the condition unchanged when it is not a v1 review condition."""
-	cond = (condition or "").strip()
-	if not cond:
-		return condition
-	negated = cond.lower().startswith("not")
-	if _V1_ROUND in cond:
-		if "Pending PM Decision" in cond:
-			return "not doc.anant_review_via" if negated else "doc.anant_review_via"
-		if "Pending PE Review" in cond or "Pending PE Dispatch" in cond:
-			return None
-		return condition
-	if _V1_ROUTE in cond:
-		# routing into the engineer review: always go to the first level; projects that want the
-		# final approver only tick "Final approver only" on the Project
-		return _DROP if negated else None
-	return condition
-
-
 def copied_transitions(src) -> list[dict]:
 	"""The steps a working copy of `src` gets (see working_copy)."""
 	transitions = []
@@ -801,38 +963,6 @@ def copied_transitions(src) -> list[dict]:
 			seen.add(key)
 			unique.append(t)
 	return unique
-
-
-def repair_v1_copy() -> str | None:
-	"""If the task workflow in use is a working copy made before Anant kept review levels, and its
-	original has v1 review conditions, make a new working copy that keeps the review levels, carry
-	the stage map over and use it. Returns the new workflow's name, or None when nothing changed."""
-	active = active_workflow()
-	if not active or not active.endswith(")") or " (working copy" not in active:
-		return None
-	original = active.rsplit(" (working copy", 1)[0]
-	if not frappe.db.exists("Workflow", original):
-		return None
-	src = frappe.get_doc("Workflow", original)
-	if not any(_V1_ROUND in (t.condition or "") for t in src.transitions):
-		return None
-	sig = lambda rows: sorted(  # noqa: E731
-		f"{t['state']}|{t['action']}|{t['next_state']}|{t['allowed']}|{t.get('condition') or ''}" for t in rows
-	)
-	current = [t.as_dict() for t in frappe.get_doc("Workflow", active).transitions]
-	if sig(current) == sig(copied_transitions(src)):
-		return None
-	new = working_copy(original)
-	maps = frappe.get_all("Anant Workflow Map", filters={"workflow": active}, fields=["name", "company", "status"])
-	for m in maps:
-		rows = [r.as_dict() for r in frappe.get_doc("Anant Workflow Map", m.name).states]
-		for r in rows:
-			r["review_level"] = 0  # number the levels again for the copy
-		save_map(new, rows, m.company, activate=m.status == "Active" and not m.company)
-	if not maps:
-		save_map(new, suggested_rows(new), None, activate=True)
-	set_workflow_active(new)
-	return new
 
 
 def normalise_rows(workflow: str, rows: list[dict]) -> list[dict]:
@@ -927,8 +1057,15 @@ def save_map(
 	wf_map.save(ignore_permissions=True)
 	wf_map.flags.flaws = flaws
 	clear_meta_cache()
+	if not company and not problems:
+		write_meanings(wf_map, changes_actions)
 	if activate and not problems:
-		set_workflow_active(workflow)
+		# switching the workflow on saves it; its hook must not load this map again mid-save
+		frappe.flags.anant_saving_map = True
+		try:
+			set_workflow_active(workflow)
+		finally:
+			frappe.flags.anant_saving_map = False
 		sync_kanban_board(workflow)
 	if wf_map.status == "Active":
 		from anant.services import levels as review_levels
@@ -959,10 +1096,23 @@ def on_workflow_update(doc, method=None):
 	"""doc_events hook on Workflow: flag maps whose workflow changed in ERPNext."""
 	if doc.document_type != "Task":
 		return
+	frappe.local.anant_reason_overrides = None
+	if frappe.flags.get("anant_saving_map"):
+		return  # Anant itself is switching this workflow on while saving its map
+	# meanings set in the Workflow builder update the all-companies map straight away
+	synced = sync_map_from_workflow(doc)
 	fp = fingerprint(doc)
+	# meanings are set but the map could not follow them (a state left without one): flag it
+	unfollowed = not synced and has_meanings(doc)
 	for m in frappe.get_all(
-		"Anant Workflow Map", filters={"workflow": doc.name}, fields=["name", "fingerprint", "status"]
+		"Anant Workflow Map", filters={"workflow": doc.name}, fields=["name", "fingerprint", "status", "company"]
 	):
+		if synced and not m.company:
+			continue
+		if unfollowed and not m.company and m.status == "Active":
+			frappe.db.set_value("Anant Workflow Map", m.name, "status", "Needs review")
+			frappe.clear_document_cache("Anant Workflow Map", m.name)
+			continue
 		if m.fingerprint and m.fingerprint != fp and m.status == "Active":
 			frappe.db.set_value("Anant Workflow Map", m.name, "status", "Needs review")
 			frappe.clear_document_cache("Anant Workflow Map", m.name)
@@ -1017,9 +1167,16 @@ def _changes_actions() -> set[str]:
 
 
 def needs_reason(action: str | None, stage: str | None) -> bool:
-	"""Sending work back always needs a written reason (the Amendment Remarks)."""
+	"""Sending work back always needs a written reason (the Amendment Remarks). What the workflow
+	says on the step in ERPNext (Reason needed) comes first; only a step left blank is judged by
+	its name or the map's "Steps that ask for changes" list."""
 	name = (action or "").strip().lower()
-	return stage == STAGE_CHANGES or bool(_REASON_WORDS.search(name)) or name in _changes_actions()
+	if stage == STAGE_CHANGES:
+		return True
+	overrides = _reason_overrides()
+	if name in overrides:
+		return overrides[name]
+	return bool(_REASON_WORDS.search(name)) or name in _changes_actions()
 
 
 def _with_reason(steps: list[dict], current_stage: str | None = None) -> list[dict]:
@@ -1299,7 +1456,7 @@ def _map_for_switch(workflow: str, company: str | None = None):
 	wf_map = frappe.new_doc("Anant Workflow Map")
 	wf_map.workflow = workflow
 	wf_map.company = company
-	for r in levels.detect(workflow, suggested_rows(workflow)):
+	for r in levels.detect(workflow, workflow_rows(workflow)):
 		wf_map.append("states", {k: r.get(k) for k in MAP_ROW_FIELDS})
 	return wf_map
 
@@ -1506,3 +1663,7 @@ def sync_kanban_board(workflow: str | None = None):
 		col.db_insert()
 	frappe.db.set_value("Kanban Board", KANBAN_BOARD, {"field_name": field, "modified": now_datetime()})
 	frappe.clear_document_cache("Kanban Board", KANBAN_BOARD)
+
+
+# Anant v1 migration helpers live in their own module; kept importable from here for older callers.
+from anant.services.v1_workflow import _DROP, _V1_ROUND, translate_v1_condition  # noqa: E402
