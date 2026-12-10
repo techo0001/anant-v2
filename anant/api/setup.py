@@ -119,9 +119,11 @@ def workflow_preview(workflow: str, company: str | None = None):
 			for s, r in zip(wf.states, workflows.suggested_rows(workflow), strict=False)
 		]
 		status = existing.status
+		changes_actions = existing.get("changes_actions") or ""
 	else:
 		rows = workflows.suggested_rows(workflow)
 		status = None
+		changes_actions = ""
 	clean = [
 		{
 			k: r.get(k)
@@ -158,15 +160,33 @@ def workflow_preview(workflow: str, company: str | None = None):
 			for t in wf.transitions
 		],
 		"problems": workflows.check_map(probe),
+		"warnings": workflows.check_map_warnings(probe),
+		"changes_actions": changes_actions,
+		"company": company or None,
+		"companies": frappe.get_all("Company", pluck="name", order_by="name asc"),
 	}
 
 
 @frappe.whitelist(methods=["POST"])
-def save_workflow_map(workflow: str, rows: str | list, company: str | None = None, activate: int = 0):
+def save_workflow_map(
+	workflow: str,
+	rows: str | list,
+	company: str | None = None,
+	activate: int = 0,
+	changes_actions: str | None = None,
+):
 	_guard()
 	rows = frappe.parse_json(rows) if isinstance(rows, str) else rows
-	wf_map, problems = workflows.save_map(workflow, rows, company or None, activate=bool(cint(activate)))
-	return {"name": wf_map.name, "status": wf_map.status, "problems": problems}
+	wf_map, problems = workflows.save_map(
+		workflow, rows, company or None, activate=bool(cint(activate)), changes_actions=changes_actions
+	)
+	return {
+		"name": wf_map.name,
+		"status": wf_map.status,
+		"problems": problems,
+		"warnings": workflows.check_map_warnings(wf_map),
+		"duties_added": wf_map.flags.duties_added or [],
+	}
 
 
 @frappe.whitelist(methods=["POST"])

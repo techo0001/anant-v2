@@ -6,7 +6,8 @@ role alone would let anyone cancel or move anyone's task. Anant narrows that dow
 - Cancelling a task: a project manager (the "Decide on reviews" duty) or the task's own Task Owner.
 - A project manager may take every step the workflow gives their role.
 - People on the task (task users) take the working steps: start, submit for review, resubmit,
-  and complete once the task is approved. They do not take review steps on their own task, and
+  and complete once the task is approved (from a state reached only through review, such as
+  "Approved"). They do not take review steps on their own task, and
   they cannot jump a task to done while it still needs a review.
 - People who are not on the task only take review steps: steps from a review state, and steps
   from a state that only reviewers can act on (for example passing an amendment on to the owner).
@@ -71,9 +72,15 @@ class Rules:
 	def _for_company(self, company):
 		if company not in self._maps:
 			wf_map = workflows.get_map(company)
+			gated = (
+				workflows.gated_states(frappe.get_cached_doc("Workflow", self.workflow), wf_map)
+				if self.workflow and wf_map
+				else set()
+			)
 			self._maps[company] = (
 				{r.workflow_state: r for r in (wf_map.states if wf_map else [])},
 				reviewer_only_states(self.workflow, wf_map),
+				gated,
 			)
 		return self._maps[company]
 
@@ -94,7 +101,7 @@ class Rules:
 		decider = self.decides_for(company)
 		if to_stage == STAGE_CANCELLED:
 			return decider or owner
-		rows, reviewer_only = self._for_company(company)
+		rows, reviewer_only, gated = self._for_company(company)
 		row = rows.get(state) if state else None
 		in_review = bool(row and row.open_review) if row is not None else stage == "In review"
 		if in_review and member:
@@ -107,8 +114,8 @@ class Rules:
 			return not member
 		if not member:
 			return False
-		if to_stage == STAGE_DONE and stage != STAGE_DONE and self.reviews_on:
-			return False  # done only after the review approves it
+		if to_stage == STAGE_DONE and stage != STAGE_DONE and self.reviews_on and state not in gated:
+			return False  # done only after the review approves it (an "Approved" state counts)
 		return True
 
 	def filter(self, task, steps: list[dict], member: bool, owner: bool, company: str | None = None) -> list[dict]:
