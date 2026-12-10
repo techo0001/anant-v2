@@ -202,7 +202,7 @@ def save_workflow_map(
 	}
 
 
-@frappe.whitelist(methods=["GET"])
+@frappe.whitelist(methods=["GET", "POST"])
 def check_workflow_flaws(workflow: str, company: str | None = None, rows: str | list | None = None):
 	"""The problems that stop a workflow from being used and the advice about it, on demand, for
 	a workflow that is loaded or not yet loaded (or for the rows being edited, when given)."""

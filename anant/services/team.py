@@ -215,16 +215,14 @@ def on_todo_change(todo, method=None):
 	if frappe.flags.in_import or frappe.flags.in_migrate or frappe.flags.in_install:
 		return
 	from anant.constants import DUTY_ASSIGN
-	from anant.services.duties import has_duty
+	from anant.services.duties import has_duty, user_can_access_project
 
-	if frappe.session.user != "Administrator" and not has_duty(DUTY_ASSIGN):
-		return  # assigning someone does not make them a task user without the duty
 	task = todo.reference_name
 	if not frappe.db.exists("Task", task):
 		return
-	from anant.services.duties import user_can_access_project
-
 	project, company = frappe.db.get_value("Task", task, ["project", "company"])
+	if frappe.session.user != "Administrator" and not has_duty(DUTY_ASSIGN, company=company):
+		return  # assigning someone does not make them a task user without the duty
 	if not user_can_access_project(todo.allocated_to, project, company):
 		return  # someone who cannot see the project does not join its tasks
 	members = frappe.get_all(

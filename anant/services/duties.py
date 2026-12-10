@@ -35,15 +35,19 @@ def clear_cache():
 	frappe.cache.delete_value(CACHE_KEY)
 
 
-def get_user_duties(user: str | None = None, own_only: bool = False) -> list[str]:
+def get_user_duties(user: str | None = None, own_only: bool = False, company: str | None = None) -> list[str]:
 	"""Duties from the user's roles, plus, while they act for someone who is away (Anant
-	Delegation), that person's duties. own_only leaves delegated duties out."""
+	Delegation), that person's duties. own_only leaves delegated duties out. With company, only
+	delegations that cover that company count (a delegation for one company never gives duties
+	on another company's tasks)."""
 	user = user or frappe.session.user
 	if user == "Administrator":
 		return list(DUTIES)
 	held = _own_duties(user)
 	if not own_only:
 		for row in delegations_to(user):
+			if company and row.company and row.company != company:
+				continue
 			# setting Anant up is never handed on while someone is away
 			held |= _own_duties(row.from_user) - NOT_DELEGATED
 	return [d for d in DUTIES if d in held] + sorted(held - set(DUTIES))
@@ -56,8 +60,8 @@ def _own_duties(user: str) -> set[str]:
 	return {duty for duty, duty_roles in get_duty_roles().items() if roles & duty_roles}
 
 
-def has_duty(duty: str, user: str | None = None, own_only: bool = False) -> bool:
-	return duty in get_user_duties(user, own_only=own_only)
+def has_duty(duty: str, user: str | None = None, own_only: bool = False, company: str | None = None) -> bool:
+	return duty in get_user_duties(user, own_only=own_only, company=company)
 
 
 # ---------------------------------------------------------------- out-of-office delegation

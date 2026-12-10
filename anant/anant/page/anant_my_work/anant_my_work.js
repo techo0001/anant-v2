@@ -25,7 +25,8 @@ anant.ui.register("anant-my-work", __("My Work"), (page) => {
 					</div>
 				</div>`);
 			anant.ui.stage_tabs(page.$body.find(".anant-stage-tabs"), d.by_state || d.by_stage, (rows) =>
-				anant.ui.task_rows(rows, { share: true, actions: true, states: d.by_state ? d.states : null })
+				anant.ui.task_rows(rows, { share: true, actions: true, states: d.by_state ? d.states : null }),
+				{ states: d.by_state ? d.states : null }
 			);
 			anant.ui.bind_task_actions(page.$body, () => render());
 			anant.ui.bind_delegation(page.$body, render);
