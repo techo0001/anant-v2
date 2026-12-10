@@ -17,6 +17,7 @@ anant.ui.register("anant-team-board", __("Team Board"), (page) => {
 	const selected = new Set();
 	const row_opts = (extra = {}) => ({ owner: true, actions: true, handover: true, select: true, selected, ...extra });
 
+	anant.ui.out_of_office_button(page, () => render());
 	const render = () =>
 		anant.ui.load(page, "home.team_board", filters, (d) => {
 			selected.clear();
@@ -40,7 +41,7 @@ anant.ui.register("anant-team-board", __("Team Board"), (page) => {
 			anant.ui.stage_tabs(page.$body.find(".anant-stage-tabs"), d.by_stage, (rows) => anant.ui.task_rows(rows, row_opts()));
 			anant.ui.bind_task_actions(page.$body, () => render());
 			anant.ui.bind_delegation(page.$body, render);
-			page.$body.on("change", "[data-select-task]", function () {
+			page.$body.off("change.anant-board").on("change.anant-board", "[data-select-task]", function () {
 				const name = String($(this).data("select-task"));
 				if (this.checked) selected.add(name);
 				else selected.delete(name);
@@ -59,7 +60,7 @@ anant.ui.register("anant-team-board", __("Team Board"), (page) => {
 				<div class="anant-item-title">${__("Decide review: {0}", [anant.ui.task_link(r.task, r.task_subject)])}</div>
 				<div class="anant-item-meta">${__("{0} recommended {1}", [anant.esc(r.reviewer_name), __(r.recommendation)])}
 				${anant.ui.age_pill(r)} ${anant.ui.acting(r)}</div></div>
-				<div class="anant-item-actions"><button class="btn btn-xs btn-primary" data-decide="${r.name}">${__("Decide")}</button></div></div>`)
+				<div class="anant-item-actions"><button class="btn btn-xs btn-primary" data-decide="${anant.esc(r.name)}">${__("Decide")}</button></div></div>`)
 			.concat(
 				approvals.filter((a) => a.actionable).slice(0, 5).map((a) => `<div class="anant-item"><div class="anant-item-main">
 				<div class="anant-item-title">${anant.esc(kind_label(a))}</div>
@@ -76,7 +77,7 @@ anant.ui.register("anant-team-board", __("Team Board"), (page) => {
 	const workload = (rows) =>
 		rows.length
 			? `<div class="anant-rows">${rows
-					.map((w) => `<div class="anant-row" style="grid-template-columns: minmax(0,1fr) auto auto">
+					.map((w) => `<div class="anant-row anant-row-3">
 					<div>${anant.ui.avatar(w.user)} ${anant.esc(w.name)}</div>
 					<div class="anant-row-due">${__("{0} open", [w.open])}</div>
 					<div class="anant-row-due ${w.overdue ? "is-late" : ""}">${w.overdue ? __("{0} late", [w.overdue]) : ""}</div></div>`)

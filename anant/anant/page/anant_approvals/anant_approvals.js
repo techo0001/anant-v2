@@ -20,6 +20,7 @@ anant.ui.register("anant-approvals", __("Approvals"), (page) => {
 	const visible = () =>
 		state.rows.filter((r) => (!state.project || r.project === state.project) && anant.ui.matches(r, state.query));
 
+	anant.ui.out_of_office_button(page, () => render());
 	const render = () =>
 		anant.ui.load(page, "task.approvals", {}, (rows) => {
 			state.rows = rows || [];

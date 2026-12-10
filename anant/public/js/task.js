@@ -159,21 +159,22 @@ anant.task_form.panel = (frm, p) => {
 	const check_row = (c) => {
 		const btns = [];
 		const manager = manages(c.kind);
-		if (["Open", "Postponed"].includes(c.status) && c.can_record) btns.push(`<button class="btn btn-xs btn-primary" data-act="record" data-dt="${c.doctype}" data-name="${c.name}">${__("Record")}</button>`);
-		if (c.status === "Planned" && manager) btns.push(`<button class="btn btn-xs btn-default" data-act="remove" data-dt="${c.doctype}" data-name="${c.name}">${__("Remove")}</button>`);
+		if (["Open", "Postponed"].includes(c.status) && c.can_record) btns.push(`<button class="btn btn-xs btn-primary" data-act="record" data-dt="${anant.esc(c.doctype)}" data-name="${anant.esc(c.name)}">${__("Record")}</button>`);
+		if (c.status === "Planned" && manager) btns.push(`<button class="btn btn-xs btn-default" data-act="remove" data-dt="${anant.esc(c.doctype)}" data-name="${anant.esc(c.name)}">${__("Remove")}</button>`);
 		if (["Open", "Postponed"].includes(c.status) && manager) {
-			if (c.status === "Open") btns.push(`<button class="btn btn-xs btn-default" data-act="postpone" data-dt="${c.doctype}" data-name="${c.name}">${__("Postpone")}</button>`);
-			btns.push(`<button class="btn btn-xs btn-default" data-act="waive" data-dt="${c.doctype}" data-name="${c.name}">${__("Waive")}</button>`);
+			btns.push(`<button class="btn btn-xs btn-default" data-act="assign" data-dt="${anant.esc(c.doctype)}" data-name="${anant.esc(c.name)}">${__("Reassign")}</button>`);
+			if (c.status === "Open") btns.push(`<button class="btn btn-xs btn-default" data-act="postpone" data-dt="${anant.esc(c.doctype)}" data-name="${anant.esc(c.name)}">${__("Postpone")}</button>`);
+			btns.push(`<button class="btn btn-xs btn-default" data-act="waive" data-dt="${anant.esc(c.doctype)}" data-name="${anant.esc(c.name)}">${__("Waive")}</button>`);
 		}
 		if (["Passed", "Failed", "Re-checked", "Waived"].includes(c.status))
 			btns.push(`<a class="btn btn-xs btn-default" target="_blank" rel="noopener" href="${anant.ui.certificate_url(c)}">${__("Print PDF")}</a>`);
-		if (c.quality_action) btns.push(`<button class="btn btn-xs btn-default" data-act="fixes" data-name="${c.quality_action}">${__("Fixes")}</button>`);
+		if (c.quality_action) btns.push(`<button class="btn btn-xs btn-default" data-act="fixes" data-name="${anant.esc(c.quality_action)}">${__("Fixes")}</button>`);
 		const tone = { Passed: "green", Failed: "red", Open: "blue", Planned: "gray", Postponed: "orange", Waived: "gray", "Re-checked": "green" }[c.status] || "gray";
 		return `<div class="anant-item"><div class="anant-item-main">
-			<div class="anant-item-title"><a href="/app/${frappe.router.slug(c.doctype)}/${c.name}">${__(c.kind === "Safety" ? "Safety check" : "Quality check")}: ${anant.esc(c.template)}</a>
+			<div class="anant-item-title"><a href="/app/${frappe.router.slug(c.doctype)}/${encodeURIComponent(c.name)}">${__(c.kind === "Safety" ? "Safety check" : "Quality check")}: ${anant.esc(c.template)}</a>
 			<span class="indicator-pill ${tone}">${__(c.status)}</span>${c.stop_work ? ` <span class="indicator-pill red">${__("Work stopped")}</span>` : ""}</div>
 			<div class="anant-item-meta">${c.inspector ? anant.esc(c.inspector_name) : __("No one assigned yet")}
-			${c.due_date ? " · " + __("Due {0}", [anant.ui.date(c.due_date)]) : ""}${c.recheck_of ? " · " + __("Re-check of {0}", [c.recheck_of]) : ""}</div>
+			${c.due_date ? " · " + __("Due {0}", [anant.ui.date(c.due_date)]) : ""}${c.recheck_of ? " · " + __("Re-check of {0}", [anant.esc(c.recheck_of)]) : ""}</div>
 			</div><div class="anant-item-actions">${btns.join("")}</div></div>`;
 	};
 	const checks_on = p.features.enable_quality_checks || p.features.enable_safety_checks;

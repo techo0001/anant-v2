@@ -71,15 +71,15 @@ QUALITY_STATUS = {
 	"Pending QC": "Open",
 	"Approved": "Passed",
 	"Rejected": "Failed",
-	"Waived Off": "Cancelled",
-	"Postponed": "Open",
+	"Waived Off": "Waived",
+	"Postponed": "Postponed",
 }
 SAFETY_STATUS = {
 	"Pending Safety": "Open",
 	"Cleared": "Passed",
 	"Rejected": "Failed",
-	"Waived Off": "Cancelled",
-	"Postponed": "Open",
+	"Waived Off": "Waived",
+	"Postponed": "Postponed",
 	"Safety Hold": "Failed",
 }
 READING_RESULT = {"Pass": "Pass", "Fail": "Fail", "Not Applicable": "Not applicable"}
@@ -101,7 +101,7 @@ EXIT_STATUS = {
 	"Exit Completed": "Done",
 }
 HELP_STATUS = {
-	"Pending PM Approval": "Waiting for answer",
+	"Pending PM Approval": "Waiting for approval",
 	"Invited": "Waiting for answer",
 	"Active": "Accepted",
 	"Ended": "Accepted",
@@ -140,6 +140,8 @@ def has_v1_data() -> bool:
 
 def save_report(report: dict):
 	frappe.cache.set_value("anant_v1_import_report", report)
+	if report.get("dry_run"):
+		return  # a dry run writes nothing to the site
 	frappe.get_doc(
 		{
 			"doctype": "File",

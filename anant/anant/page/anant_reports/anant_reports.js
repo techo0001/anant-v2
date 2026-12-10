@@ -73,7 +73,7 @@ anant.ui.register("anant-reports", __("Reports"), (page) => {
 					${anant.ui.section(__("Average time in each stage"), cycle_rows.length ? bars(cycle_rows)
 						: anant.ui.empty(__("Not enough stage changes yet.")))}
 					${anant.ui.section(__("Late tasks"), d.delays.length ? anant.ui.scroll(`<div class="anant-rows">${d.delays.map((t) => `
-						<div class="anant-row" style="grid-template-columns: minmax(0,1fr) auto auto">
+						<div class="anant-row anant-row-3">
 						<div>${anant.ui.task_link(t.name, t.subject)}<div class="anant-row-sub">${anant.esc(t.project || "")} · ${anant.esc(t.owner_name || "")}</div></div>
 						<div class="anant-row-due is-late">${__("{0} days late", [t.days_late])}</div><div>${anant.ui.pill(t.anant_stage)}</div></div>`).join("")}</div>`)
 						: anant.ui.empty(__("Nothing is late.")))}
@@ -123,7 +123,7 @@ anant.ui.register("anant-reports", __("Reports"), (page) => {
 			if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; // keep spreadsheet apps from running it as a formula
 			return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 		};
-		const csv = "﻿" + rows.map((r) => r.map(cell).join(",")).join("\r\n");
+		const csv = "\uFEFF" + rows.map((r) => r.map(cell).join(",")).join("\r\n");
 		const a = document.createElement("a");
 		a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
 		a.download = `anant-report-${frappe.datetime.get_today()}.csv`;

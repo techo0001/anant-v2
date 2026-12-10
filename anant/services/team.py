@@ -150,10 +150,25 @@ def add_member(
 	)
 
 
+def close_assignments(task_name: str, user: str):
+	"""Someone who leaves a task keeps no open Assigned To on it (editing that ToDo later would
+	bring them back onto the team)."""
+	for todo in frappe.get_all(
+		"ToDo",
+		filters={"reference_type": "Task", "reference_name": task_name, "allocated_to": user, "status": "Open"},
+		pluck="name",
+	):
+		frappe.db.set_value("ToDo", todo, "status", "Cancelled")
+	if task_name and frappe.db.exists("Task", task_name):
+		assigned = [u for u in json.loads(frappe.db.get_value("Task", task_name, "_assign") or "[]") if u != user]
+		frappe.db.set_value("Task", task_name, "_assign", json.dumps(assigned), update_modified=False)
+
+
 def remove_member(task, user: str, give_share_to: str | None = None):
 	row = _row(task, user)
 	if not row:
 		return
+	close_assignments(task.name, user)
 	if row.member_role == OWNER:
 		frappe.throw(_("The owner cannot leave the task until someone else owns it."))
 	receiver = _row(task, give_share_to) if give_share_to else _row(task, task_owner(task))
@@ -177,6 +192,7 @@ def transfer_owner(task, from_user: str, to_user: str, via: str = "Hand over"):
 	new.share = flt(new.share) + flt(old.share)
 	new.member_role = OWNER
 	task.remove(old)
+	close_assignments(task.name, from_user)
 
 
 def _row(task, user):
@@ -206,6 +222,11 @@ def on_todo_change(todo, method=None):
 	task = todo.reference_name
 	if not frappe.db.exists("Task", task):
 		return
+	from anant.services.duties import user_can_access_project
+
+	project, company = frappe.db.get_value("Task", task, ["project", "company"])
+	if not user_can_access_project(todo.allocated_to, project, company):
+		return  # someone who cannot see the project does not join its tasks
 	members = frappe.get_all(
 		"Anant Task Member", filters={"parenttype": "Task", "parent": task}, pluck="user"
 	)
