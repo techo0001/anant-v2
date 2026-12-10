@@ -1877,3 +1877,38 @@ class TestAuditStateMachine(AnantTestCase):
 		)
 		task.reload()
 		self.assertNotIn(u("helper"), [r.user for r in task.anant_team])
+
+
+class TestAuditPackaging(AnantTestCase):
+	"""Batch 3 of the audit: packaging and scheduled jobs."""
+
+	def test_role_profiles_made_in_code(self):
+		import anant.hooks
+
+		self.assertFalse(getattr(anant.hooks, "fixtures", None))
+		for name in ("Anant Quality Manager", "Anant Safety Manager", "Anant Administrator"):
+			self.assertTrue(frappe.db.exists("Role Profile", name))
+
+	def test_activity_indexes(self):
+		for name in ("anant_activity_type_reference_doctype_reference_name", "anant_activity_type_user_on"):
+			self.assertTrue(frappe.db.has_index("tabAnant Activity", name))
+
+	def test_breach_job_skips_deleted_tasks(self):
+		from frappe.utils import add_to_date, now_datetime
+
+		from anant.services import sla
+
+		task = self.make_task()
+		task = self.act("owner", task, "Start")
+		task = self.act("owner", task, "Submit for Review")
+		rnd = reviews.open_round(task.name)
+		frappe.db.set_value("Anant Review Round", rnd, "submitted_on", add_to_date(now_datetime(), days=-10))
+		frappe.db.delete("Task", task.name)  # an orphan left behind by a direct delete
+		sla.check_breaches()  # must not fail
+		self.assertFalse(
+			frappe.db.exists("Anant Activity", {"activity_type": "Escalation", "reference_name": rnd})
+		)
+
+	def test_queue_is_empty_without_a_review_duty(self):
+		frappe.set_user(u("owner"))
+		self.assertEqual(reviews.queue(), [])

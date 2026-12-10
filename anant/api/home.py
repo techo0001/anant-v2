@@ -250,9 +250,9 @@ def _visible_companies(user):
 	return visible_companies(user)
 
 
-def _team_tasks(project=None, person=None, with_actions=False):
+def _team_tasks(project=None, person=None, with_actions=False, extra_filters=None):
 	user = frappe.session.user
-	filters = {"status": ["!=", "Cancelled"], "is_template": 0}
+	filters = {"status": ["!=", "Cancelled"], "is_template": 0, **(extra_filters or {})}
 	projects = _visible_projects(user)
 	companies = _visible_companies(user)
 	if project:
@@ -412,15 +412,13 @@ def reports(project: str | None = None, from_date: str | None = None, to_date: s
 	"""Management reports. With dates, a task counts when it was made before the end date and
 	something happened on it (it changed) on or after the start date."""
 	require_duty(DUTY_REPORTS, DUTY_DECIDE, DUTY_SETUP, DUTY_MANAGE_QUALITY, DUTY_MANAGE_SAFETY)
-	tasks = _team_tasks(project)
+	# dates are part of the query, so the 1000-task limit applies to the tasks in the period
+	dates = {}
 	if from_date:
-		tasks = [t for t in tasks if t.modified and getdate(t.modified) >= getdate(from_date)]
+		dates["modified"] = [">=", f"{getdate(from_date)} 00:00:00"]
 	if to_date:
-		created = {
-			r.name: r.creation
-			for r in frappe.get_all("Task", filters={"name": ["in", [t.name for t in tasks] or [""]]}, fields=["name", "creation"])
-		}
-		tasks = [t for t in tasks if created.get(t.name) and getdate(created[t.name]) <= getdate(to_date)]
+		dates["creation"] = ["<=", f"{getdate(to_date)} 23:59:59.999999"]
+	tasks = _team_tasks(project, extra_filters=dates)
 	stage_counts = {s: 0 for s in STAGES}
 	for t in tasks:
 		stage_counts[t.anant_stage or STAGES[0]] = stage_counts.get(t.anant_stage or STAGES[0], 0) + 1

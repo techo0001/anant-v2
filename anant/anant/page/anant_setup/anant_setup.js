@@ -62,7 +62,7 @@ anant.ui.register("anant-setup", __("Anant Setup"), (page) => {
 			`<div class="anant-map-host"></div>`);
 		$p.find("[data-copy]").on("click", function () {
 			const wf = $(this).data("copy");
-			frappe.confirm(__("Make an inactive copy of {0} without the steps that cannot run here? The original is not changed.", [wf]),
+			frappe.confirm(__("Make an inactive copy of {0} without the steps that cannot run here? The original is not changed.", [anant.esc(wf)]),
 				() => anant.call("setup.make_working_copy", { workflow: wf }, this).then((name) => {
 					frappe.show_alert({ message: __("Created {0}. Map its stages and press 'Use this workflow'.", [name]), indicator: "green" }, 8);
 					render();
@@ -81,11 +81,10 @@ anant.ui.register("anant-setup", __("Anant Setup"), (page) => {
 					const go = () => anant.call("setup.save_workflow_map", { workflow: wf, rows: read(), activate }, this).then((r) => {
 						if (r.problems.length) return anant.setup.show_problems($host.find(".anant-problems"), r.problems);
 						frappe.show_alert({ message: activate ? __("{0} is now the task workflow", [wf]) : __("Map saved"), indicator: "green" });
-						frappe.boot.anant && (frappe.boot.anant.setup_complete = frappe.boot.anant.setup_complete);
 						render();
 					});
 					if (activate && !pv.is_active) {
-						frappe.confirm(__("Switch every task on this site to the workflow {0}? ERPNext allows one task workflow at a time, so the current one is switched off.", [wf]), go);
+						frappe.confirm(__("Switch every task on this site to the workflow {0}? ERPNext allows one task workflow at a time, so the current one is switched off.", [anant.esc(wf)]), go);
 					} else go();
 				});
 			});

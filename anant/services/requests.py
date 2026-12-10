@@ -768,12 +768,15 @@ def approvals_for(user: str | None = None) -> list[dict]:
 	user may see."""
 	user = user or frappe.session.user
 	out = []
-	for name in frappe.get_all(
-		"Anant Deadline Extension", filters={"status": "Waiting for approval"}, pluck="name", limit=500
+	for row in frappe.get_all(
+		"Anant Deadline Extension",
+		filters={"status": "Waiting for approval"},
+		fields=["name", "project", "company"],
+		limit=500,
 	):
-		ext = frappe.get_doc("Anant Deadline Extension", name)
-		if not _can_see(user, ext):
+		if not _can_see(user, row):  # only load the requests this person may see
 			continue
+		ext = frappe.get_doc("Anant Deadline Extension", row.name)
 		approvers = step_approvers(ext)
 		boss = None
 		if user not in approvers and user != "Administrator":

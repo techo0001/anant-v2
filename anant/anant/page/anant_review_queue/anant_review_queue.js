@@ -2,6 +2,7 @@
 // workflow (for example Tech Lead review, then Team Lead approval), each round shows its level and
 // the workflow's own steps for the person at that level.
 anant.ui.register("anant-review-queue", __("Review Queue"), (page) => {
+	anant.ui.out_of_office_button(page, () => render());
 	const render = () =>
 		anant.ui.load(page, "task.review_queue", {}, (d) => {
 			const waiting = d.waiting_steps || [];
@@ -53,8 +54,8 @@ anant.ui.register("anant-review-queue", __("Review Queue"), (page) => {
 			btns.push(mine || `<span class="text-muted small">${__("Waiting for {0}", [anant.esc(r.current_label)])}</span>`);
 		} else {
 			if (d.can_recommend && r.status === "Waiting for review")
-				btns.push(`<button class="btn btn-xs btn-default" data-recommend="${r.name}">${__("Recommend")}</button>`);
-			if (d.can_decide) btns.push(`<button class="btn btn-xs btn-primary" data-decide="${r.name}">${__("Decide")}</button>`);
+				btns.push(`<button class="btn btn-xs btn-default" data-recommend="${anant.esc(r.name)}">${__("Recommend")}</button>`);
+			if (d.can_decide) btns.push(`<button class="btn btn-xs btn-primary" data-decide="${anant.esc(r.name)}">${__("Decide")}</button>`);
 		}
 		return `<div class="anant-item"><div class="anant-item-main">
 			<div class="anant-item-title">${anant.ui.task_link(r.task, r.task_subject)} · ${__("Round {0}", [r.round_no])}

@@ -56,12 +56,20 @@ def panel(task: str):
 	from anant.services import levels
 
 	wf_map = workflows.get_map(doc.company)
+	steps_by_round = {}
+	for st in frappe.get_all(
+		"Anant Review Step",
+		filters={"parenttype": "Anant Review Round", "parent": ["in", [r.name for r in rounds] or [""]]},
+		fields=["parent", "level", "level_label", "action", "outcome", "by_user", "acting_for", "on", "notes"],
+		order_by="idx asc",
+	):
+		steps_by_round.setdefault(st.parent, []).append(st)
 	review_level = None
 	for r in rounds:
 		r.submitted_by_name = full_name(r.submitted_by)
 		r.reviewer_name = full_name(r.reviewer)
 		r.decided_by_name = full_name(r.decided_by)
-		rnd = frappe.get_doc("Anant Review Round", r.name)
+		rnd = frappe._dict(name=r.name, task=doc.name, steps=steps_by_round.get(r.name, []))
 		is_open = r.status in reviews.OPEN
 		view = levels.round_view(
 			rnd, doc, wf_map, levels.actions_for(doc, wf_map) if is_open and levels.is_multi(wf_map) else []
@@ -119,7 +127,6 @@ def panel(task: str):
 			as_dict=True,
 		),
 	}
-	wf_map = workflows.get_map(doc.company)
 	can_decide = has_duty(DUTY_DECIDE)
 	manage = {kind: checks.can_manage(kind) for kind in CHECK_DOCTYPES}
 	if checks.hide_inspector(doc):

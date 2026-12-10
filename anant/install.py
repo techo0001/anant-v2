@@ -17,10 +17,14 @@ from anant.constants import (
 	FEATURES,
 	PAGE_DUTIES,
 	ROLE_ADMIN,
+	ROLE_MEMBER,
+	ROLE_PM,
 	ROLE_QUALITY,
 	ROLE_QUALITY_MGR,
+	ROLE_REVIEWER,
 	ROLE_SAFETY,
 	ROLE_SAFETY_MGR,
+	ROLE_VIEWER,
 )
 
 SUPPORTED_MAJOR = 16
@@ -190,6 +194,23 @@ ADMIN_ROLES = ("System Manager", ROLE_ADMIN)
 # Who checked is on permission level 1, which the task's own people cannot read (blind audit).
 INSPECTOR_HIDDEN_FROM = ("Anant Team Member", "Anant Viewer")
 
+# Role profiles offered in the Setup Wizard. Created once; never changed afterwards.
+ROLE_PROFILES = {
+	"Anant Team Member": (ROLE_MEMBER,),
+	"Anant Project Manager": (ROLE_PM, "Projects User"),
+	"Anant Reviewer": (ROLE_REVIEWER,),
+	"Anant Quality Inspector": (ROLE_QUALITY,),
+	"Anant Safety Officer": (ROLE_SAFETY,),
+	"Anant Quality Manager": (ROLE_QUALITY_MGR,),
+	"Anant Safety Manager": (ROLE_SAFETY_MGR,),
+	"Anant Viewer": (ROLE_VIEWER,),
+	"Anant Administrator": (ROLE_ADMIN,),
+}
+
+# Permission rows Anant adds to doctypes it does not own, remembered so uninstall removes exactly
+# those (and never rows the site made itself).
+ADDED_PERMS_KEY = "anant_added_perms"
+
 WORKFLOW_STATES = {
 	"To Do": "",
 	"Working": "Primary",
@@ -251,6 +272,7 @@ def setup():
 	create_custom_fields(CUSTOM_FIELDS, ignore_validate=True)
 	setup_amendment_remarks()
 	ensure_roles()
+	ensure_role_profiles()
 	setup_settings()
 	setup_quality_action_permissions()
 	setup_site_role_permissions()
@@ -258,6 +280,7 @@ def setup():
 	setup_project_access()
 	setup_workflow_templates()
 	sync_page_roles()
+	add_indexes()
 	frappe.db.commit()
 	adopt_workflow()
 
@@ -318,19 +341,60 @@ def ensure_roles():
 			)
 
 
-def setup_site_role_permissions():
+# Lookups the hourly service-level job and the morning summary make on the activity log.
+ACTIVITY_INDEXES = (
+	("activity_type", "reference_doctype", "reference_name"),
+	("activity_type", "user", "on"),
+)
+
+
+def add_indexes():
+	for fields in ACTIVITY_INDEXES:
+		# "on" is an SQL keyword, so every column is quoted
+		frappe.db.add_index(
+			"Anant Activity", [f"`{f}`" for f in fields], index_name="anant_" + "_".join(fields)
+		)
+
+
+def ensure_role_profiles():
+	"""Anant's role profiles, made only when missing. A site may change them freely afterwards."""
+	for name, roles in ROLE_PROFILES.items():
+		if frappe.db.exists("Role Profile", name):
+			continue
+		roles = [r for r in roles if frappe.db.exists("Role", r)]
+		frappe.get_doc(
+			{"doctype": "Role Profile", "role_profile": name, "roles": [{"role": r} for r in roles]}
+		).insert(ignore_permissions=True)
+
+
+def _add_perm(doctype: str, role: str, ptypes) -> None:
+	"""A Custom DocPerm row (level 0) for role on doctype, remembered for uninstall."""
 	from frappe.permissions import add_permission, update_permission_property
 
+	add_permission(doctype, role, 0)
+	for ptype in ptypes:
+		update_permission_property(doctype, role, 0, ptype, 1, validate=False)
+	added = _added_perms()
+	if [doctype, role] not in added:
+		added.append([doctype, role])
+		frappe.db.set_default(ADDED_PERMS_KEY, frappe.as_json(added))
+
+
+def _added_perms() -> list:
+	try:
+		return frappe.parse_json(frappe.db.get_default(ADDED_PERMS_KEY) or "[]") or []
+	except Exception:
+		return []
+
+
+def setup_site_role_permissions():
 	for role, doctypes in SITE_ROLE_PERMS.items():
 		if not frappe.db.exists("Role", role):
 			continue
 		for doctype in doctypes:
 			if frappe.db.exists("Custom DocPerm", {"parent": doctype, "role": role, "permlevel": 0}):
 				continue
-			add_permission(doctype, role, 0)
-			ptypes = READ_PTYPES if doctype in SERVICE_DOCTYPES else FULL_PTYPES
-			for ptype in ptypes:
-				update_permission_property(doctype, role, 0, ptype, 1, validate=False)
+			_add_perm(doctype, role, READ_PTYPES if doctype in SERVICE_DOCTYPES else FULL_PTYPES)
 
 
 def lock_service_doctypes():
@@ -383,16 +447,12 @@ def setup_settings():
 
 
 def setup_quality_action_permissions():
-	from frappe.permissions import add_permission, update_permission_property
-
 	for role in QUALITY_ACTION_ROLES:
 		if not frappe.db.exists("Role", role):
 			continue
 		if frappe.db.exists("Custom DocPerm", {"parent": "Quality Action", "role": role, "permlevel": 0}):
 			continue
-		add_permission("Quality Action", role, 0)
-		for ptype in FULL_PTYPES:
-			update_permission_property("Quality Action", role, 0, ptype, 1, validate=False)
+		_add_perm("Quality Action", role, FULL_PTYPES)
 
 
 def setup_project_access():
@@ -400,8 +460,6 @@ def setup_project_access():
 	holds an Anant duty gets select and read on Project (limited by User Permissions as usual), so
 	team members can move their own tasks. Shipped as Custom DocPerm rows, visible in Role Permission
 	Manager. Runs again whenever the Duties table changes, so custom roles are covered too."""
-	from frappe.permissions import add_permission, update_permission_property
-
 	from anant.services.duties import get_duty_roles
 
 	roles = set(ANANT_ROLES)
@@ -413,9 +471,7 @@ def setup_project_access():
 			continue
 		if frappe.db.exists("Custom DocPerm", {"parent": "Project", "role": role, "permlevel": 0}):
 			continue
-		add_permission("Project", role, 0)
-		for ptype in ("select", "read"):
-			update_permission_property("Project", role, 0, ptype, 1, validate=False)
+		_add_perm("Project", role, ("select", "read"))
 
 
 def setup_workflow_templates():
@@ -592,9 +648,18 @@ def before_uninstall():
 			name = frappe.db.get_value("Custom Field", {"dt": doctype, "fieldname": f["fieldname"]})
 			if name:
 				frappe.delete_doc("Custom Field", name, ignore_permissions=True, force=True)
-	frappe.db.delete("Custom DocPerm", {"parent": "Quality Action", "role": ["in", list(ANANT_ROLES)]})
-	frappe.db.delete("Custom DocPerm", {"parent": "Project", "role": ["in", list(ANANT_ROLES)]})
+	# permission rows Anant added on other doctypes (custom and ERPNext roles included), plus any
+	# row for Anant's own roles there
+	for doctype, role in _added_perms():
+		frappe.db.delete("Custom DocPerm", {"parent": doctype, "role": role, "permlevel": 0})
+	for doctype in ("Quality Action", "Project"):
+		frappe.db.delete("Custom DocPerm", {"parent": doctype, "role": ["in", list(ANANT_ROLES)]})
+	frappe.db.set_default(ADDED_PERMS_KEY, None)
+	for name in ROLE_PROFILES:
+		if frappe.db.exists("Role Profile", name) and not frappe.db.exists("User", {"role_profile_name": name}):
+			frappe.delete_doc("Role Profile", name, ignore_permissions=True, force=True)
 	for name in frappe.get_all("Anant Workflow Map", pluck="name"):
 		frappe.delete_doc("Anant Workflow Map", name, ignore_permissions=True, force=True)
 	frappe.clear_cache(doctype="Task")
 	frappe.clear_cache(doctype="Quality Action")
+	frappe.clear_cache(doctype="Project")

@@ -129,7 +129,7 @@ anant.ui.register("anant-setup-wizard", __("Anant Setup Wizard"), (page) => {
 			people_list = users;
 			const picked = Object.fromEntries((choice.people || []).map((p) => [p.user, p.role_profile]));
 			$b.html(`<p class="text-muted">${__("Give each person a role profile. Anant adds the roles and lets them see the companies you picked. People keep the roles they already have.")}</p>
-				<div class="anant-rows">${users.map((u) => `<div class="anant-row" style="grid-template-columns: minmax(0,1fr) 260px">
+				<div class="anant-rows">${users.map((u) => `<div class="anant-row anant-row-pick">
 					<div>${anant.ui.avatar(u.name)} ${anant.esc(u.full_name || u.name)} <span class="text-muted small">${anant.esc(u.name)}</span></div>
 					<select class="form-control input-sm" data-user="${anant.esc(u.name)}" aria-label="${__("Role profile for {0}", [anant.esc(u.full_name || u.name)])}">
 						<option value="">${__("No change")}</option>
