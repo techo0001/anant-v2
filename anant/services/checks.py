@@ -30,6 +30,7 @@ from anant.constants import (
 from anant.services import activity
 from anant.services.common import deciders_for, full_name, not_on_own_task, people_with_duty_on
 from anant.services.duties import (
+	clears_acting_for,
 	has_duty,
 	require_access,
 	require_duty,
@@ -50,6 +51,7 @@ RECORDABLE = ("Open", "Postponed")
 def can_manage(kind: str, user: str | None = None) -> bool:
 	"""Project managers and the quality / safety manager of this kind run checks for everyone."""
 	return has_duty(DUTY_DECIDE, user) or has_duty(MANAGE_CHECK_DUTY[kind], user)
+
 
 
 def require_manage(kind: str):
@@ -139,14 +141,19 @@ def plan_check(task, template: str, quiet: bool = False):
 	return check
 
 
+@clears_acting_for
 def add_planned(task_name: str, template: str):
 	"""Project manager (or the quality / safety manager) adds a check to a task."""
 	kind = frappe.db.get_value("Anant Check Template", template, "check_type")
 	if not kind:
 		frappe.throw(_("Check template {0} was not found.").format(template))
-	require_duty(DUTY_DECIDE, MANAGE_CHECK_DUTY[kind], DUTY[kind])  # only this kind's own people
+	duties = (DUTY_DECIDE, MANAGE_CHECK_DUTY[kind], DUTY[kind])  # only this kind's own people
+	require_duty(*duties)
 	task = frappe.get_doc("Task", task_name)
 	require_access(task)
+	from anant.services.duties import check_delegation
+
+	check_delegation(task, *duties)  # a delegate must be covered for this task's company
 	check = plan_check(task, template)
 	frappe.db.set_value("Task", task.name, "anant_checks_required", 1, update_modified=False)
 	if _task_in_checks_state(task):
@@ -154,9 +161,11 @@ def add_planned(task_name: str, template: str):
 	return check
 
 
+@clears_acting_for
 def remove_planned(doctype: str, name: str):
-	require_manage(kind_of(doctype))
-	check, _task = _load(doctype, name, lock=True)
+	kind = kind_of(doctype)
+	require_manage(kind)
+	check, _task = _load(doctype, name, lock=True, duties=(DUTY_DECIDE, MANAGE_CHECK_DUTY[kind]))
 	if check.status != "Planned":
 		frappe.throw(_("Only planned checks can be removed. Cancel an open check instead."))
 	check.status = "Cancelled"
@@ -279,6 +288,7 @@ def assign(check, user: str):
 	)
 
 
+@clears_acting_for
 def reassign(doctype: str, name: str, inspector: str, due_date: str | None = None):
 	require_manage(kind_of(doctype))
 	check, task = _load(doctype, name, lock=True, duties=(DUTY_DECIDE, MANAGE_CHECK_DUTY[kind_of(doctype)]))
@@ -373,6 +383,7 @@ def _can_record(check):
 		)
 
 
+@clears_acting_for
 def save_readings(
 	doctype: str, name: str, readings: list[dict], notes: str | None = None, finish: bool = False
 ):
@@ -454,6 +465,7 @@ def _close_assignment(check):
 		frappe.db.set_value("ToDo", todo, "status", "Closed")
 
 
+@clears_acting_for
 def create_recheck(doctype: str, name: str):
 	kind = kind_of(doctype)
 	require_duty(DUTY[kind], DUTY_DECIDE, MANAGE_CHECK_DUTY[kind])
@@ -480,6 +492,7 @@ def create_recheck(doctype: str, name: str):
 	return open_check(new, inspector=keep)
 
 
+@clears_acting_for
 def raise_corrective_action(doctype: str, name: str):
 	"""One ERPNext Quality Action per failed check, one resolution row per failed point."""
 	kind = kind_of(doctype)
@@ -545,6 +558,7 @@ def complete_resolution(quality_action: str, row_name: str, resolution: str):
 # ---------------------------------------------------------------- stop work and gates
 
 
+@clears_acting_for
 def stop_work(name: str, reason: str):
 	require_duty(DUTY_SAFETY, MANAGE_CHECK_DUTY["Safety"])
 	if not (reason or "").strip():
@@ -568,6 +582,7 @@ def stop_work(name: str, reason: str):
 	return check
 
 
+@clears_acting_for
 def postpone(doctype: str, name: str, until: str, reason: str):
 	"""The inspector or the manager moves an open check to a later date. It still has to be done
 	(or waived) before the task is done."""
@@ -595,6 +610,7 @@ def postpone(doctype: str, name: str, until: str, reason: str):
 	return check
 
 
+@clears_acting_for
 def waive(doctype: str, name: str, reason: str):
 	"""A project manager or the quality / safety manager decides a check is not needed. Never on
 	their own task. A waived check no longer stops the task from being done."""
@@ -658,20 +674,23 @@ def anant_inspector_name(check) -> str:
 
 def _attach_photo(check, url: str):
 	"""A photo uploaded from the check dialog (private, attached to nothing yet) is attached to the
-	check, so whoever may read the check may see it."""
-	if not url or not url.startswith("/"):
+	check, so whoever may read the check may see it. The same file can have several File rows
+	(Frappe keeps one per upload), so the person's own unattached row is the one used."""
+	if not url:
 		return
-	f = frappe.db.get_value(
-		"File", {"file_url": url}, ["name", "owner", "attached_to_doctype", "attached_to_name"], as_dict=True
+	if not url.startswith(("/files/", "/private/files/")):
+		frappe.throw(_("Only uploaded files can be attached as check photos."), frappe.ValidationError)
+	if frappe.db.exists("File", {"file_url": url, "attached_to_doctype": check.doctype, "attached_to_name": check.name}):
+		return
+	name = frappe.db.get_value(
+		"File",
+		{"file_url": url, "owner": frappe.session.user, "attached_to_name": ["is", "not set"], "is_folder": 0},
+		"name",
 	)
-	if not f:
-		frappe.throw(_("The photo {0} was not found. Upload it again.").format(url))
-	if f.attached_to_doctype == check.doctype and f.attached_to_name == check.name:
-		return
-	if f.attached_to_name or f.owner != frappe.session.user:
-		frappe.throw(_("That photo belongs to another record. Upload it again."))
+	if not name:
+		frappe.throw(_("The photo was not found or belongs to another record. Upload it again."))
 	frappe.db.set_value(
-		"File", f.name, {"attached_to_doctype": check.doctype, "attached_to_name": check.name, "attached_to_field": "readings"}
+		"File", name, {"attached_to_doctype": check.doctype, "attached_to_name": check.name, "attached_to_field": "readings"}
 	)
 
 
@@ -765,7 +784,7 @@ def inspector_list(
 	for row in open_checks:
 		row.on_own_task = row.task in own and user != "Administrator"
 		row.can_record = allowed and not row.on_own_task
-	recent = _visible_rows(user, 
+	recent = _visible_rows(user,
 		doctype,
 		filters={
 			"status": ["in", ["Passed", "Failed", "Re-checked", "Waived"]],
@@ -775,7 +794,7 @@ def inspector_list(
 		order_by="modified desc",
 		limit=20,
 	)
-	actions = _visible_rows(user, 
+	actions = _visible_rows(user,
 		"Quality Action",
 		filters={"anant_check_doctype": doctype, "status": "Open"},
 		fields=["name", "anant_task", "anant_check", "date"],
@@ -784,26 +803,37 @@ def inspector_list(
 	)
 	stopped = []
 	if kind == "Safety":
-		stopped = _visible_rows(user, 
+		stopped = _visible_rows(user,
 			doctype,
 			filters={"stop_work": 1, "status": ["not in", list(CLOSED)]},
 			fields=["name", "task", "task_subject", "template", "status", "quality_action", "stop_work_reason", "stopped_by", "stopped_on"],
 			limit=50,
 		)
-		open_rechecks = set(
-			frappe.get_all(
-				doctype,
-				filters={"recheck_of": ["in", [r.name for r in stopped] or [""]], "status": ["in", ["Planned", *RECORDABLE]]},
-				pluck="recheck_of",
-			)
+	# who is on which task, and which failed checks already have a re-check, for the follow-up
+	# buttons on stopped and recent rows
+	followed = stopped + [r for r in recent if r.status == "Failed"]
+	own |= set(
+		frappe.get_all(
+			"Anant Task Member",
+			filters={"parenttype": "Task", "parent": ["in", [r.task for r in stopped + recent] or [""]], "user": user},
+			pluck="parent",
 		)
-		for r in stopped:
-			r.recheck_open = 1 if r.name in open_rechecks else 0
+	)
+	open_rechecks = set(
+		frappe.get_all(
+			doctype,
+			filters={"recheck_of": ["in", [r.name for r in followed] or [""]], "status": ["in", ["Planned", *RECORDABLE]]},
+			pluck="recheck_of",
+		)
+	)
+	for r in stopped + recent:
+		r.on_own_task = r.task in own and user != "Administrator"
+		r.recheck_open = 1 if r.name in open_rechecks else 0
 	for row in open_checks:
 		row.overdue = bool(row.due_date and str(row.due_date) < today())
 		row.due_today = str(row.due_date) == today()
 	planned = (
-		_visible_rows(user, 
+		_visible_rows(user,
 			doctype,
 			filters={"status": "Planned"},
 			fields=["name", "task", "task_subject", "project", "template", "inspector"],
@@ -842,10 +872,12 @@ def _visible_rows(user: str, doctype: str, **kwargs) -> list:
 	return rows
 
 
+@clears_acting_for
 def open_planned(doctype: str, name: str):
 	"""A manager opens a planned check now, without waiting for the task's check step."""
-	require_manage(kind_of(doctype))
-	check, _task = _load(doctype, name, lock=True)
+	kind = kind_of(doctype)
+	require_manage(kind)
+	check, _task = _load(doctype, name, lock=True, duties=(DUTY_DECIDE, MANAGE_CHECK_DUTY[kind]))
 	if check.status != "Planned":
 		frappe.throw(_("Only a planned check can be opened."))
 	return open_check(check)

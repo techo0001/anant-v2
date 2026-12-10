@@ -1577,6 +1577,43 @@ class TestReviewLevels(AnantTestCase):
 		self.assertEqual(doc.current_level, 2)
 		self.assertEqual(doc.steps[0].outcome, "Skipped")
 
+	def test_reviewer_covering_for_pm_decides_at_final_level(self):
+		from anant.api.task import set_delegation
+		from anant.services import levels
+		from anant.services.duties import acting_roles, clear_delegation_cache
+
+		frappe.set_user(u("pm"))
+		set_delegation(u("reviewer"), add_days(today(), -1), add_days(today(), 3), "Leave")
+		clear_delegation_cache()
+		try:
+			task = self.submitted()
+			rnd = reviews.open_round(task.name)
+			frappe.set_user("anant.techlead@example.com")
+			levels.act(rnd, "Recommend Approval", "")
+			# the reviewer reviews on their own, but at the final level they decide for the PM
+			frappe.set_user(u("reviewer"))
+			rows = [r for r in reviews.queue() if r.task == task.name]
+			self.assertEqual(rows[0].acting_for, u("pm"))
+			self.assertIn("Approve", [a["action"] for a in rows[0].actions])
+			levels.act(rnd, "Approve", "Covering for the PM")
+			self.assertIsNone(frappe.flags.anant_acting_for)
+			# borrowing roles never brings in an administrator role
+			with acting_roles("Administrator"):
+				self.assertNotIn("System Manager", frappe.get_roles())
+				self.assertNotIn("Anant Administrator", frappe.get_roles())
+			frappe.set_user("Administrator")
+			task.reload()
+			self.assertEqual(task.anant_stage, "Done")
+			self.assertTrue(
+				frappe.db.exists(
+					"Anant Activity", {"task": task.name, "user": u("reviewer"), "summary": ["like", "%acting for%"]}
+				)
+			)
+		finally:
+			frappe.set_user("Administrator")
+			frappe.db.delete("Anant Delegation", {"from_user": u("pm")})
+			clear_delegation_cache()
+
 	def test_v1_conditions_are_translated(self):
 		t = workflows.translate_v1_condition
 		self.assertIsNone(t('frappe.db.get_value("Anant Task Review Round", {"task": doc.name, "review_status": \'Pending PE Review\'}, "name")'))
@@ -1601,7 +1638,7 @@ class TestStepRules(AnantTestCase):
 		frappe.set_user("Administrator")
 		wf = frappe.get_doc("Workflow", WF)
 		if not [t for t in wf.transitions if (t.state, t.action, t.next_state, t.allowed) == self.CANCEL]:
-			wf.append("transitions", dict(zip(("state", "action", "next_state", "allowed"), self.CANCEL), allow_self_approval=1))
+			wf.append("transitions", dict(zip(("state", "action", "next_state", "allowed"), self.CANCEL, strict=True), allow_self_approval=1))
 			wf.save()
 		frappe.clear_cache()
 
@@ -1994,7 +2031,7 @@ class TestCustomWorkflows(AnantTestCase):
 
 	def setUp(self):
 		frappe.set_user("Administrator")
-		self.wf_map, problems = workflows.save_map(CUSTOM_WF, self.rows(), None, activate=True)
+		self.wf_map, problems = workflows.save_map(CUSTOM_WF, self.rows(), None, activate=True, changes_actions="")
 		self.assertFalse(problems, problems)
 		frappe.clear_cache()
 
@@ -2052,6 +2089,19 @@ class TestCustomWorkflows(AnantTestCase):
 		self.assertFalse(problems)
 		self.assertEqual(wf_map.status, "Active")
 
+	def test_changes_actions_come_from_live_maps_only(self):
+		workflows.save_map(CUSTOM_WF, self.rows(), None, activate=True, changes_actions="Needs Work")
+		self.assertTrue(workflows.needs_reason("Needs Work", None))
+		frappe.db.set_value("Anant Workflow Map", self.wf_map.name, "status", "Draft")
+		frappe.local.anant_changes_actions = None
+		self.assertFalse(workflows.needs_reason("Needs Work", None))
+
+	def test_saving_a_live_map_with_problems_returns_them(self):
+		rows = [r for r in self.rows() if r["workflow_state"] != "Approved"]
+		wf_map, problems = workflows.save_map(CUSTOM_WF, rows, None)
+		self.assertTrue(any("Approved" in p for p in problems))
+		self.assertEqual(wf_map.status, "Draft")
+
 
 class TestSafetyFollowUp(AnantTestCase):
 	"""Safety fixes: checks added during review open at once, follow-up on the task, certificate."""
@@ -2086,15 +2136,17 @@ class TestSafetyFollowUp(AnantTestCase):
 		checks.save_readings(sc.doctype, sc.name, [{"idx": 1, "reading": "Not safe"}], finish=True)
 		row = next(c for c in task_api.panel(task.name)["checks"] if c.name == sc.name)
 		self.assertEqual(row.status, "Failed")
-		self.assertTrue(row.can_follow_up)
+		self.assertTrue(row.can_recheck)
+		self.assertTrue(row.can_raise_action)
 		self.assertTrue(row.can_stop)
 		checks.create_recheck(sc.doctype, sc.name)
 		row = next(c for c in task_api.panel(task.name)["checks"] if c.name == sc.name)
-		self.assertFalse(row.can_follow_up)  # a re-check is already open
+		self.assertFalse(row.can_recheck)  # a re-check is already open
+		self.assertTrue(row.can_raise_action)  # a corrective action can still be raised
 		# someone on the task gets no follow-up buttons
 		frappe.set_user(u("owner"))
 		row = next(c for c in task_api.panel(task.name)["checks"] if c.name == sc.name)
-		self.assertFalse(row.can_follow_up or row.can_stop or row.can_record)
+		self.assertFalse(row.can_recheck or row.can_raise_action or row.can_stop or row.can_record)
 
 	def test_postponed_check_can_still_be_recorded(self):
 		from anant.api import task as task_api
@@ -2111,3 +2163,175 @@ class TestSafetyFollowUp(AnantTestCase):
 		html = frappe.db.get_value("Print Format", "Anant Safety Certificate", "html")
 		self.assertIn("r.severity", html)
 		self.assertIn("stop_work_reason", html)
+
+
+GATE_WF = "Anant Test Changes Gate"
+
+
+def _other_company():
+	"""A second company for delegation tests (None when the site has no company yet)."""
+	name = "Anant Test Other Co"
+	first = frappe.db.get_value("Company", {"name": ["!=", name]}, "name")
+	if not first:
+		return None, None
+	if not frappe.db.exists("Company", name):
+		currency, country = frappe.db.get_value("Company", first, ["default_currency", "country"])
+		frappe.get_doc(
+			{"doctype": "Company", "company_name": name, "abbr": "ATOC", "default_currency": currency, "country": country}
+		).insert()
+	return first, name
+
+
+class TestAuditFollowUp(AnantTestCase):
+	"""PR 17: review follow-up fixes."""
+
+	def tearDown(self):
+		super().tearDown()
+		frappe.db.delete("Anant Delegation", {"from_user": u("sm")})
+		from anant.services.duties import clear_delegation_cache
+
+		clear_delegation_cache()
+		frappe.flags.anant_acting_for = None
+
+	def test_changes_needed_is_never_gated(self):
+		for st in ("To Do", "Working", "Under Review", "Changes Needed", "Completed"):
+			if not frappe.db.exists("Workflow State", st):
+				frappe.get_doc({"doctype": "Workflow State", "workflow_state_name": st}).insert()
+		for a in ("Start", "Submit for Review", "Approve", "Request Amendment", "Close Anyway"):
+			if not frappe.db.exists("Workflow Action Master", a):
+				frappe.get_doc({"doctype": "Workflow Action Master", "workflow_action_name": a}).insert()
+		if not frappe.db.exists("Workflow", GATE_WF):
+			tm = "Anant Team Member"
+
+			def t(state, action, nxt):
+				return {"state": state, "action": action, "next_state": nxt, "allowed": tm, "allow_self_approval": 1}
+
+			frappe.get_doc(
+				{
+					"doctype": "Workflow",
+					"workflow_name": GATE_WF,
+					"document_type": "Task",
+					"is_active": 0,
+					"workflow_state_field": "workflow_state",
+					"send_email_alert": 0,
+					"states": [
+						{"state": st, "doc_status": "0", "allow_edit": tm}
+						for st in ("To Do", "Working", "Under Review", "Changes Needed", "Completed")
+					],
+					"transitions": [
+						t("To Do", "Start", "Working"),
+						t("Working", "Submit for Review", "Under Review"),
+						t("Under Review", "Approve", "Completed"),
+						t("Under Review", "Request Amendment", "Changes Needed"),
+						t("Changes Needed", "Close Anyway", "Completed"),
+					],
+				}
+			).insert()
+		stages = {
+			"To Do": "Not started",
+			"Working": "In progress",
+			"Under Review": "In review",
+			"Changes Needed": "Changes needed",
+			"Completed": "Done",
+		}
+		wf_map = frappe.new_doc("Anant Workflow Map")
+		wf_map.workflow = GATE_WF
+		for st, stage in stages.items():
+			wf_map.append("states", {"workflow_state": st, "stage": stage, "open_review": int(st == "Under Review")})
+		wf = frappe.get_doc("Workflow", GATE_WF)
+		self.assertEqual(workflows.gated_states(wf, wf_map), {"Under Review"})
+		problems = workflows.check_map(wf_map)
+		self.assertTrue(any("Changes Needed" in p and "Completed" in p for p in problems), problems)
+
+	def test_certificate_says_lifted_once_passed(self):
+		import re
+
+		task = self.make_task()
+		check = checks.plan_check(task, "Test height check")
+		check.stop_work, check.stop_work_reason = 1, "Loose harness"
+		html = frappe.db.get_value("Print Format", "Anant Safety Certificate", "html")
+
+		def stop_line(status):
+			check.status = status
+			out = frappe.render_template(html, {"doc": check})
+			return re.search(r'<p class="([^"]*)"><b>Work stopped:</b>(.*?)</p>', out, re.S).groups()
+
+		cls, text = stop_line("Failed")
+		self.assertIn("anant-cert-fail", cls)
+		self.assertNotIn("lifted", text)
+		for status in ("Passed", "Re-checked"):
+			cls, text = stop_line(status)
+			self.assertNotIn("anant-cert-fail", cls)
+			self.assertIn("lifted", text)
+
+	def _file(self, user, content, attach_to=None):
+		frappe.set_user(user)
+		doc = {"doctype": "File", "file_name": "photo.txt", "content": content, "is_private": 1}
+		if attach_to:
+			doc.update({"attached_to_doctype": attach_to.doctype, "attached_to_name": attach_to.name})
+		f = frappe.get_doc(doc).insert(ignore_permissions=True)
+		frappe.set_user("Administrator")
+		return f
+
+	def test_check_photo_must_be_your_own_upload(self):
+		task = self.make_task()
+		check = checks.plan_check(task, "Test panel check")
+		frappe.set_user(u("qi"))
+		self.assertRaises(frappe.ValidationError, checks._attach_photo, check, "https://example.com/x.jpg")
+		# the same file already attached elsewhere: the inspector's own unattached row is used
+		content = f"photo {frappe.generate_hash()}".encode()
+		other = self._file("Administrator", content, attach_to=task)
+		mine = self._file(u("qi"), content)
+		self.assertEqual(other.file_url, mine.file_url)
+		frappe.set_user(u("qi"))
+		checks._attach_photo(check, mine.file_url)
+		self.assertEqual(frappe.db.get_value("File", mine.name, "attached_to_name"), check.name)
+		self.assertEqual(frappe.db.get_value("File", other.name, "attached_to_name"), task.name)
+		checks._attach_photo(check, mine.file_url)  # already attached: nothing to do
+		# someone else's upload cannot be taken
+		theirs = self._file(u("so"), f"photo {frappe.generate_hash()}".encode())
+		frappe.set_user(u("qi"))
+		self.assertRaises(frappe.ValidationError, checks._attach_photo, check, theirs.file_url)
+		self.assertFalse(frappe.db.get_value("File", theirs.name, "attached_to_name"))
+
+	def test_planned_checks_follow_delegation_company(self):
+		from anant.api.task import set_delegation
+		from anant.services.duties import clear_delegation_cache
+
+		company_a, company_b = _other_company()
+		if not company_a:
+			self.skipTest("needs a company")
+		frappe.set_user(u("sm"))
+		set_delegation(u("reviewer"), add_days(today(), -1), add_days(today(), 3), "Leave", company_b)
+		clear_delegation_cache()
+		task = self.make_task()
+		frappe.db.set_value("Task", task.name, "company", company_a)
+		planned = checks.plan_check(task.reload(), "Test height check")
+		frappe.set_user(u("reviewer"))
+		self.assertRaises(frappe.PermissionError, checks.add_planned, task.name, "Test height check")
+		self.assertRaises(frappe.PermissionError, checks.open_planned, planned.doctype, planned.name)
+		self.assertRaises(frappe.PermissionError, checks.remove_planned, planned.doctype, planned.name)
+		self.assertIsNone(frappe.flags.anant_acting_for)
+		# covered for the other company: allowed, and the acting-for mark is cleared afterwards
+		frappe.set_user("Administrator")
+		frappe.db.set_value("Task", task.name, "company", company_b)
+		frappe.set_user(u("reviewer"))
+		checks.remove_planned(planned.doctype, planned.name)
+		self.assertIsNone(frappe.flags.anant_acting_for)
+		frappe.set_user("Administrator")
+		self.assertEqual(frappe.db.get_value(planned.doctype, planned.name, "status"), "Cancelled")
+
+	def test_owner_keeps_todo_when_they_cannot_leave(self):
+		from frappe.desk.form.assign_to import add as assign
+
+		from anant.services import team
+
+		task = self.make_task()
+		assign({"doctype": "Task", "name": task.name, "assign_to": [u("owner")]})
+		task.reload()
+		self.assertRaises(frappe.ValidationError, team.remove_member, task, u("owner"))
+		self.assertTrue(
+			frappe.db.exists(
+				"ToDo", {"reference_type": "Task", "reference_name": task.name, "allocated_to": u("owner"), "status": "Open"}
+			)
+		)

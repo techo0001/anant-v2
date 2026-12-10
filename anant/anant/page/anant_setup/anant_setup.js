@@ -81,7 +81,7 @@ anant.ui.register("anant-setup", __("Anant Setup"), (page) => {
 						<p class="text-muted small">${__("ERPNext runs one task workflow at a time. A company map gives that workflow different stages, review levels and checks for one company; put company conditions on the workflow's steps for different paths.")}</p>`
 					: "";
 				const actions = [...new Set((pv.transitions || []).map((t) => t.action))];
-				$host.html(anant.ui.section(__("Stages for {0}", [anant.esc(wf)]), `${picker}<div class="anant-map"></div>
+				$host.html(anant.ui.section(__("Stages for {0}", [wf]), `${picker}<div class="anant-map"></div>
 					<div class="anant-map-changes"><label for="anant-changes-actions"><b>${__("Steps that ask for changes")}</b></label>
 					<p class="text-muted small">${__("One action per line. These steps need a reason and count as asking for changes, whatever their name. This workflow's actions: {0}", [actions.map((a) => anant.esc(a)).join(", ")])}</p>
 					<textarea id="anant-changes-actions" class="form-control" rows="2" data-changes>${anant.esc(pv.changes_actions || "")}</textarea></div>

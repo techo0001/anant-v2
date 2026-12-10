@@ -141,8 +141,8 @@ def _digest_companies() -> set:
 def digest_for(user: str, companies: set) -> dict:
 	"""What the morning summary tells one person, counted only in companies that ask for it."""
 	from anant.constants import CLOSED_STAGES
-	from anant.services.reviews import queue
 	from anant.services.requests import approvals_for
+	from anant.services.reviews import queue
 
 	prev_user = frappe.session.user
 	frappe.set_user(user)

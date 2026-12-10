@@ -137,8 +137,8 @@ anant.checks.screen = (page, kind) => {
 					<div class="anant-item-meta">${anant.ui.task_link(c.task, c.task_subject)} · ${anant.ui.ago(c.checked_on)}</div></div>
 					<div class="anant-item-actions"><a class="btn btn-xs btn-default" target="_blank" rel="noopener"
 						href="${anant.ui.certificate_url({ doctype, name: c.name })}">${__("Print PDF")}</a>${
-						c.status === "Failed"
-							? `<button class="btn btn-xs btn-default" data-act="recheck" data-name="${anant.esc(c.name)}">${__("Re-check")}</button>
+						c.status === "Failed" && !c.on_own_task
+							? `${c.recheck_open ? `<span class="text-muted small">${__("Re-check open")}</span>` : `<button class="btn btn-xs btn-default" data-act="recheck" data-name="${anant.esc(c.name)}">${__("Re-check")}</button>`}
 							${c.quality_action ? `<a class="btn btn-xs btn-default" href="/app/quality-action/${encodeURIComponent(c.quality_action)}">${__("Corrective action")}</a>`
 								: `<button class="btn btn-xs btn-default" data-act="action" data-name="${anant.esc(c.name)}">${__("Raise corrective action")}</button>`}
 							${safety && !c.stop_work && can_stop ? `<button class="btn btn-xs btn-danger" data-act="stop" data-name="${anant.esc(c.name)}">${__("Stop work")}</button>` : ""}`
@@ -152,6 +152,7 @@ anant.checks.screen = (page, kind) => {
 	const can_follow = anant.has_duty("SAFETY") || anant.has_duty("MANAGE_SAFETY") || anant.has_duty("DECIDE");
 	const stopped_actions = (s) => {
 		const b = [];
+		if (s.on_own_task) return `<span class="text-muted small">${__("You are on this task, so someone else follows it up")}</span>`;
 		const n = anant.esc(s.name);
 		if (["Open", "Postponed"].includes(s.status) && (anant.has_duty("SAFETY") || anant.has_duty("MANAGE_SAFETY")))
 			b.push(`<button class="btn btn-xs btn-primary" data-act="record" data-name="${n}">${__("Answer")}</button>`);

@@ -14,6 +14,7 @@ from anant.services.common import deciders_for, full_name, get_task
 from anant.services.duties import (
 	acting_for,
 	check_delegation,
+	clears_acting_for,
 	delegations_to,
 	has_duty,
 	require_access,
@@ -140,6 +141,7 @@ def _lock(doctype: str, name: str):
 	return frappe.get_doc(doctype, name)
 
 
+@clears_acting_for
 def decide_extension(name: str, approve: bool, notes: str | None = None):
 	ext = _lock("Anant Deadline Extension", name)
 	if ext.status != "Waiting for approval":
@@ -303,6 +305,7 @@ def _link_files(ho):
 		)
 
 
+@clears_acting_for
 def _manager_handover(task, reason, to_user, from_user, instructions=None, files=None):
 	require_duty(DUTY_HANDOVER)
 	check_delegation(task, DUTY_HANDOVER)  # a delegate must be covered for this company
@@ -414,6 +417,7 @@ def respond_handover(name: str, accept: bool, notes: str | None = None):
 	return ho
 
 
+@clears_acting_for
 def decide_handover(name: str, approve: bool, notes: str | None = None, to_user: str | None = None):
 	"""A project manager approves or rejects a request. When the owner is leaving, the manager
 	picks the new owner (to_user)."""
@@ -631,6 +635,7 @@ def _let_collaborator_in(task, user: str):
 			).insert(ignore_permissions=True)
 
 
+@clears_acting_for
 def decide_help(name: str, approve: bool, notes: str | None = None):
 	"""A manager lets someone who cannot see the project be asked to collaborate (or not)."""
 	require_duty(DUTY_DECIDE)
