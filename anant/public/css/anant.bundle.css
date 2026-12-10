@@ -38,6 +38,19 @@
 .is-dn .anant-track-bar, .anant-dot.is-dn { background: var(--anant-dn); }
 .anant-dot.is-cx { background: var(--anant-cx); }
 .anant-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; }
+/* a workflow's own states, any number of them, in their ERPNext colours */
+.anant-track.anant-track-native { grid-template-columns: repeat(var(--anant-track-cols, 5), minmax(72px, 1fr)); overflow-x: auto; }
+.anant-track-compact.anant-track-native { grid-template-columns: repeat(var(--anant-track-cols, 5), minmax(24px, 1fr)); }
+.is-color-gray .anant-track-bar, .anant-dot.is-color-gray, .is-color-darkgrey .anant-track-bar, .anant-dot.is-color-darkgrey { background: var(--anant-ns); }
+.is-color-blue .anant-track-bar, .anant-dot.is-color-blue { background: var(--anant-ip); }
+.is-color-purple .anant-track-bar, .anant-dot.is-color-purple { background: var(--anant-ir); }
+.is-color-orange .anant-track-bar, .anant-dot.is-color-orange { background: var(--anant-cn); }
+.is-color-green .anant-track-bar, .anant-dot.is-color-green { background: var(--anant-dn); }
+.is-color-red .anant-track-bar, .anant-dot.is-color-red { background: var(--red-500, #e03636); }
+.anant-dot.is-color-light-gray { background: var(--anant-cx); }
+.anant-role-badge { display: inline-block; padding: 0 6px; border-radius: var(--border-radius-sm, 4px); background: var(--bg-gray, #f3f3f3); color: var(--text-color); font-size: var(--text-xs); white-space: nowrap; }
+.anant-state-roles { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.anant-state-strip { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }
 
 /* number cards */
 .anant-number-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
@@ -291,6 +304,13 @@
 .anant-bar-row svg rect.anant-bar-fg { fill: var(--anant-ip); }
 .anant-bar-row.tone-cn svg rect.anant-bar-fg { fill: var(--anant-cn); }
 .anant-bar-row.tone-dn svg rect.anant-bar-fg { fill: var(--anant-dn); }
+.anant-bar-row.tone-color-gray svg rect.anant-bar-fg, .anant-bar-row.tone-color-darkgrey svg rect.anant-bar-fg { fill: var(--anant-ns); }
+.anant-bar-row.tone-color-light-gray svg rect.anant-bar-fg { fill: var(--anant-cx); }
+.anant-bar-row.tone-color-blue svg rect.anant-bar-fg { fill: var(--anant-ip); }
+.anant-bar-row.tone-color-purple svg rect.anant-bar-fg { fill: var(--anant-ir); }
+.anant-bar-row.tone-color-orange svg rect.anant-bar-fg { fill: var(--anant-cn); }
+.anant-bar-row.tone-color-green svg rect.anant-bar-fg { fill: var(--anant-dn); }
+.anant-bar-row.tone-color-red svg rect.anant-bar-fg { fill: var(--red-500, #e03636); }
 .anant-bar-value { text-align: right; font-variant-numeric: tabular-nums; }
 @media (max-width: 767px) {
 	.anant-bar-row { grid-template-columns: minmax(0, 1fr) 48px; }

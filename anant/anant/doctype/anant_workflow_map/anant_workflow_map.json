@@ -14,6 +14,8 @@
   "states",
   "steps_section",
   "changes_actions",
+  "flaw_check_enabled",
+  "grant_decide_duty_on_final",
   "problems_section",
   "problems"
  ],
@@ -85,6 +87,20 @@
    "description": "One workflow action per line, for example Request Revision. These steps need a reason and count as asking for changes, whatever their name. Actions with amend, send back, reject, rework, return, change, revise or decline in the name count already."
   },
   {
+   "default": "1",
+   "fieldname": "flaw_check_enabled",
+   "fieldtype": "Check",
+   "label": "Check workflow for flaws",
+   "description": "Optional advisory check for dead ends, unreachable states, missing self-approval, or unreviewed shortcuts to Done."
+  },
+  {
+   "default": "0",
+   "fieldname": "grant_decide_duty_on_final",
+   "fieldtype": "Check",
+   "label": "Give final-level roles Team Board & Approvals access",
+   "description": "Leave off if a final approver role (such as a client or director) should only act on workflow reviews and not manage team boards or requests."
+  },
+  {
    "collapsible": 1,
    "fieldname": "problems_section",
    "fieldtype": "Section Break",
@@ -99,7 +115,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-10 12:00:00.000000",
+ "modified": "2026-12-10 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Anant",
  "name": "Anant Workflow Map",

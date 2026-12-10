@@ -134,15 +134,19 @@ anant.dialogs.request_amendment = (task, action) =>
 // Run one workflow step from any screen: the right dialog for steps that need words.
 // A workflow step at a review level (for example Recommend Approval, or Request Amendment).
 // Steps that send work back need the reason; the others take optional notes.
-anant.dialogs.level_action = (round_name, step) =>
+anant.dialogs.level_action = (round_name, step, roles = []) =>
 	anant.dialogs._run(
 		__(step.action),
 		[{ fieldtype: "Small Text", fieldname: "notes", reqd: step.needs_reason ? 1 : 0,
-			label: step.needs_reason ? __("Reason for amendment") : __("Notes for the next level") }],
+			label: step.needs_reason ? __("Reason for amendment") : step.next_state ? __("Notes for {0}", [step.next_state]) : __("Notes") }],
 		__(step.action),
 		"task.review_action",
 		(v) => ({ round_name, action: step.action, notes: v.notes }),
-		{ done: __("{0}: done", [__(step.action)]) }
+		{ done: __("{0}: done", [__(step.action)]),
+			intro: [
+				(roles || []).length ? __("You take this step as {0}.", [anant.esc(roles.join(", "))]) : "",
+				step.next_state ? __("The task moves to {0}.", [anant.esc(step.next_state)]) : "",
+			].filter(Boolean).join(" ") }
 	);
 
 anant.dialogs.run_step = (task, step) => {
@@ -240,7 +244,7 @@ anant.dialogs.recommend = (round_name) =>
 	new Promise((resolve) => {
 		const d = new frappe.ui.Dialog({
 			title: __("Your recommendation"),
-			fields: [{ fieldtype: "Small Text", fieldname: "notes", label: __("Notes for the project manager") }],
+			fields: [{ fieldtype: "Small Text", fieldname: "notes", label: __("Notes for the approver") }],
 		});
 		const send = (recommendation, $b) => {
 			const notes = d.get_value("notes");
@@ -263,7 +267,7 @@ anant.dialogs.recommend = (round_name) =>
 anant.dialogs.decide = (round_name) =>
 	new Promise((resolve) => {
 		const d = new frappe.ui.Dialog({
-			title: __("Manager's decision"),
+			title: __("Decision"),
 			fields: [{ fieldtype: "Small Text", fieldname: "notes", label: __("Notes for the task users") }],
 		});
 		const send = (decision, $b) => {

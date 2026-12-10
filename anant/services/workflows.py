@@ -183,6 +183,213 @@ def _apply_state_update(doc, state):
 			doc.set(row.update_field, row.update_value)
 
 
+# ---------------------------------------------------------------- what each state means
+
+# ERPNext Workflow State "style" -> Frappe indicator colour
+STATE_STYLE_COLORS = {
+	"Primary": "blue",
+	"Info": "purple",
+	"Success": "green",
+	"Warning": "orange",
+	"Danger": "red",
+	"Inverse": "darkgrey",
+}
+
+FLAG_FIELDS = ("is_closed", "is_cancelled", "is_rework")
+
+
+def _flag(row, key) -> bool:
+	return bool(cint(row.get(key) if hasattr(row, "get") else getattr(row, key, 0)))
+
+
+def derive_stage(row, is_start: bool | None = None) -> str:
+	"""The Anant stage (kept for older reports and code) worked out from a map row's ticks."""
+	if _flag(row, "is_cancelled"):
+		return STAGE_CANCELLED
+	if _flag(row, "is_closed"):
+		return STAGE_DONE
+	if _flag(row, "is_rework"):
+		return STAGE_CHANGES
+	if _flag(row, "open_review") or _flag(row, "checks_must_pass"):
+		return STAGE_IN_REVIEW
+	if _flag(row, "start_timer") or is_start is False:
+		return STAGE_IN_PROGRESS
+	return STAGE_NOT_STARTED
+
+
+def flags_from_stage(stage: str | None) -> dict:
+	"""The ticks a row gets from an older stage value (maps made before the ticks existed)."""
+	return {
+		"is_closed": int(stage == STAGE_DONE),
+		"is_cancelled": int(stage == STAGE_CANCELLED),
+		"is_rework": int(stage == STAGE_CHANGES),
+	}
+
+
+def _row_flags(row) -> dict:
+	"""A row's ticks, filled from its stage when it has none (older maps)."""
+	flags = {k: int(_flag(row, k)) for k in FLAG_FIELDS}
+	if not any(flags.values()):
+		flags = flags_from_stage(row.get("stage") if hasattr(row, "get") else None)
+	return flags
+
+
+def state_color(style: str | None, row=None) -> str:
+	if style and style in STATE_STYLE_COLORS:
+		return STATE_STYLE_COLORS[style]
+	if row is None:
+		return "gray"
+	flags = _row_flags(row)
+	if flags["is_cancelled"]:
+		return "light-gray"
+	if flags["is_closed"]:
+		return "green"
+	if flags["is_rework"]:
+		return "orange"
+	if _flag(row, "open_review") or _flag(row, "checks_must_pass"):
+		return "purple"
+	if _flag(row, "start_timer"):
+		return "blue"
+	return "gray"
+
+
+# ERPNext's own Task statuses, used when no Task workflow is active
+NO_WORKFLOW_STATES = (
+	{"name": "Open", "color": "gray", "is_start": True},
+	{"name": "Working", "color": "blue", "start_timer": True},
+	{"name": "Changes needed", "color": "orange", "is_rework": True},
+	{"name": "Pending Review", "color": "purple", "open_review": True, "review_level": 1, "final_level": True},
+	{"name": "Completed", "color": "green", "is_closed": True},
+	{"name": "Cancelled", "color": "light-gray", "is_cancelled": True},
+)
+_META_KEYS = (
+	"is_start",
+	"is_closed",
+	"is_cancelled",
+	"is_rework",
+	"open_review",
+	"final_level",
+	"checks_must_pass",
+	"start_timer",
+	"notify_manager",
+)
+
+
+def states_meta(company: str | None = None, workflow: str | None = None) -> list[dict]:
+	"""The states of the active (or given) Task workflow in workflow order, with their ERPNext
+	colours, what they mean to Anant and the roles that act in them. With no workflow, ERPNext's
+	own Task statuses."""
+	workflow = workflow or active_workflow()
+	if not workflow or (workflow == active_workflow() and not state_field()):
+		out = []
+		for s in NO_WORKFLOW_STATES:
+			d = {k: bool(s.get(k)) for k in _META_KEYS}
+			d.update(name=s["name"], color=s["color"], style="", review_level=cint(s.get("review_level")), roles=[])
+			out.append(d)
+		return out
+	cache = getattr(frappe.local, "anant_states_meta", None)
+	if cache is None:
+		cache = frappe.local.anant_states_meta = {}
+	key = (workflow, company)
+	if key in cache:
+		return [dict(x) for x in cache[key]]
+	wf = frappe.get_cached_doc("Workflow", workflow)
+	wf_map = get_map(company, workflow) or _any_map(workflow, company)
+	rows = {r.workflow_state: r for r in wf_map.states} if wf_map else {r["workflow_state"]: frappe._dict(r) for r in suggested_rows(workflow)}
+	names = [s.state for s in wf.states]
+	styles = dict(
+		frappe.get_all("Workflow State", filters={"name": ["in", names or [""]]}, fields=["name", "style"], as_list=True)
+	)
+	cancelled = {n for n, r in rows.items() if _row_flags(r)["is_cancelled"]}
+	out = []
+	for idx, s in enumerate(wf.states):
+		row = rows.get(s.state) or frappe._dict(workflow_state=s.state)
+		flags = _row_flags(row)
+		roles = sorted({t.allowed for t in wf.transitions if t.state == s.state and t.next_state not in cancelled})
+		out.append(
+			{
+				"name": s.state,
+				"color": state_color(styles.get(s.state), row),
+				"style": styles.get(s.state) or "",
+				"is_start": idx == 0,
+				"is_closed": bool(flags["is_closed"]),
+				"is_cancelled": bool(flags["is_cancelled"]),
+				"is_rework": bool(flags["is_rework"]),
+				"open_review": _flag(row, "open_review"),
+				"review_level": cint(row.get("review_level")),
+				"final_level": _flag(row, "final_level"),
+				"checks_must_pass": _flag(row, "checks_must_pass"),
+				"start_timer": _flag(row, "start_timer"),
+				"notify_manager": _flag(row, "notify_manager"),
+				"roles": roles,
+			}
+		)
+	cache[key] = out
+	return [dict(x) for x in out]
+
+
+def _any_map(workflow: str, company: str | None = None):
+	"""Any saved map of a workflow (Draft too), for showing a workflow that is not in use."""
+	for comp in ([company] if company else []) + [None]:
+		name = frappe.db.get_value("Anant Workflow Map", {"workflow": workflow, "company": comp or ["is", "not set"]}, "name")
+		if name:
+			return frappe.get_cached_doc("Anant Workflow Map", name)
+	return None
+
+
+def clear_meta_cache():
+	frappe.local.anant_states_meta = None
+
+
+def task_display_state(task, meta=None) -> str:
+	"""The task's state as people see it: the workflow state, or ERPNext's Task status."""
+	field = state_field()
+	if field:
+		state = task.get(field) or task.get("workflow_state")
+		if state:
+			return state
+	if task.get("anant_stage") == STAGE_CHANGES and task.get("status") in ("Working", "Open", "Overdue", None):
+		return "Changes needed"
+	status = task.get("status") or "Open"
+	return "Working" if status == "Overdue" else status
+
+
+def _names(company, workflow, test) -> set[str]:
+	return {m["name"] for m in states_meta(company, workflow) if test(m)}
+
+
+def closed_state_names(company=None, workflow=None) -> set[str]:
+	return _names(company, workflow, lambda m: m["is_closed"] or m["is_cancelled"])
+
+
+def done_state_names(company=None, workflow=None) -> set[str]:
+	return _names(company, workflow, lambda m: m["is_closed"] and not m["is_cancelled"])
+
+
+def cancelled_state_names(company=None, workflow=None) -> set[str]:
+	return _names(company, workflow, lambda m: m["is_cancelled"])
+
+
+def rework_state_names(company=None, workflow=None) -> set[str]:
+	return _names(company, workflow, lambda m: m["is_rework"])
+
+
+def review_state_names(company=None, workflow=None) -> set[str]:
+	return _names(company, workflow, lambda m: m["open_review"])
+
+
+def is_closed_state(row) -> bool:
+	return bool(row) and bool(_row_flags(row)["is_closed"] or _row_flags(row)["is_cancelled"])
+
+
+def is_cancelled_state(row) -> bool:
+	return bool(row) and bool(_row_flags(row)["is_cancelled"])
+
+
+def is_rework_state(row) -> bool:
+	return bool(row) and bool(_row_flags(row)["is_rework"])
+
+
 # ---------------------------------------------------------------- building a map
 
 _PATTERNS = [
@@ -227,32 +434,49 @@ def task_workflows() -> list[dict]:
 	)
 
 
+_CANCEL_RE = re.compile(r"cancel|abandon|drop|void")
+_CLOSED_RE = re.compile(r"done|complete|approved|closed|finish|accept")
+_REWORK_RE = re.compile(r"change|amend|rework|reject|return|sent back|revis|fix")
+_CHECK_RE = re.compile(r"check|inspect|qc|safety")
+_REVIEW_RE = re.compile(r"review|submit|pending|await|approval|verif")
+_WORK_RE = re.compile(r"progress|working|start|ongoing|active|doing")
+
+
 def suggested_rows(workflow: str) -> list[dict]:
+	"""What each state of a workflow probably means, read from ERPNext's own workflow: the state's
+	document status and the Task status it sets, then its name."""
 	wf = frappe.get_doc("Workflow", workflow)
 	rows = []
 	for s in wf.states:
-		stage = suggest_stage(s.state, s.doc_status)
-		is_check = bool(re.search(r"check|inspect|qc|safety", s.state.lower())) and stage == STAGE_IN_REVIEW
-		rows.append(
-			{
-				"workflow_state": s.state,
-				"stage": stage,
-				"start_timer": 1 if stage == STAGE_IN_PROGRESS else 0,
-				"open_review": 1 if stage == STAGE_IN_REVIEW and not is_check else 0,
-				"checks_must_pass": 1 if is_check else 0,
-				"notify_manager": 1 if stage in (STAGE_IN_REVIEW, STAGE_DONE) else 0,
-			}
-		)
-	# a "done" state with a step on to another done state (Approved -> Completed) is a hop before
-	# the end: as Done it would hide that last step, so suggest In progress (gated by the review
-	# before it, so the owner may close it)
-	stage_of = {r["workflow_state"]: r["stage"] for r in rows}
+		name = (s.state or "").lower()
+		value = s.update_value if s.update_field == "status" else None
+		cancelled = str(s.doc_status) == "2" or value == "Cancelled" or bool(_CANCEL_RE.search(name))
+		closed = not cancelled and (value == "Completed" or bool(_CLOSED_RE.search(name)))
+		rows.append({"workflow_state": s.state, "is_cancelled": int(cancelled), "is_closed": int(closed), "_value": value})
+	# a closed-looking state with a step on to another closed state (Approved -> Completed) is a
+	# hop before the end: as closed it would hide that last step
+	closed_states = {r["workflow_state"] for r in rows if r["is_closed"]}
 	for r in rows:
-		if r["stage"] == STAGE_DONE and any(
-			t.state == r["workflow_state"] and t.next_state != t.state and stage_of.get(t.next_state) == STAGE_DONE
+		if r["is_closed"] and any(
+			t.state == r["workflow_state"] and t.next_state != t.state and t.next_state in closed_states
 			for t in wf.transitions
 		):
-			r.update(stage=STAGE_IN_PROGRESS, start_timer=0, notify_manager=1)
+			r["is_closed"], r["_hop"] = 0, True
+	for i, r in enumerate(rows):
+		name = r["workflow_state"].lower()
+		value = r.pop("_value")
+		hop = r.pop("_hop", False)
+		plain = not (r["is_closed"] or r["is_cancelled"])
+		r["is_rework"] = int(plain and not hop and bool(_REWORK_RE.search(name)))
+		plain = plain and not r["is_rework"] and not hop
+		r["checks_must_pass"] = int(plain and bool(_CHECK_RE.search(name)))
+		plain = plain and not r["checks_must_pass"]
+		r["open_review"] = int(plain and (value == "Pending Review" or bool(_REVIEW_RE.search(name))))
+		plain = plain and not r["open_review"]
+		r["start_timer"] = int(plain and i > 0 and (value == "Working" or bool(_WORK_RE.search(name))))
+		r["notify_manager"] = int(bool(r["open_review"] or r["is_closed"] or hop))
+		r["level_label"] = ""
+		r["stage"] = derive_stage(r, is_start=i == 0)
 	return rows
 
 
@@ -272,7 +496,7 @@ def gated_states(wf, wf_map) -> set[str]:
 	gated = {s for s, r in rows.items() if r.open_review or r.checks_must_pass}
 	if not gated:
 		return set()
-	passed = {s for s, r in rows.items() if r.stage == STAGE_DONE}
+	passed = {s for s, r in rows.items() if _row_flags(r)["is_closed"]}
 	start = wf.states[0].state if wf.states else None
 	incoming: dict[str, set] = {}
 	for t in wf.transitions:
@@ -281,7 +505,8 @@ def gated_states(wf, wf_map) -> set[str]:
 	while changed:
 		changed = False
 		for state, row in rows.items():
-			if state in gated or state == start or row.stage in (STAGE_CHANGES, STAGE_DONE, STAGE_CANCELLED):
+			flags = _row_flags(row)
+			if state in gated or state == start or any(flags.values()) or row.stage in (STAGE_CHANGES, STAGE_DONE, STAGE_CANCELLED):
 				continue
 			sources = incoming.get(state, set())
 			if sources and sources <= gated | passed:
@@ -290,56 +515,105 @@ def gated_states(wf, wf_map) -> set[str]:
 	return gated
 
 
-def check_map_warnings(wf_map) -> list[str]:
-	"""Things that do not stop a map from working but often surprise people, in plain words."""
-	warnings = []
+def check_map_fatal(wf_map) -> list[str]:
+	"""Problems that stop a map from being used, because saving tasks would fail."""
+	wf = frappe.get_doc("Workflow", wf_map.workflow)
+	if wf.document_type != "Task":
+		return [_("Workflow {0} is not for Tasks.").format(wf.name)]
+	problems = []
+	mapped = {r.workflow_state: r for r in wf_map.states}
+	for s in wf.states:
+		if s.state not in mapped:
+			problems.append(_("State '{0}' is not set up in Anant yet.").format(s.state))
+	for state in mapped:
+		if state not in {s.state for s in wf.states}:
+			problems.append(_("State '{0}' is no longer in the workflow.").format(state))
+	problems.extend(broken_conditions(wf))
+	return problems
+
+
+def check_map_flaws(wf_map) -> list[str]:
+	"""Advice about the workflow, in plain words. These never stop a workflow from being used."""
+	flaws = []
 	if not wf_map or not wf_map.get("workflow"):
-		return warnings
+		return flaws
 	wf = frappe.get_cached_doc("Workflow", wf_map.workflow)
-	stage_of = {r.workflow_state: r.stage for r in wf_map.states}
+	rows = {r.workflow_state: r for r in wf_map.states}
+	flags = {s: _row_flags(r) for s, r in rows.items()}
+	done_states = {s for s, f in flags.items() if f["is_closed"] and not f["is_cancelled"]}
+	ended = {s for s, f in flags.items() if f["is_closed"] or f["is_cancelled"]}
+	if not done_states:
+		flaws.append(_("No state is ticked as Closed (done), so tasks could never finish."))
+	exits = {t.state for t in wf.transitions}
+	for s in wf.states:
+		if s.state not in ended and s.state not in exits:
+			flaws.append(_("'{0}' has no step out of it, so tasks there would be stuck.").format(s.state))
+	start = wf.states[0].state if wf.states else None
+	reached = {start} if start else set()
+	queue = [start] if start else []
+	while queue:
+		cur = queue.pop(0)
+		for t in wf.transitions:
+			if t.state == cur and t.next_state not in reached:
+				reached.add(t.next_state)
+				queue.append(t.next_state)
+	for s in wf.states:
+		if s.state not in reached:
+			flaws.append(_("No step leads to '{0}', so tasks can never get there.").format(s.state))
 	for t in wf.transitions:
-		if stage_of.get(t.state) in (STAGE_NOT_STARTED, STAGE_IN_PROGRESS, STAGE_CHANGES) and not cint(
-			t.allow_self_approval
-		):
-			warnings.append(
+		r = rows.get(t.state)
+		if r is None or r.open_review or t.state in ended:
+			continue
+		if not cint(t.allow_self_approval):
+			flaws.append(
 				_(
 					"Step '{0}' from '{1}' does not allow self approval, so people cannot take it on tasks "
 					"they created themselves. Tick 'Allow Self Approval' on it in the workflow if they should."
 				).format(t.action, t.state)
 			)
-	return warnings
-
-
-def check_map(wf_map) -> list[str]:
-	"""Problems with a map, in plain words. An empty list means it can be used."""
-	problems = []
-	wf = frappe.get_doc("Workflow", wf_map.workflow)
-	if wf.document_type != "Task":
-		return [_("Workflow {0} is not for Tasks.").format(wf.name)]
-	mapped = {r.workflow_state: r for r in wf_map.states}
-	for s in wf.states:
-		if s.state not in mapped:
-			problems.append(_("State '{0}' has no Anant stage.").format(s.state))
-	for state in mapped:
-		if state not in {s.state for s in wf.states}:
-			problems.append(_("State '{0}' is no longer in the workflow.").format(state))
-	for r in wf_map.states:
-		if r.stage not in STAGES:
-			problems.append(_("State '{0}' has an unknown stage.").format(r.workflow_state))
-	done_states = {r.workflow_state for r in wf_map.states if r.stage == STAGE_DONE}
-	if not done_states:
-		problems.append(_("No state is mapped to Done, so tasks could never finish."))
 	gated = gated_states(wf, wf_map)
 	if gated:
 		for t in wf.transitions:
 			if t.next_state in done_states and t.state not in gated | done_states:
-				problems.append(
-					_("'{0}' can go straight to '{1}' without passing a review or check.").format(
-						t.state, t.next_state
-					)
+				flaws.append(
+					_("'{0}' can go straight to '{1}' without passing a review or check.").format(t.state, t.next_state)
 				)
-	problems.extend(broken_conditions(wf))
-	return problems
+	review_roles = set()
+	for r in wf_map.states:
+		if r.open_review:
+			review_roles |= {t.allowed for t in wf.transitions if t.state == r.workflow_state and t.next_state not in ended - done_states}
+	for role in sorted(review_roles):
+		if role in ("All", "Administrator", "System Manager"):
+			continue
+		holders = frappe.get_all("Has Role", filters={"role": role, "parenttype": "User"}, pluck="parent", distinct=True)
+		if not frappe.db.count("User", {"name": ["in", holders or [""]], "enabled": 1, "user_type": "System User"}):
+			flaws.append(_("Nobody has the role '{0}' yet, so nobody can act at its review step.").format(role))
+	edit_roles = {s.state: s.allow_edit for s in wf.states}
+	no_edit: dict[str, list[str]] = {}  # one line per role, listing its steps
+	for t in wf.transitions:
+		if edit_roles.get(t.state) and t.allowed != edit_roles[t.state] and t.allowed not in ("All",):
+			step = f"'{t.action}' from '{t.state}'"
+			if step not in no_edit.setdefault(t.allowed, []):
+				no_edit[t.allowed].append(step)
+	for role, steps in no_edit.items():
+		flaws.append(
+			_(
+				"People with the role '{0}' cannot edit tasks in ERPNext where they take these steps, so they "
+				"should take them from Anant's screens (Review Queue or the task drawer): {1}."
+			).format(role, ", ".join(steps))
+		)
+	seen = set()
+	return [f for f in flaws if not (f in seen or seen.add(f))]
+
+
+def check_map(wf_map) -> list[str]:
+	"""Problems that stop a map from being used (see check_map_fatal). Kept for older callers."""
+	return check_map_fatal(wf_map)
+
+
+def check_map_warnings(wf_map) -> list[str]:
+	"""Advice about the workflow (see check_map_flaws). Kept for older callers."""
+	return check_map_flaws(wf_map)
 
 
 # ---------------------------------------------------------------- broken transition conditions
@@ -367,9 +641,19 @@ def condition_problem(condition: str | None) -> str | None:
 			field not in standard
 			and not meta.has_field(field)
 			and not hasattr(frappe.model.document.Document, field)
+			and not hasattr(_task_class(), field)
 		):
 			return _("it reads the Task field '{0}', which is not on this site").format(field)
 	return None
+
+
+def _task_class():
+	try:
+		from frappe.model.base_document import get_controller
+
+		return get_controller("Task")
+	except Exception:
+		return frappe.model.document.Document
 
 
 def broken_conditions(wf) -> list[str]:
@@ -536,14 +820,61 @@ def repair_v1_copy() -> str | None:
 	return new
 
 
+def normalise_rows(workflow: str, rows: list[dict]) -> list[dict]:
+	"""Fill in each row's ticks and stage. Rows with ticks keep them and their stage is worked out
+	from them; rows with only a stage (older callers and maps) get the ticks from the stage."""
+	wf = frappe.get_cached_doc("Workflow", workflow)
+	start = wf.states[0].state if wf.states else None
+	out = []
+	for r in rows:
+		r = dict(r)
+		if any(cint(r.get(k)) for k in FLAG_FIELDS):
+			for k in FLAG_FIELDS:
+				r[k] = cint(r.get(k))
+			r["stage"] = derive_stage(r, is_start=r.get("workflow_state") == start)
+		elif r.get("stage") in STAGES:
+			r.update(flags_from_stage(r["stage"]))
+		else:
+			for k in FLAG_FIELDS:
+				r[k] = 0
+			r["stage"] = derive_stage(r, is_start=r.get("workflow_state") == start)
+		out.append(r)
+	return out
+
+
+MAP_ROW_FIELDS = (
+	"workflow_state",
+	"stage",
+	"start_timer",
+	"is_closed",
+	"is_cancelled",
+	"is_rework",
+	"open_review",
+	"review_level",
+	"level_label",
+	"final_level",
+	"checks_must_pass",
+	"freeze_points",
+	"notify_manager",
+)
+
+
+def map_problems_text(fatal: list[str], flaws: list[str]) -> str:
+	return "\n".join(list(fatal) + [_("Advice: {0}").format(f) for f in flaws])
+
+
 def save_map(
 	workflow: str,
 	rows: list[dict],
 	company: str | None = None,
 	activate: bool = False,
 	changes_actions: str | None = None,
+	flaw_check_enabled: int | None = None,
+	grant_decide_duty_on_final: int | None = None,
 ):
-	"""Create or update the map for (workflow, company). Returns (map, problems)."""
+	"""Create or update the map for (workflow, company). Returns (map, problems), where problems
+	are the ones that stop the map from being used. Advice from the flaw check is kept on the map
+	(wf_map.flags.flaws) and never stops it."""
 	name = frappe.db.get_value(
 		"Anant Workflow Map", {"workflow": workflow, "company": company or ["is", "not set"]}, "name"
 	)
@@ -553,32 +884,21 @@ def save_map(
 	if changes_actions is not None:
 		wf_map.changes_actions = changes_actions
 		frappe.local.anant_changes_actions = None
+	if flaw_check_enabled is not None:
+		wf_map.flaw_check_enabled = cint(flaw_check_enabled)
+	if grant_decide_duty_on_final is not None:
+		wf_map.grant_decide_duty_on_final = cint(grant_decide_duty_on_final)
 	wf_map.flags.all_companies = not company
 	wf_map.set("states", [])
 	from anant.services import levels
 
-	rows = levels.detect(workflow, [dict(r) for r in rows])
+	rows = levels.detect(workflow, normalise_rows(workflow, rows))
 	for r in rows:
-		wf_map.append(
-			"states",
-			{
-				k: r.get(k)
-				for k in (
-					"workflow_state",
-					"stage",
-					"start_timer",
-					"open_review",
-					"review_level",
-					"level_label",
-					"final_level",
-					"checks_must_pass",
-					"freeze_points",
-					"notify_manager",
-				)
-			},
-		)
-	problems = check_map(wf_map)
-	wf_map.problems = "\n".join(problems)
+		wf_map.append("states", {k: r.get(k) for k in MAP_ROW_FIELDS})
+	problems = check_map_fatal(wf_map)
+	flaws = check_map_flaws(wf_map) if cint(wf_map.flaw_check_enabled) else []
+	wf_map.problems = map_problems_text(problems, flaws)
+	wf_map.flags.checked = (problems, flaws)  # validate need not check again
 	wf_map.fingerprint = fingerprint(workflow)
 	wf_map.last_checked = now_datetime()
 	if activate and not problems:
@@ -590,8 +910,11 @@ def save_map(
 		# saved again with nothing wrong: back in use if its workflow is the live one
 		wf_map.status = "Active" if frappe.db.get_value("Workflow", workflow, "is_active") else "Draft"
 	wf_map.save(ignore_permissions=True)
+	wf_map.flags.flaws = flaws
+	clear_meta_cache()
 	if activate and not problems:
 		set_workflow_active(workflow)
+		sync_kanban_board(workflow)
 	if wf_map.status == "Active":
 		from anant.services import levels as review_levels
 
@@ -930,3 +1253,200 @@ def apply_to_stage(task, stage: str, required: bool = True) -> bool:
 			)
 		)
 	return False
+
+
+# ---------------------------------------------------------------- switching between workflows
+
+OPEN_TASK_FILTERS = {"status": ["not in", ["Completed", "Cancelled"]], "is_template": 0}
+
+
+def _task_workflow(workflow: str):
+	if not frappe.db.exists("Workflow", workflow):
+		frappe.throw(_("Workflow {0} was not found.").format(workflow))
+	wf = frappe.get_doc("Workflow", workflow)
+	if wf.document_type != "Task":
+		frappe.throw(_("Workflow {0} is not for Tasks.").format(workflow))
+	return wf
+
+
+def _map_for_switch(workflow: str, company: str | None = None):
+	"""The saved map of a workflow, or one made from the suggestions (not saved)."""
+	name = frappe.db.get_value("Anant Workflow Map", {"workflow": workflow, "company": company or ["is", "not set"]}, "name")
+	if name:
+		return frappe.get_doc("Anant Workflow Map", name)
+	from anant.services import levels
+
+	wf_map = frappe.new_doc("Anant Workflow Map")
+	wf_map.workflow = workflow
+	wf_map.company = company
+	for r in levels.detect(workflow, suggested_rows(workflow)):
+		wf_map.append("states", {k: r.get(k) for k in MAP_ROW_FIELDS})
+	return wf_map
+
+
+def _current_states(field: str | None) -> dict[str, int]:
+	"""Open tasks counted by the value of `field` ("" for none)."""
+	if not field or not frappe.db.has_column("Task", field):
+		return {"": frappe.db.count("Task", OPEN_TASK_FILTERS)}
+	rows = frappe.get_all("Task", filters=OPEN_TASK_FILTERS, fields=[f"{field} as state", {"COUNT": "*", "as": "n"}], group_by=field)
+	return {(r.state or ""): r.n for r in rows}
+
+
+def switch_preview(workflow: str, company: str | None = None) -> dict:
+	"""What enabling `workflow` would do: open tasks in states the workflow does not have, open
+	tasks with no state yet, and the problems and advice for its map."""
+	wf = _task_workflow(workflow)
+	target_states = [s.state for s in wf.states]
+	new_field = wf.workflow_state_field or "workflow_state"
+	current = active_workflow()
+	old_field = state_field() if current else None
+	counts = _current_states(new_field if old_field is None else old_field)
+	conflicts = [
+		{"state": st, "count": n} for st, n in sorted(counts.items()) if st and st not in target_states
+	]
+	empty_count = counts.get("", 0)
+	if old_field and old_field != new_field:
+		empty_count = _current_states(new_field).get("", 0)
+	wf_map = _map_for_switch(workflow, company)
+	fatal = check_map_fatal(wf_map)
+	flaws = check_map_flaws(wf_map) if cint(wf_map.flaw_check_enabled) else []
+	return {
+		"workflow": workflow,
+		"current_workflow": current,
+		"target_states": target_states,
+		"default_state": target_states[0] if target_states else None,
+		"conflicts": conflicts,
+		"empty_count": empty_count,
+		"fatal": fatal,
+		"flaws": flaws,
+	}
+
+
+def enable_workflow(
+	workflow: str, state_mapping: dict | None = None, company: str | None = None, skip_flaw_check: bool = False
+) -> dict:
+	"""Switch Anant (and ERPNext) to `workflow`. Open tasks in states the workflow does not have
+	move to the states given in `state_mapping`; open tasks with no state get its first state."""
+	from anant.services import activity, levels
+
+	wf = _task_workflow(workflow)
+	target_states = [s.state for s in wf.states]
+	state_mapping = {k: v for k, v in (state_mapping or {}).items() if k and v}
+	for new_st in state_mapping.values():
+		if new_st not in target_states:
+			frappe.throw(_("'{0}' is not a state of {1}.").format(new_st, workflow))
+	preview = switch_preview(workflow, company)
+	if preview["fatal"]:
+		frappe.throw(
+			_("{0} cannot be used yet:<br>{1}").format(workflow, "<br>".join(frappe.utils.escape_html(p) for p in preview["fatal"])),
+			frappe.ValidationError,
+		)
+	missing = [c["state"] for c in preview["conflicts"] if c["state"] not in state_mapping]
+	if missing:
+		frappe.throw(
+			_("Choose where the open tasks in these states should go: {0}").format(", ".join(missing)),
+			frappe.ValidationError,
+		)
+	old_field = state_field() if active_workflow() else None
+	wf_map = _map_for_switch(workflow, company)
+	rows = [r.as_dict() for r in wf_map.states]
+	wf_map, problems = save_map(workflow, rows, company, activate=True)
+	if problems:
+		frappe.throw("<br>".join(frappe.utils.escape_html(p) for p in problems), frappe.ValidationError)
+	frappe.clear_cache(doctype="Task")
+	clear_meta_cache()
+	new_field = state_field() or wf.workflow_state_field or "workflow_state"
+	flaws = [] if (skip_flaw_check or not cint(wf_map.flaw_check_enabled)) else (wf_map.flags.get("flaws") or [])
+	stage_of = {r.workflow_state: r.stage for r in wf_map.states}
+	migrated = 0
+
+	def move(names, new_st):
+		values = {new_field: new_st, **state_update_values(new_st)}
+		values["anant_stage"] = stage_of.get(new_st) or STAGE_IN_PROGRESS
+		for name in names:
+			frappe.db.set_value("Task", name, values, update_modified=False)
+		return len(names)
+
+	read_field = old_field or new_field
+	for old_st, new_st in state_mapping.items():
+		if old_st in target_states and read_field == new_field:
+			continue
+		names = frappe.get_all("Task", filters={**OPEN_TASK_FILTERS, read_field: old_st}, pluck="name")
+		if names:
+			migrated += move(names, new_st)
+			activity.log(
+				None,
+				"Setup",
+				_("{0} open tasks moved from '{1}' to '{2}' when {3} was switched on.").format(len(names), old_st, new_st, workflow),
+			)
+	if target_states:
+		empty = frappe.get_all("Task", filters={**OPEN_TASK_FILTERS, new_field: ["is", "not set"]}, pluck="name")
+		if empty:
+			migrated += move(empty, target_states[0])
+			activity.log(
+				None,
+				"Setup",
+				_("{0} open tasks with no workflow state were put in '{1}'.").format(len(empty), target_states[0]),
+			)
+	duties_added = wf_map.flags.get("duties_added") or levels.ensure_review_duty(wf_map)
+	sync_kanban_board(workflow)
+	from anant.services import backfill
+
+	backfill.enqueue(force=True)
+	return {
+		"workflow": workflow,
+		"status": wf_map.status,
+		"duties_added": duties_added,
+		"flaws": flaws,
+		"migrated": migrated,
+	}
+
+
+KANBAN_BOARD = "Anant Stages"
+_KANBAN_COLORS = {
+	"blue": "Blue",
+	"purple": "Purple",
+	"green": "Green",
+	"orange": "Orange",
+	"red": "Red",
+	"yellow": "Yellow",
+	"cyan": "Cyan",
+	"pink": "Pink",
+}
+
+
+def sync_kanban_board(workflow: str | None = None):
+	"""Point the "Anant Stages" Kanban board at the workflow's own states (or ERPNext's Task status
+	when no workflow is in use), with the states' colours. Cancelled states are archived. Written
+	straight to the database: the board ships with the app, so Frappe only lets migrate save it."""
+	if not frappe.db.exists("Kanban Board", KANBAN_BOARD):
+		return
+	workflow = workflow or active_workflow()
+	if workflow:
+		field = frappe.db.get_value("Workflow", workflow, "workflow_state_field") or "workflow_state"
+		meta = states_meta(None, workflow)
+	else:
+		field = "status"
+		meta = [m for m in states_meta(None, None) if m["name"] != "Changes needed"]
+	board = frappe.get_doc("Kanban Board", KANBAN_BOARD)
+	old = {c.column_name: c for c in board.columns}
+	if board.field_name == field and [c.column_name for c in board.columns] == [m["name"] for m in meta]:
+		return
+	frappe.db.delete("Kanban Board Column", {"parent": KANBAN_BOARD, "parenttype": "Kanban Board"})
+	for idx, m in enumerate(meta, start=1):
+		col = frappe.get_doc(
+			{
+				"doctype": "Kanban Board Column",
+				"parent": KANBAN_BOARD,
+				"parenttype": "Kanban Board",
+				"parentfield": "columns",
+				"idx": idx,
+				"column_name": m["name"],
+				"status": "Archived" if m["is_cancelled"] else "Active",
+				"indicator": _KANBAN_COLORS.get(m["color"], "Gray"),
+				"order": old[m["name"]].order if m["name"] in old else None,
+			}
+		)
+		col.db_insert()
+	frappe.db.set_value("Kanban Board", KANBAN_BOARD, {"field_name": field, "modified": now_datetime()})
+	frappe.clear_document_cache("Kanban Board", KANBAN_BOARD)

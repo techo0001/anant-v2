@@ -5,6 +5,7 @@ Every method checks access before it does anything and accepts only the HTTP met
 
 import frappe
 from frappe import _
+from frappe.utils import getdate, today
 
 from anant.constants import (
 	CHECK_DOCTYPES,
@@ -60,7 +61,7 @@ def panel(task: str):
 	for st in frappe.get_all(
 		"Anant Review Step",
 		filters={"parenttype": "Anant Review Round", "parent": ["in", [r.name for r in rounds] or [""]]},
-		fields=["parent", "level", "level_label", "action", "outcome", "by_user", "acting_for", "on", "notes"],
+		fields=["parent", "level", "level_label", "workflow_state", "role", "action", "outcome", "by_user", "acting_for", "on", "notes"],
 		order_by="idx asc",
 	):
 		steps_by_round.setdefault(st.parent, []).append(st)
@@ -170,6 +171,8 @@ def panel(task: str):
 		"can_manage_checks": manage,
 		"stage": doc.anant_stage,
 		"workflow_state": workflows.task_state(doc),
+		"display_state": workflows.task_display_state(doc),
+		"states": workflows.states_meta(doc.company),
 		"has_map": bool(wf_map),
 		"transitions": workflows.transitions_for(doc),
 		"team": team,
@@ -281,9 +284,11 @@ def review_queue():
 	from anant.services import levels
 	from anant.services.duties import require_duty
 
-	require_duty(DUTY_REVIEW, DUTY_DECIDE)
+	if not reviews._review_roles(frappe.session.user)[1]:
+		require_duty(DUTY_REVIEW, DUTY_DECIDE)
 	return {
 		"rounds": reviews.queue(),
+		"has_workflow": bool(workflows.state_field()),
 		"waiting_steps": levels.waiting_steps(),
 		"can_decide": has_duty(DUTY_DECIDE),
 		"can_recommend": has_duty(DUTY_REVIEW),
@@ -687,26 +692,43 @@ def bulk_add_check(tasks: str | list, template: str):
 
 
 @frappe.whitelist(methods=["POST"])
-def bulk_move(tasks: str | list, stage: str, notes: str | None = None):
-	"""Move each task to a stage with a step the signed-in user may take. Sending back needs the
-	reason for amendment, which is written to every task."""
-	from anant.constants import STAGE_CHANGES, STAGES
+def bulk_move(tasks: str | list, stage: str | None = None, notes: str | None = None, state: str | None = None):
+	"""Move each task to a workflow state (or, for older callers, an Anant stage) with a step the
+	signed-in user may take. Sending back needs the reason for amendment, which is written to
+	every task."""
+	from anant.constants import STAGE_CHANGES, STAGE_DONE, STAGES
 
-	if stage not in STAGES:
-		frappe.throw(_("Unknown stage {0}.").format(stage))
-	if stage == STAGE_CHANGES and not (notes or "").strip():
+	if state:
+		meta = next((m for m in workflows.states_meta() if m["name"] == state), None)
+		if not meta:
+			frappe.throw(_("Unknown state {0}.").format(state))
+		if not workflows.state_field():
+			# no workflow: the states are ERPNext's Task statuses, each with its Anant stage
+			stage = workflows.derive_stage(meta, is_start=meta["is_start"])
+		rework, closed = meta["is_rework"], meta["is_closed"]
+	else:
+		if stage not in STAGES:
+			frappe.throw(_("Unknown stage {0}.").format(stage))
+		rework, closed = stage == STAGE_CHANGES, stage == STAGE_DONE
+	if rework and not (notes or "").strip():
 		frappe.throw(_("Please enter the reason for amendment."))
-
-	from anant.constants import STAGE_DONE
 
 	def run(doc):
 		open_round = reviews.open_round(doc.name)
-		if open_round and stage in (STAGE_CHANGES, STAGE_DONE):
-			# a task under review moves through the manager's decision, so the round closes too
-			reviews.decide(open_round, "Sent back" if stage == STAGE_CHANGES else "Approved", notes)
+		if open_round and (rework or closed):
+			# a task under review moves through the decision, so the round closes too
+			reviews.decide(open_round, "Sent back" if rework else "Approved", notes)
 			return
-		if stage == STAGE_CHANGES:
+		if rework:
 			reviews.write_amendment_remarks(doc, notes)
+		if state and workflows.state_field():
+			step = next((t for t in workflows.transitions_for(doc) if t["next_state"] == state), None)
+			if not step:
+				frappe.throw(
+					_("The task workflow has no step from '{0}' to '{1}' that you can use.").format(workflows.task_state(doc), state)
+				)
+			workflows.run_step(doc.name, step["action"])
+			return
 		workflows.apply_to_stage(doc, stage)
 
 	return _bulk(tasks, run)
@@ -730,8 +752,10 @@ def set_delegation(to_user: str, from_date: str, to_date: str, reason: str | Non
 			"active": 1,
 		}
 	).insert(ignore_permissions=True)
-	from anant.services import activity
+	from anant.services import activity, levels
 
+	if getdate(from_date) <= getdate(today()) <= getdate(to_date):
+		levels.share_with_delegate(frappe.session.user, to_user, company)
 	activity.notify(
 		to_user,
 		_("{0} has asked you to act for them from {1} to {2}").format(full_name(frappe.session.user), from_date, to_date),

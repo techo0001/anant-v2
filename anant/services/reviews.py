@@ -161,11 +161,43 @@ def validate_stage_move(task, old_stage: str, new_stage: str, old_row):
 		and new_stage == STAGE_CHANGES
 	):
 		return  # a reviewer at an earlier level may send work back when the workflow lets them
-	from anant.services.duties import can_act_on
+	from anant.services.duties import acting_for_workflow_roles, can_act_on
 
+	not_on_own_task(task, "decide on")
+	new_state = workflows.task_state(task)
+	if old_row is not None and new_state and wf_map:
+		# with a workflow, its own roles say who may take the task out of review
+		wf = frappe.get_cached_doc("Workflow", wf_map.workflow)
+		roles = {t.allowed for t in wf.transitions if t.state == old_row.workflow_state and t.next_state == new_state}
+		me = frappe.session.user
+		allowed = (
+			me == "Administrator"
+			or bool(roles & set(frappe.get_roles(me)))
+			or bool(acting_for_workflow_roles(roles, task.get("company"), me))
+			or can_act_on(task, DUTY_DECIDE)
+		)
+		if not allowed:
+			frappe.throw(
+				_("Only {0} can take this task out of {1}.").format(", ".join(sorted(roles)) or _("the approver"), old_row.workflow_state),
+				frappe.PermissionError,
+			)
+		rnd_name = open_round(task.name)
+		if rnd_name and me != "Administrator" and cint(old_row.get("review_level")):
+			earlier = frappe.get_all(
+				"Anant Review Step",
+				filters={"parent": rnd_name, "by_user": me, "outcome": ["!=", "Skipped"], "level": ["!=", cint(old_row.review_level)]},
+				pluck="level_label",
+			)
+			if earlier:
+				frappe.throw(
+					_("You already acted on this round at {0}, so someone else has to act at {1}.").format(
+						earlier[-1], levels.label_of(old_row)
+					),
+					frappe.PermissionError,
+				)
+		return
 	if not can_act_on(task, DUTY_DECIDE):
 		frappe.throw(_("Only a project manager can decide on a submitted task."), frappe.PermissionError)
-	not_on_own_task(task, "decide on")
 
 
 def on_leave_review_state(task, new_stage: str):
@@ -244,7 +276,6 @@ def decide(round_name: str, decision: str, notes: str | None = None):
 
 
 def _decide(round_name: str, decision: str, notes: str | None = None):
-	require_duty(DUTY_DECIDE)
 	if decision not in ("Approved", "Sent back"):
 		frappe.throw(_("Pick Approve or Send back."))
 	rnd = _lock_round(round_name)
@@ -252,7 +283,6 @@ def _decide(round_name: str, decision: str, notes: str | None = None):
 		frappe.throw(_("This review round is already closed."))
 	task = frappe.get_doc("Task", rnd.task)
 	require_access(task)
-	not_on_own_task(task, "decide on")
 	from anant.services import levels
 
 	wf_map = workflows.get_map(task.get("company"))
@@ -262,8 +292,28 @@ def _decide(round_name: str, decision: str, notes: str | None = None):
 			_("This task is at {0}. The final decision comes after that level.").format(levels.label_of(row)),
 			title=_("Not at the final level yet"),
 		)
-	boss = check_delegation(task, DUTY_DECIDE)
 	me = frappe.session.user
+	# with a workflow, the roles on its steps out of this state decide who may approve (a Director
+	# or Client Approver needs no Anant duty); otherwise the decide duty does
+	roles = levels.roles_at(wf_map.workflow, row.workflow_state, wf_map) if (wf_map and row is not None) else []
+	own_role = me == "Administrator" or bool(set(frappe.get_roles(me)) & set(roles))
+	from anant.services.duties import acting_for_workflow_roles
+
+	role_boss = None if own_role or not roles else acting_for_workflow_roles(roles, task.get("company"), me)
+	if roles and (own_role or role_boss):
+		from anant.services.team import is_member
+
+		if role_boss and is_member(task, role_boss):
+			frappe.throw(
+				_("You are acting for {0}, who is one of this task's users, so you cannot act on it.").format(full_name(role_boss)),
+				frappe.PermissionError,
+			)
+		boss = role_boss
+		frappe.flags.anant_acting_for = boss
+	else:
+		require_duty(DUTY_DECIDE)
+		boss = check_delegation(task, DUTY_DECIDE)
+	not_on_own_task(task, "decide on")
 	if boss and rnd.reviewer == boss:
 		frappe.throw(
 			_("{0} recommended on this round, so you cannot decide it for them.").format(full_name(boss)),
@@ -354,12 +404,43 @@ def _apply(task, action):
 	return True
 
 
-def queue(user: str | None = None) -> list[dict]:
-	"""Open rounds the user can act on: not their own tasks, and projects they may see."""
+def _review_roles(user: str) -> tuple[set, set]:
+	"""Roles that act at a review level of any live map, and those the user holds (own or through
+	a delegation), for deciding fast whether the Review Queue has anything for them."""
 	from anant.services import levels
 
+	workflow = workflows.active_workflow()
+	if not workflow or not workflows.state_field():
+		return set(), set()
+	roles = set()
+	for name in frappe.get_all(
+		"Anant Workflow Map", filters={"workflow": workflow, "status": ["in", ["Active", "Needs review"]]}, pluck="name"
+	):
+		wf_map = frappe.get_cached_doc("Anant Workflow Map", name)
+		for row in levels.level_rows(wf_map):
+			roles |= set(levels.roles_at(workflow, row.workflow_state, wf_map))
+	import frappe.permissions as perms
+
+	from anant.services.duties import delegations_to
+
+	held = set(perms.get_roles(user))
+	for d in delegations_to(user):
+		held |= set(perms.get_roles(d.from_user))
+	return roles, held & roles
+
+
+def queue(user: str | None = None) -> list[dict]:
+	"""Open rounds for the Review Queue: the ones the user can act on now (needs_my_action), and
+	for people who decide, the ones waiting on someone else. Not their own tasks, and only
+	projects they may see."""
+	from anant.services import levels
+	from anant.services.duties import acting_for_workflow_roles, acting_roles
+
 	user = user or frappe.session.user
-	if user != "Administrator" and not (has_duty(DUTY_REVIEW, user) or has_duty(DUTY_DECIDE, user)):
+	can_review = user == "Administrator" or has_duty(DUTY_REVIEW, user)
+	can_decide = user == "Administrator" or has_duty(DUTY_DECIDE, user)
+	_level_roles, my_level_roles = _review_roles(user)
+	if not (can_review or can_decide or my_level_roles):
 		return []
 	rounds = frappe.get_all(
 		"Anant Review Round",
@@ -380,10 +461,11 @@ def queue(user: str | None = None) -> list[dict]:
 			"reviewer_notes",
 		],
 		order_by="submitted_on asc",
-		limit=200,
+		limit=500,
 	)
 	own_review = user == "Administrator" or has_duty(DUTY_REVIEW, user, own_only=True)
 	own_decide = user == "Administrator" or has_duty(DUTY_DECIDE, user, own_only=True)
+	my_roles = set(frappe.get_roles(user))
 	rounds = [r for r in rounds if user_can_access_project(user, r.project, r.company)]
 	# one query each for the teams, the earlier rounds and the round steps of every task listed
 	tasks = list({r.task for r in rounds}) or [""]
@@ -404,13 +486,12 @@ def queue(user: str | None = None) -> list[dict]:
 	for st in frappe.get_all(
 		"Anant Review Step",
 		filters={"parenttype": "Anant Review Round", "parent": ["in", [r.name for r in rounds] or [""]]},
-		fields=["parent", "level", "level_label", "action", "outcome", "by_user", "acting_for", "on", "notes"],
+		fields=["parent", "level", "level_label", "workflow_state", "role", "action", "outcome", "by_user", "acting_for", "on", "notes"],
 		order_by="idx asc",
 	):
 		steps_by_round.setdefault(st.parent, []).append(st)
 	maps = {}
-	from anant.services.duties import acting_roles
-
+	has_workflow = bool(workflows.state_field())
 	out = []
 	for r in rounds:
 		team = teams.get(r.task, set())
@@ -420,25 +501,42 @@ def queue(user: str | None = None) -> list[dict]:
 			maps[r.company] = workflows.get_map(r.company)
 		wf_map = maps[r.company]
 		task_doc = frappe.get_doc("Task", r.task)
+		row = levels.level_row(task_doc, wf_map) if wf_map else None
+		roles = levels.roles_at(wf_map.workflow, row.workflow_state, wf_map) if (wf_map and row) else []
+		holds_role = user == "Administrator" or bool(my_roles & set(roles))
+		# who the user covers for on this round (Out of office), if anyone
 		boss = None
-		if not (own_review or own_decide):
-			boss = acting_for(DUTY_DECIDE, r.company, user) or acting_for(DUTY_REVIEW, r.company, user)
-			if not boss or boss in team:
-				continue
-		elif not own_decide and (
-			not levels.is_multi(wf_map) or levels.is_final(levels.level_row(task_doc, wf_map), wf_map)
-		):
-			# a reviewer who covers for a project manager decides for them at the final level
+		if roles and not holds_role:
+			boss = acting_for_workflow_roles(roles, r.company, user)
+		if not boss and not own_decide and (not levels.is_multi(wf_map) or levels.is_final(row, wf_map)):
 			boss = acting_for(DUTY_DECIDE, r.company, user)
-			if boss in team:
-				boss = None
+		if not boss and not (own_review or own_decide or holds_role):
+			boss = acting_for(DUTY_REVIEW, r.company, user)
+		if boss and boss in team:
+			boss = None
+		steps = steps_by_round.get(r.name, [])
+		if has_workflow and wf_map:
+			with acting_roles(boss):  # a delegate sees the steps of the person they act for
+				actions = levels.actions_for(task_doc, wf_map, boss) if row is not None else []
+			acted_earlier = user != "Administrator" and any(
+				st.by_user == user and st.outcome != "Skipped" and row is not None and cint(st.level) != cint(row.review_level)
+				for st in steps
+			)
+			needs = bool(actions) and not acted_earlier
+		else:
+			actions = []
+			may_decide = own_decide or bool(boss and acting_for(DUTY_DECIDE, r.company, user) == boss)
+			may_recommend = own_review or bool(boss)
+			needs = may_decide or (may_recommend and r.status == "Waiting for review")
+		if not needs and not (can_decide and (own_decide or boss)):
+			continue
+		r.needs_my_action = 1 if needs else 0
 		r.acting_for = boss
 		r.acting_for_name = full_name(boss)
 		r.submitted_by_name = full_name(r.submitted_by)
 		r.reviewer_name = full_name(r.reviewer)
-		with acting_roles(boss):  # a delegate sees the steps of the person they act for
-			actions = levels.actions_for(task_doc, wf_map) if levels.is_multi(wf_map) else []
-		rnd = frappe._dict(name=r.name, task=r.task, steps=steps_by_round.get(r.name, []))
+		r.display_state = workflows.task_display_state(task_doc)
+		rnd = frappe._dict(name=r.name, task=r.task, steps=steps)
 		r.update(levels.round_view(rnd, task_doc, wf_map, actions))
 		r.earlier = [
 			{k: e[k] for k in ("round_no", "decision", "decision_notes", "reviewer_notes", "decided_on")}

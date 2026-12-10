@@ -15,7 +15,7 @@ anant.ui.register("anant-setup", __("Anant Setup"), (page) => {
 	const render = () =>
 		anant.ui.load(page, "setup.state", {}, (s) => {
 			const banner = s.needs_review.length
-				? `<div class="anant-banner" role="status">${__("The workflow {0} was changed in ERPNext. Check its stage map.", [
+				? `<div class="anant-banner" role="status">${__("The workflow {0} was changed in ERPNext. Check its settings.", [
 						s.needs_review.map((m) => `<strong>${anant.esc(m.workflow)}</strong>`).join(", ")])}</div>`
 				: "";
 			const setup_note = s.setup_complete ? "" : `<div class="anant-banner">${__("Setup is not finished yet.")}
@@ -43,74 +43,132 @@ anant.ui.register("anant-setup", __("Anant Setup"), (page) => {
 		});
 
 	const workflows = ($p, s) => {
+		const badge = (w) => {
+			if (w.is_active) return `<span class="indicator-pill green">${__("Enabled")}</span>`;
+			if (w.loaded) return `<span class="indicator-pill blue">${__("Loaded")}</span>`;
+			return `<span class="indicator-pill gray">${__("Not loaded")}</span>`;
+		};
+		// the workflow's own states, in order, with the ERPNext roles that act in each
+		const strip = (w) => `<div class="anant-state-strip">${(w.states || [])
+			.map((st) => `<span class="indicator-pill ${anant.esc(st.color || "gray")}" title="${anant.esc((st.roles || []).join(", "))}">${anant.esc(st.name)}</span>${
+				(st.roles || []).length && !st.is_closed && !st.is_cancelled ? `<span class="text-muted small">${anant.esc(st.roles.join(", "))}</span>` : ""}`)
+			.join(`<span class="text-muted">→</span>`)}</div>`;
 		const rows = s.workflows
 			.map((w) => {
 				const m = w.maps[0];
 				return `<div class="anant-item"><div class="anant-item-main">
-					<div class="anant-item-title">${anant.esc(w.name)} ${w.is_active ? `<span class="indicator-pill green">${__("In use")}</span>` : ""}
-					${m ? `<span class="indicator-pill ${m.status === "Active" ? "blue" : m.status === "Needs review" ? "orange" : "gray"}">${__("Map")}: ${__(m.status)}</span>` : ""}</div>
+					<div class="anant-item-title">${anant.esc(w.name)} ${badge(w)}
+					${m && m.status === "Needs review" ? `<span class="indicator-pill orange">${__("Changed in ERPNext")}</span>` : ""}
+					${w.flaw_count ? `<span class="indicator-pill orange">${__("{0} advice", [w.flaw_count])}</span>` : ""}</div>
 					<div class="anant-item-meta">${w.name.startsWith("Anant ") ? __("Ready-made template") : __("Built in ERPNext")}</div>
+					${strip(w)}
 					${w.broken.length ? `<div class="text-danger small">${__("{0} step(s) cannot run on this site, so saving tasks can fail.", [w.broken.length])}
 						<details><summary>${__("Details")}</summary><ul>${w.broken.map((b) => `<li>${anant.esc(b)}</li>`).join("")}</ul></details></div>` : ""}</div>
 					<div class="anant-item-actions">${w.broken.length ? `<button class="btn btn-xs btn-primary" data-copy="${anant.esc(w.name)}">${__("Make a working copy")}</button>` : ""}
-					<button class="btn btn-xs btn-default" data-map="${anant.esc(w.name)}">${__("Map stages")}</button>
+					<button class="btn btn-xs btn-default" data-map="${anant.esc(w.name)}">${__("Configure")}</button>
+					<button class="btn btn-xs btn-default" data-flaws="${anant.esc(w.name)}">${__("Check flaws")}</button>
+					${w.is_active ? "" : `<button class="btn btn-xs btn-primary" data-enable="${anant.esc(w.name)}">${__("Enable")}</button>`}
 					<a class="btn btn-xs btn-default" href="/app/workflow/${encodeURIComponent(w.name)}">${__("Edit in ERPNext")}</a></div></div>`;
 			})
 			.join("");
 		$p.html(anant.ui.section(__("Task workflows"), rows || anant.ui.empty(__("No task workflows yet.")),
 			`<a class="btn btn-xs btn-default" href="/app/workflow/new?document_type=Task">${__("Create new workflow")}</a>`) +
 			`<div class="anant-map-host"></div>`);
-		$p.find("[data-copy]").on("click", function () {
-			const wf = $(this).data("copy");
+		const make_copy = (wf, btn) =>
 			frappe.confirm(__("Make an inactive copy of {0} without the steps that cannot run here? The original is not changed.", [anant.esc(wf)]),
-				() => anant.call("setup.make_working_copy", { workflow: wf }, this).then((name) => {
-					frappe.show_alert({ message: __("Created {0}. Map its stages and press 'Use this workflow'.", [name]), indicator: "green" }, 8);
+				() => anant.call("setup.make_working_copy", { workflow: wf }, btn).then((name) => {
+					frappe.show_alert({ message: __("Created {0}. Configure it and press Enable.", [anant.esc(name)]), indicator: "green" }, 8);
 					render();
 				}));
+		$p.find("[data-copy]").on("click", function () { make_copy(String($(this).data("copy")), this); });
+		$p.find("[data-flaws]").on("click", function () {
+			const wf = String($(this).data("flaws"));
+			anant.get("setup.check_workflow_flaws", { workflow: wf }).then((r) => {
+				const d = new frappe.ui.Dialog({ title: __("Flaw check: {0}", [wf]), size: "large", fields: [{ fieldtype: "HTML", fieldname: "out" }] });
+				anant.setup.show_flaws(d.get_field("out").$wrapper, r.flaws, r.fatal);
+				d.show();
+			});
+		});
+		// Enable: show what would happen first (problems, advice, open tasks in states the new
+		// workflow does not have), let the administrator pick where those tasks go, then switch.
+		$p.find("[data-enable]").on("click", function () {
+			const wf = String($(this).data("enable"));
+			const $btn = $(this);
+			anant.get("setup.switch_preview", { workflow: wf }).then((pv) => {
+				if (pv.fatal.length) {
+					const broken = (s.workflows.find((w) => w.name === wf) || {}).broken || [];
+					const d = new frappe.ui.Dialog({ title: __("{0} cannot be enabled yet", [wf]), fields: [{ fieldtype: "HTML", fieldname: "out" }],
+						primary_action_label: broken.length ? __("Make a working copy") : __("Close"),
+						primary_action() { d.hide(); if (broken.length) make_copy(wf, $btn); } });
+					d.get_field("out").$wrapper.html(anant.setup.problems_html(pv.fatal));
+					return d.show();
+				}
+				const fields = [{ fieldtype: "HTML", fieldname: "intro" }];
+				pv.conflicts.forEach((c, i) => fields.push({
+					fieldtype: "Select", fieldname: "map_" + i, reqd: 1, default: pv.default_state,
+					label: __("{0} ({1} open tasks) moves to", [c.state, c.count]),
+					options: pv.target_states.map((t) => ({ value: t, label: t })),
+				}));
+				fields.push({ fieldtype: "HTML", fieldname: "flaws" });
+				const d = new frappe.ui.Dialog({
+					title: __("Enable {0}", [wf]),
+					size: "large",
+					fields,
+					primary_action_label: pv.flaws.length ? __("Enable anyway") : __("Enable"),
+					primary_action(v) {
+						const mapping = {};
+						pv.conflicts.forEach((c, i) => (mapping[c.state] = v["map_" + i]));
+						anant.call("setup.enable_workflow", { workflow: wf, state_mapping: JSON.stringify(mapping), skip_flaw_check: 0 }, d.get_primary_btn())
+							.then((r) => {
+								d.hide();
+								frappe.show_alert({ message: __("{0} is now the task workflow. {1} open tasks moved.", [anant.esc(wf), r.migrated || 0]), indicator: "green" }, 8);
+								if ((r.duties_added || []).length)
+									frappe.msgprint({ title: __("Duties given"), indicator: "blue", message: `<ul>${r.duties_added.map((x) => `<li>${anant.esc(x)}</li>`).join("")}</ul>` });
+								render();
+							});
+					},
+				});
+				d.get_field("intro").$wrapper.html(`<p>${__("ERPNext runs one task workflow at a time, so {0} is switched off.", [anant.esc(pv.current_workflow || __("the current one"))])}</p>
+					${pv.empty_count ? `<p>${__("{0} open tasks have no state yet and start in {1}.", [pv.empty_count, anant.esc(pv.default_state || "")])}</p>` : ""}
+					${pv.conflicts.length ? `<p><b>${__("Move open tasks")}</b>: ${__("these states are not in {0}. Pick where their tasks go.", [anant.esc(wf)])}</p>` : ""}`);
+				if (pv.flaws.length) anant.setup.show_flaws(d.get_field("flaws").$wrapper, pv.flaws);
+				d.show();
+			});
 		});
 		const open_map = (wf, company) => {
 			const $host = $p.find(".anant-map-host").html(anant.ui.loading(3));
 			anant.get("setup.workflow_preview", { workflow: wf, company: company || null }).then((pv) => {
 				const companies = pv.companies || [];
 				const picker = companies.length > 1
-					? `<label class="anant-map-company">${__("Map for")}
+					? `<label class="anant-map-company">${__("Settings for")}
 						<select class="form-control input-sm" data-company aria-label="${__("Company")}">
 							<option value="">${__("All companies")}</option>
 							${companies.map((c) => `<option value="${anant.esc(c)}" ${c === company ? "selected" : ""}>${anant.esc(c)}</option>`).join("")}
 						</select></label>
-						<p class="text-muted small">${__("ERPNext runs one task workflow at a time. A company map gives that workflow different stages, review levels and checks for one company; put company conditions on the workflow's steps for different paths.")}</p>`
+						<p class="text-muted small">${__("ERPNext runs one task workflow at a time. Company settings give that workflow different review steps and checks for one company; put company conditions on the workflow's steps for different paths.")}</p>`
 					: "";
-				const actions = [...new Set((pv.transitions || []).map((t) => t.action))];
-				$host.html(anant.ui.section(__("Stages for {0}", [wf]), `${picker}<div class="anant-map"></div>
-					<div class="anant-map-changes"><label for="anant-changes-actions"><b>${__("Steps that ask for changes")}</b></label>
-					<p class="text-muted small">${__("One action per line. These steps need a reason and count as asking for changes, whatever their name. This workflow's actions: {0}", [actions.map((a) => anant.esc(a)).join(", ")])}</p>
-					<textarea id="anant-changes-actions" class="form-control" rows="2" data-changes>${anant.esc(pv.changes_actions || "")}</textarea></div>
-					${(pv.warnings || []).length ? `<div class="anant-callout is-amber"><ul>${pv.warnings.map((w) => `<li>${anant.esc(w)}</li>`).join("")}</ul></div>` : ""}`,
-					`<div class="anant-item-actions"><button class="btn btn-xs btn-default" data-save="0">${__("Save map")}</button>
-					<button class="btn btn-xs btn-primary" data-save="1">${__("Use this workflow")}</button></div>`));
+				$host.html(anant.ui.section(__("Workflow: {0}", [wf]), `${picker}<div class="anant-map"></div>`,
+					`<div class="anant-item-actions"><button class="btn btn-xs btn-default" data-save="0">${__("Save")}</button>
+					${pv.is_active ? `<button class="btn btn-xs btn-primary" data-save="1">${__("Save and keep using")}</button>` : ""}</div>`));
 				$host.find("[data-company]").on("change", function () { open_map(wf, $(this).val() || null); });
 				const read = anant.setup.map_editor($host.find(".anant-map"), pv);
+				$host[0].scrollIntoView({ block: "start" }); // the editor opens below the list of workflows
 				$host.find("[data-save]").on("click", function () {
 					const activate = $(this).data("save");
-					const args = { workflow: wf, rows: read(), activate, company: company || null, changes_actions: $host.find("[data-changes]").val() || "" };
-					const go = () => anant.call("setup.save_workflow_map", args, this).then((r) => {
+					const args = { workflow: wf, rows: read(), activate, company: company || null, ...read.settings() };
+					anant.call("setup.save_workflow_map", args, this).then((r) => {
 						if (r.problems.length) return anant.setup.show_problems($host.find(".anant-problems"), r.problems);
-						frappe.show_alert({ message: activate ? __("{0} is now the task workflow", [anant.esc(wf)]) : __("Map saved"), indicator: "green" });
-						const notes = [
-							...(r.duties_added || []).map((d) => __("Duty given: {0}", [anant.esc(d)])),
-							...(r.warnings || []).map((w) => anant.esc(w)),
-						];
+						frappe.show_alert({ message: __("Saved"), indicator: "green" });
+						const notes = (r.duties_added || []).map((d) => __("Duty given: {0}", [anant.esc(d)]));
 						if (notes.length)
-							frappe.msgprint({ title: __("Check these"), indicator: "orange", message: `<ul>${notes.map((n) => `<li>${n}</li>`).join("")}</ul>` });
-						render();
+							frappe.msgprint({ title: __("Check these"), indicator: "blue", message: `<ul>${notes.map((n) => `<li>${n}</li>`).join("")}</ul>` });
+						if ((r.warnings || []).length && read.settings().flaw_check_enabled) anant.setup.show_flaws($host.find(".anant-flaws"), r.warnings);
+						else render();
 					});
-					if (activate && !pv.is_active) {
-						frappe.confirm(__("Switch every task on this site to the workflow {0}? ERPNext allows one task workflow at a time, so the current one is switched off.", [anant.esc(wf)]), go);
-					} else go();
 				});
 			});
 		};
-		$p.find("[data-map]").on("click", function () { open_map($(this).data("map"), null); });
+		$p.find("[data-map]").on("click", function () { open_map(String($(this).data("map")), null); });
 	};
 
 	const duties = ($p, s) => {

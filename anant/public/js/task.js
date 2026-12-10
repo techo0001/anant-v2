@@ -75,11 +75,10 @@ anant.task_form.track = (frm, p) => {
 		? `<div class="anant-banner" role="status">${__("No Task Owner yet. Work cannot start until one is set in the Users tab.")}</div>`
 		: "";
 	const html = `<div class="anant-form-panel">${stopped}${no_owner}
-		<div class="anant-form-bar"><div>${anant.ui.pill(p.stage)}
-		${p.workflow_state ? `<span class="text-muted small"> ${anant.esc(p.workflow_state)}</span>` : ""}
+		<div class="anant-form-bar"><div>${anant.ui.state_pill(p.display_state || p.stage, p.states)}
 		${anant.ui.level_badge(p.review_level)} ${anant.ui.rework_badge(p.rework_count)} ${anant.ui.blocked_badge(p.blocked_by)}</div>
 		<button class="btn btn-xs btn-default" data-anant-drawer>${__("Quick view")}</button></div>
-		${anant.ui.track(p.stage)}${remarks}</div>`;
+		${p.states ? anant.ui.track(p.display_state, p.states) : anant.ui.track(p.stage)}${remarks}</div>`;
 	frm.dashboard.clear_headline && frm.dashboard.clear_headline();
 	if (frm.__anant_section) frm.__anant_section.remove();
 	frm.__anant_section = $(html).prependTo(frm.layout.wrapper);

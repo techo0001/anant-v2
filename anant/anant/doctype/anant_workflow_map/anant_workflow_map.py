@@ -19,10 +19,17 @@ class AnantWorkflowMap(Document):
 
 	def validate(self):
 		self._keep_all_companies()
-		from anant.services.workflows import check_map
+		from frappe.utils import cint
 
-		problems = check_map(self)
-		self.problems = "\n".join(problems)
+		from anant.services.workflows import check_map_fatal, check_map_flaws, map_problems_text
+
+		if self.flags.get("checked"):
+			problems, flaws = self.flags.checked
+		else:
+			problems = check_map_fatal(self)
+			flaws = check_map_flaws(self) if cint(self.flaw_check_enabled) else []
+		self.problems = map_problems_text(problems, flaws)
+		# only problems that would break saving tasks stop a map from being used; advice never does
 		if self.status == "Active" and problems:
 			frappe.throw(
 				_("This map has problems, so it cannot be active:<br>{0}").format("<br>".join(problems))

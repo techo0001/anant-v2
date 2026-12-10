@@ -1,82 +1,129 @@
-// Pieces shared by Anant Setup and the Setup Wizard: the workflow stage map editor and the duties editor.
+// Pieces shared by Anant Setup and the Setup Wizard: the workflow state editor and the duties editor.
 frappe.provide("anant.setup");
 
-anant.setup.STAGE_KEYS = ["Not started", "In progress", "In review", "Changes needed", "Done", "Cancelled"];
-anant.setup.ACTIONS = [
-	{ key: "start_timer", label: __("Start the clock") },
-	{ key: "open_review", label: __("Open a review round") },
-	{ key: "checks_must_pass", label: __("Checks must pass") },
-	{ key: "notify_manager", label: __("Tell the manager") },
+anant.setup.FLAGS = [
+	{ key: "checks_must_pass", label: __("Checks must pass"), help: __("Planned checks open here and must pass before the task is done.") },
+	{ key: "is_rework", label: __("Rework / send back"), help: __("Work sent back for changes. Needs Amendment Remarks and counts as rework.") },
+	{ key: "is_closed", label: __("Closed (done)"), help: __("The task is finished. Stops overdue counts.") },
+	{ key: "is_cancelled", label: __("Cancelled"), help: __("Left out of open work and overdue counts.") },
+	{ key: "start_timer", label: __("Start clock"), help: __("Sets the actual start date the first time a task gets here.") },
+	{ key: "notify_manager", label: __("Tell managers"), help: __("Managers get a notification when a task gets here.") },
 ];
 
-// Draws the states table for a workflow preview. Returns a function that reads the rows back.
+// The workflow's own states in workflow order, with the ERPNext roles that act in each (read live
+// from the workflow's steps) and what each state means to Anant. Returns a function that reads the
+// rows back; read.settings() gives the map's other settings.
 anant.setup.map_editor = ($el, preview) => {
 	const rows = preview.rows.map((r) => ({ ...r }));
+	const settings = {
+		flaw_check_enabled: preview.flaw_check_enabled == null ? 1 : Number(preview.flaw_check_enabled),
+		grant_decide_duty_on_final: Number(preview.grant_decide_duty_on_final || 0),
+		changes_actions: preview.changes_actions || "",
+	};
+	const review_value = (r) => (!r.open_review ? "" : r.final_level ? "final" : "review");
+	const renumber = () => {
+		// review levels follow the workflow order; exactly one final decision
+		let n = 0;
+		rows.forEach((r) => { r.review_level = r.open_review ? ++n : 0; });
+		const review = rows.filter((r) => r.open_review);
+		if (review.length && !review.some((r) => r.final_level)) review[review.length - 1].final_level = 1;
+		rows.forEach((r) => { if (!r.open_review) r.final_level = 0; });
+	};
+	const actions = [...new Set((preview.transitions || []).map((t) => t.action))];
 	const draw = () => {
+		const multi = rows.filter((r) => r.open_review).length > 1;
 		$el.html(`
 			<div class="anant-table-wrap"><table class="table table-sm anant-map-table">
-				<thead><tr><th>${__("Workflow state")}</th><th>${__("Anant stage")}</th>
-				${anant.setup.ACTIONS.map((a) => `<th class="text-center">${a.label}</th>`).join("")}</tr></thead>
+				<thead><tr><th>${__("Workflow state")}</th><th>${__("Who acts (from ERPNext)")}</th><th>${__("Review")}</th>
+				${anant.setup.FLAGS.map((a) => `<th class="text-center" title="${anant.esc(a.help)}">${a.label}</th>`).join("")}</tr></thead>
 				<tbody>${rows
 					.map(
 						(r, i) => `<tr data-i="${i}">
-						<td><strong>${anant.esc(r.workflow_state)}</strong></td>
-						<td><select class="form-control input-sm" data-f="stage" aria-label="${__("Anant stage for {0}", [anant.esc(r.workflow_state)])}">
-							${anant.setup.STAGE_KEYS.map((s) => `<option value="${s}" ${r.stage === s ? "selected" : ""}>${__(s)}</option>`).join("")}
+						<td><span class="indicator-pill ${anant.esc(r.color || "gray")}">${anant.esc(r.workflow_state)}</span></td>
+						<td><div class="anant-state-roles">${(r.roles || []).length ? anant.ui.role_badges(r.roles) : `<span class="text-muted small">${__("No steps out")}</span>`}</div></td>
+						<td><select class="form-control input-sm" data-f="review" aria-label="${__("Review at {0}", [anant.esc(r.workflow_state)])}">
+							<option value="" ${review_value(r) === "" ? "selected" : ""}>${__("None")}</option>
+							<option value="review" ${review_value(r) === "review" ? "selected" : ""}>${multi && r.open_review ? __("Review step (level {0})", [r.review_level]) : __("Review step")}</option>
+							<option value="final" ${review_value(r) === "final" ? "selected" : ""}>${multi && r.open_review ? __("Final decision (level {0})", [r.review_level]) : __("Final decision")}</option>
 						</select></td>
-						${anant.setup.ACTIONS.map(
-							(a) => `<td class="text-center"><input type="checkbox" data-f="${a.key}" ${r[a.key] ? "checked" : ""}
+						${anant.setup.FLAGS.map(
+							(a) => `<td class="text-center"><input type="checkbox" data-f="${a.key}" ${Number(r[a.key]) ? "checked" : ""}
 								aria-label="${a.label}: ${anant.esc(r.workflow_state)}"></td>`
 						).join("")}
 					</tr>`
 					)
 					.join("")}</tbody></table></div>
-			${levels_html()}
-			<details><summary class="text-muted">${__("Steps in this workflow ({0})", [preview.transitions.length])}</summary>
-				<div class="anant-rows">${preview.transitions
-					.map((t) => `<div class="anant-item-meta">${anant.esc(t.state)} → <strong>${anant.esc(t.action)}</strong> → ${anant.esc(t.next_state)} · ${anant.esc(t.allowed)}</div>`)
-					.join("")}</div></details>
+			<label class="anant-choice"><input type="checkbox" data-s="flaw_check_enabled" ${settings.flaw_check_enabled ? "checked" : ""}>
+				<span>${__("Check this workflow for flaws (optional)")}</span></label>
+			<button class="btn btn-xs btn-default" data-run-flaws>${__("Run flaw check")}</button>
+			<div class="anant-flaws"></div>
+			<label class="anant-choice"><input type="checkbox" data-s="grant_decide_duty_on_final" ${settings.grant_decide_duty_on_final ? "checked" : ""}>
+				<span>${__("Also give final-level roles Team Board & Approvals access")}</span></label>
+			<p class="text-muted small">${__("Final approvers can already approve from the Review Queue without this. Leave it off for roles such as a client or director who should not manage team boards or requests.")}</p>
+			<details><summary class="text-muted">${__("Steps in this workflow ({0})", [(preview.transitions || []).length])}</summary>
+				<div class="anant-rows">${(preview.transitions || [])
+					.map((t) => `<div class="anant-item-meta">${anant.esc(t.state)} → <strong>${anant.esc(t.action)}</strong> → ${anant.esc(t.next_state)} · <span class="anant-role-badge">${anant.esc(t.allowed)}</span></div>`)
+					.join("")}</div>
+				<div class="anant-map-changes"><label><b>${__("Steps that ask for changes")}</b></label>
+				<p class="text-muted small">${__("One action per line. These steps need a reason and count as asking for changes, whatever their name. This workflow's actions: {0}", [actions.map((a) => anant.esc(a)).join(", ")])}</p>
+				<textarea class="form-control" rows="2" data-s="changes_actions" aria-label="${__("Steps that ask for changes")}">${anant.esc(settings.changes_actions)}</textarea></div>
+			</details>
 			<div class="anant-problems"></div>`);
 		$el.find("[data-f]").on("change", function () {
 			const i = $(this).closest("tr").data("i");
 			const f = $(this).data("f");
-			rows[i][f] = this.type === "checkbox" ? (this.checked ? 1 : 0) : $(this).val();
-			if (f === "open_review") {
-				if (rows[i].open_review && !rows[i].review_level)
-					rows[i].review_level = Math.max(0, ...rows.map((r) => Number(r.review_level) || 0)) + 1;
+			const r = rows[i];
+			if (f === "review") {
+				const v = $(this).val();
+				r.open_review = v ? 1 : 0;
+				if (v === "final") rows.forEach((x) => (x.final_level = x === r ? 1 : 0));
+				else r.final_level = 0;
+				if (v) ["is_closed", "is_cancelled", "is_rework", "checks_must_pass"].forEach((k) => (r[k] = 0));
+				renumber();
+				return draw();
+			}
+			r[f] = this.checked ? 1 : 0;
+			// a state is one of closed, cancelled or rework at most
+			if (this.checked && ["is_closed", "is_cancelled", "is_rework"].includes(f)) {
+				["is_closed", "is_cancelled", "is_rework"].filter((k) => k !== f).forEach((k) => (r[k] = 0));
+				r.open_review = 0;
+				r.final_level = 0;
+				renumber();
 				draw();
 			}
 		});
-		$el.find("[data-lf]").on("change", function () {
-			const i = $(this).closest("tr").data("li");
-			const f = $(this).data("lf");
-			if (f === "final_level") rows.forEach((r, j) => (r.final_level = j === i ? 1 : 0));
-			else rows[i][f] = f === "review_level" ? Number($(this).val()) || 0 : $(this).val();
+		$el.find("[data-s]").on("change input", function () {
+			const k = $(this).data("s");
+			settings[k] = this.type === "checkbox" ? (this.checked ? 1 : 0) : $(this).val();
+		});
+		$el.find("[data-run-flaws]").on("click", function (e) {
+			e.preventDefault();
+			anant.get("setup.check_workflow_flaws", { workflow: preview.workflow, company: preview.company || null, rows: JSON.stringify(read()) })
+				.then((r) => anant.setup.show_flaws($el.find(".anant-flaws"), r.flaws, r.fatal));
 		});
 		anant.setup.show_problems($el.find(".anant-problems"), preview.problems);
+		if (settings.flaw_check_enabled && (preview.warnings || []).length) anant.setup.show_flaws($el.find(".anant-flaws"), preview.warnings);
 	};
-	// Review levels: every state that opens a review round, in order, with the company's own name.
-	const roles = {};
-	(preview.levels || []).forEach((l) => (roles[l.workflow_state] = l.roles || []));
-	const levels_html = () => {
-		const review = rows.map((r, i) => ({ r, i })).filter(({ r }) => r.open_review)
-			.sort((a, b) => (Number(a.r.review_level) || 99) - (Number(b.r.review_level) || 99));
-		if (!review.length) return "";
-		return `<h4 class="anant-drawer-h">${__("Review levels")}</h4>
-			<p class="text-muted small">${__("Each state that opens a review round is one level. Level 1 reviews first; the final level makes the decision. Who acts at a level is set by the workflow's roles in ERPNext. Give each level your own name, for example Tech Lead review.")}</p>
-			<div class="anant-table-wrap"><table class="table table-sm anant-map-table"><thead><tr>
-				<th>${__("Level")}</th><th>${__("Level name")}</th><th>${__("Workflow state")}</th><th>${__("Who acts (from the workflow)")}</th><th class="text-center">${__("Final decision")}</th></tr></thead>
-				<tbody>${review.map(({ r, i }) => `<tr data-li="${i}">
-					<td style="width:80px"><input type="number" min="1" class="form-control input-sm" data-lf="review_level" value="${Number(r.review_level) || ""}" aria-label="${__("Level for {0}", [anant.esc(r.workflow_state)])}"></td>
-					<td><input type="text" class="form-control input-sm" data-lf="level_label" value="${anant.esc(r.level_label || "")}" placeholder="${anant.esc(r.workflow_state)}" aria-label="${__("Level name for {0}", [anant.esc(r.workflow_state)])}"></td>
-					<td>${anant.esc(r.workflow_state)}</td>
-					<td class="text-muted small">${anant.esc((roles[r.workflow_state] || []).join(", ") || __("Shown after saving"))}</td>
-					<td class="text-center"><input type="radio" name="anant-final-level" data-lf="final_level" ${r.final_level ? "checked" : ""} aria-label="${__("Final decision at {0}", [anant.esc(r.workflow_state)])}"></td>
-				</tr>`).join("")}</tbody></table></div>`;
-	};
+	const read = () => rows.map(({ stage, color, roles, __wf, ...r }) => ({ ...r, ...(__wf ? { __wf } : {}) }));
+	read.settings = () => ({ ...settings });
 	draw();
-	return () => rows;
+	return read;
 };
+
+// Advice from the flaw check: amber, never blocking.
+anant.setup.show_flaws = ($el, flaws, fatal = []) => {
+	const f = flaws || [];
+	$el.html(
+		(fatal || []).length ? anant.setup.problems_html(fatal) : ""
+	).append(
+		f.length
+			? `<div class="anant-callout is-amber" role="status"><strong>${__("Advice (does not stop you using this workflow):")}</strong>
+				<ul>${f.map((x) => `<li>${anant.esc(x)}</li>`).join("")}</ul></div>`
+			: `<div class="text-muted small">${__("No flaws found.")}</div>`
+	);
+};
+anant.setup.problems_html = (problems) => `<div class="anant-banner" role="status"><strong>${__("Fix these before using this workflow:")}</strong>
+	<ul>${problems.map((p) => `<li>${anant.esc(p)}</li>`).join("")}</ul></div>`;
 
 anant.setup.show_problems = ($el, problems) => {
 	$el.html(

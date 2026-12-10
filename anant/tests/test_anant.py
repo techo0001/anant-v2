@@ -216,10 +216,12 @@ class TestTeamAndStages(AnantTestCase):
 		wf_map = frappe.new_doc("Anant Workflow Map")
 		wf_map.workflow = WF
 		for r in workflows.suggested_rows(WF):
+			r["is_closed"] = 0
 			r["stage"] = "In progress" if r["stage"] == "Done" else r["stage"]
 			wf_map.append("states", r)
-		problems = workflows.check_map(wf_map)
-		self.assertTrue(any("Done" in p for p in problems))
+		# no closed state is advice, not a problem that stops the workflow
+		self.assertFalse(workflows.check_map(wf_map))
+		self.assertTrue(any("Closed (done)" in p for p in workflows.check_map_flaws(wf_map)))
 
 	def test_suggestions(self):
 		self.assertEqual(workflows.suggest_stage("Amendment Required"), "Changes needed")
@@ -430,7 +432,9 @@ class TestStageBoard(AnantTestCase):
 
 	def test_board_is_installed(self):
 		board = frappe.get_doc("Kanban Board", "Anant Stages")
-		self.assertEqual(board.field_name, "anant_stage")
+		# the board shows the task workflow's own states
+		self.assertEqual(board.field_name, workflows.state_field())
+		self.assertEqual([c.column_name for c in board.columns], [s.state for s in frappe.get_doc("Workflow", WF).states])
 		self.assertEqual(board.is_standard, "Yes")
 
 	def test_drag_uses_a_workflow_step(self):
@@ -2045,7 +2049,9 @@ class TestCustomWorkflows(AnantTestCase):
 		from anant.services.duties import get_duty_roles
 
 		held = get_duty_roles()
-		self.assertIn(DIRECTOR_ROLE, held[DUTY_DECIDE])
+		# a final approver gets the Review Queue, not Team Board and Approvals, unless the map asks
+		self.assertNotIn(DIRECTOR_ROLE, held[DUTY_DECIDE])
+		self.assertIn(DIRECTOR_ROLE, held["Review submitted work"])
 		self.assertIn(CLIENT_ROLE, held["Review submitted work"])
 		self.assertIn("Approved", workflows.gated_states(frappe.get_doc("Workflow", CUSTOM_WF), self.wf_map))
 		warnings = workflows.check_map_warnings(self.wf_map)
@@ -2240,8 +2246,8 @@ class TestAuditFollowUp(AnantTestCase):
 			wf_map.append("states", {"workflow_state": st, "stage": stage, "open_review": int(st == "Under Review")})
 		wf = frappe.get_doc("Workflow", GATE_WF)
 		self.assertEqual(workflows.gated_states(wf, wf_map), {"Under Review"})
-		problems = workflows.check_map(wf_map)
-		self.assertTrue(any("Changes Needed" in p and "Completed" in p for p in problems), problems)
+		flaws = workflows.check_map_flaws(wf_map)
+		self.assertTrue(any("Changes Needed" in p and "Completed" in p for p in flaws), flaws)
 
 	def test_certificate_says_lifted_once_passed(self):
 		import re
@@ -2335,3 +2341,281 @@ class TestAuditFollowUp(AnantTestCase):
 				"ToDo", {"reference_type": "Task", "reference_name": task.name, "allocated_to": u("owner"), "status": "Open"}
 			)
 		)
+
+
+NATIVE_A, NATIVE_B, NATIVE_BROKEN = "Anant Test Native A", "Anant Test Native B", "Anant Test Native Broken"
+SITE_LEAD, DEPT_HEAD = "Site Lead", "Department Head"
+
+
+def _switch(workflow, moves=None, default="Working"):
+	"""Enable a workflow the way Anant Setup does, sending open tasks in states it does not have
+	to `default` unless `moves` says otherwise."""
+	pv = workflows.switch_preview(workflow)
+	mapping = {c["state"]: (moves or {}).get(c["state"], default) for c in pv["conflicts"]}
+	return workflows.enable_workflow(workflow, mapping, skip_flaw_check=True)
+
+
+class TestNativeWorkflows(AnantTestCase):
+	"""Any number of the company's own ERPNext workflows: their states, colours and roles shown as
+	they are, switching between them, and custom approver roles that need no Anant duty."""
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		frappe.set_user("Administrator")
+		for role in (SITE_LEAD, DEPT_HEAD):
+			if not frappe.db.exists("Role", role):
+				frappe.get_doc({"doctype": "Role", "role_name": role, "desk_access": 1}).insert()
+		for email, role in (("anant.sitelead@example.com", SITE_LEAD), ("anant.depthead@example.com", DEPT_HEAD)):
+			if not frappe.db.exists("User", email):
+				frappe.get_doc(
+					{"doctype": "User", "email": email, "first_name": email.split("@")[0].split(".")[1].title(),
+					 "send_welcome_email": 0, "user_type": "System User"}
+				).insert().add_roles(role)
+		states = ["To Do", "Working", "Site Lead Review", "Department Head Review", "Approved", "Changes Needed",
+			"Completed", "Cancelled", "Engineer Check", "Director Sign-off", "Done", "On Hold", "Archived"]
+		for st in states:
+			if not frappe.db.exists("Workflow State", st):
+				frappe.get_doc({"doctype": "Workflow State", "workflow_state_name": st}).insert()
+		frappe.db.set_value("Workflow State", "Site Lead Review", "style", "Info")
+		for a in ("Start", "Submit for Review", "Recommend", "Request Changes", "Approve", "Send Back", "Close", "Resubmit",
+			"Cancel Task", "Pass", "Sign Off", "Finish Now", "Hold", "Restore"):
+			if not frappe.db.exists("Workflow Action Master", a):
+				frappe.get_doc({"doctype": "Workflow Action Master", "workflow_action_name": a}).insert()
+		tm, pm = "Anant Team Member", "Anant Project Manager"
+
+		def t(state, action, nxt, allowed, self_ok=1, condition=None):
+			return {"state": state, "action": action, "next_state": nxt, "allowed": allowed,
+				"allow_self_approval": self_ok, "condition": condition}
+
+		flows = {
+			NATIVE_A: (
+				["To Do", "Working", "Site Lead Review", "Department Head Review", "Approved", "Changes Needed", "Completed", "Cancelled"],
+				[
+					t("To Do", "Start", "Working", tm),
+					t("Working", "Submit for Review", "Site Lead Review", tm),
+					t("Site Lead Review", "Recommend", "Department Head Review", SITE_LEAD),
+					t("Site Lead Review", "Request Changes", "Changes Needed", SITE_LEAD),
+					t("Department Head Review", "Approve", "Approved", DEPT_HEAD),
+					t("Department Head Review", "Send Back", "Changes Needed", DEPT_HEAD),
+					t("Approved", "Close", "Completed", tm),
+					t("Changes Needed", "Resubmit", "Site Lead Review", tm),
+					t("Working", "Cancel Task", "Cancelled", pm),
+				],
+			),
+			NATIVE_B: (
+				["To Do", "Working", "Engineer Check", "Director Sign-off", "Done", "Cancelled", "On Hold", "Archived"],
+				[
+					t("To Do", "Start", "Working", tm, self_ok=0),
+					t("Working", "Submit for Review", "Engineer Check", tm),
+					t("Engineer Check", "Pass", "Director Sign-off", SITE_LEAD),
+					t("Director Sign-off", "Sign Off", "Done", DEPT_HEAD),
+					t("Working", "Finish Now", "Done", tm),
+					t("Working", "Hold", "On Hold", tm),
+					t("Archived", "Restore", "Working", tm),
+					t("Working", "Cancel Task", "Cancelled", pm),
+				],
+			),
+			NATIVE_BROKEN: (
+				["To Do", "Working", "Completed"],
+				[
+					t("To Do", "Start", "Working", tm),
+					t("Working", "Close", "Completed", tm, condition='frappe.db.get_value("Anant No Such Doctype", doc.name, "name")'),
+				],
+			),
+		}
+		for name, (sts, trs) in flows.items():
+			if frappe.db.exists("Workflow", name):
+				continue
+			frappe.get_doc(
+				{
+					"doctype": "Workflow",
+					"workflow_name": name,
+					"document_type": "Task",
+					"is_active": 0,
+					"workflow_state_field": "workflow_state",
+					"send_email_alert": 0,
+					"states": [{"state": s, "doc_status": "0", "allow_edit": tm} for s in sts],
+					"transitions": trs,
+				}
+			).insert()
+		frappe.db.delete("Anant Workflow Map", {"workflow": ["in", [NATIVE_A, NATIVE_B, NATIVE_BROKEN]]})
+		frappe.clear_cache()
+
+	@classmethod
+	def tearDownClass(cls):
+		frappe.set_user("Administrator")
+		frappe.db.delete("Anant Delegation", {"from_user": "anant.depthead@example.com"})
+		_switch(WF)
+		settings = frappe.get_doc("Anant Settings")
+		settings.set("duties", [r for r in settings.duties if r.role not in (SITE_LEAD, DEPT_HEAD)])
+		settings.save()
+		frappe.db.delete("Anant Workflow Map", {"workflow": ["in", [NATIVE_A, NATIVE_B, NATIVE_BROKEN]]})
+		frappe.clear_cache()
+		super().tearDownClass()
+
+	def setUp(self):
+		frappe.set_user("Administrator")
+		if workflows.active_workflow() != NATIVE_A:
+			_switch(NATIVE_A)
+		frappe.clear_cache()
+		workflows.clear_meta_cache()
+
+	def tearDown(self):
+		super().tearDown()
+		from anant.services.duties import clear_delegation_cache
+
+		frappe.db.delete("Anant Delegation", {"from_user": "anant.depthead@example.com"})
+		clear_delegation_cache()
+
+	def submitted(self):
+		task = self.make_task()
+		task = self.act("owner", task, "Start")
+		return self.act("owner", task, "Submit for Review")
+
+	def test_setup_shows_live_states_and_roles(self):
+		from anant.api import setup
+
+		frappe.db.delete("Anant Workflow Map", {"workflow": NATIVE_B})
+		state = setup.state()
+		wf = next(w for w in state["workflows"] if w.name == NATIVE_B)
+		self.assertFalse(wf.loaded)
+		self.assertEqual([s["name"] for s in wf.states], ["To Do", "Working", "Engineer Check", "Director Sign-off", "Done", "Cancelled", "On Hold", "Archived"])
+		roles = {s["name"]: s["roles"] for s in wf.states}
+		self.assertEqual(roles["Engineer Check"], [SITE_LEAD])
+		self.assertEqual(roles["Director Sign-off"], [DEPT_HEAD])
+		a = next(w for w in state["workflows"] if w.name == NATIVE_A)
+		meta = {s["name"]: s for s in a.states}
+		self.assertEqual(meta["Site Lead Review"]["color"], "purple")  # the state's own ERPNext style (Info)
+		self.assertTrue(meta["Changes Needed"]["is_rework"])
+		self.assertTrue(meta["Completed"]["is_closed"])
+		self.assertFalse(meta["Approved"]["is_closed"])  # a hop on to Completed
+		self.assertEqual(meta["Department Head Review"]["roles"], [DEPT_HEAD])
+
+	def test_flaws_are_advice_and_broken_steps_block(self):
+		wf_map = workflows._map_for_switch(NATIVE_B)
+		flaws = " | ".join(workflows.check_map_flaws(wf_map))
+		self.assertIn("self approval", flaws)
+		self.assertIn("'On Hold' has no step out", flaws)
+		self.assertIn("No step leads to 'Archived'", flaws)
+		self.assertIn("'Working' can go straight to 'Done'", flaws)
+		self.assertFalse(workflows.check_map_fatal(wf_map))
+		self.assertTrue(workflows.check_map_fatal(workflows._map_for_switch(NATIVE_BROKEN)))
+		self.assertRaises(frappe.ValidationError, workflows.enable_workflow, NATIVE_BROKEN, None, None, True)
+		self.assertEqual(workflows.active_workflow(), NATIVE_A)
+		# advice never stops a workflow: B is enabled with its flaws, then A again
+		res = _switch(NATIVE_B)
+		self.assertEqual(workflows.active_workflow(), NATIVE_B)
+		self.assertEqual(res["status"], "Active")
+		_switch(NATIVE_A)
+
+	def test_custom_roles_review_and_approve_without_anant_duty(self):
+		from anant.api import home
+		from anant.services import levels
+
+		task = self.submitted()
+		self.assertEqual(task.workflow_state, "Site Lead Review")
+		rnd = reviews.open_round(task.name)
+		frappe.set_user("anant.sitelead@example.com")
+		levels.act(rnd, "Recommend", "Looks fine")
+		frappe.set_user("anant.depthead@example.com")
+		self.assertFalse(has_duty(DUTY_DECIDE))
+		self.assertRaises(frappe.PermissionError, home.team_board)
+		row = next(r for r in reviews.queue() if r.task == task.name)
+		self.assertEqual(row.current_roles, [DEPT_HEAD])
+		self.assertTrue(row.needs_my_action)
+		self.assertIn("Approve", [a["action"] for a in row.actions])
+		levels.act(rnd, "Approve", "Go ahead")
+		frappe.set_user("Administrator")
+		task.reload()
+		self.assertEqual(task.workflow_state, "Approved")
+		steps = frappe.get_doc("Anant Review Round", rnd).steps
+		self.assertEqual([s.role for s in steps], [SITE_LEAD, DEPT_HEAD])
+		self.assertEqual(frappe.db.get_value("Anant Review Round", rnd, "status"), "Approved")
+		# someone without the workflow role is told which role takes the step
+		task2 = self.submitted()
+		frappe.set_user("anant.depthead@example.com")
+		self.assertRaises(frappe.PermissionError, levels.act, reviews.open_round(task2.name), "Recommend", "")
+
+	def test_delegate_for_a_custom_approver_role(self):
+		from anant.api.task import set_delegation
+		from anant.services import levels
+		from anant.services.duties import clear_delegation_cache
+
+		task = self.submitted()
+		rnd = reviews.open_round(task.name)
+		frappe.set_user("anant.sitelead@example.com")
+		levels.act(rnd, "Recommend", "")
+		frappe.set_user("anant.depthead@example.com")
+		set_delegation(u("reviewer"), add_days(today(), -1), add_days(today(), 3), "Leave")
+		clear_delegation_cache()
+		frappe.set_user(u("reviewer"))
+		row = next(r for r in reviews.queue() if r.task == task.name)
+		self.assertEqual(row.acting_for, "anant.depthead@example.com")
+		levels.act(rnd, "Approve", "Covering")
+		frappe.set_user("Administrator")
+		step = frappe.get_doc("Anant Review Round", rnd).steps[-1]
+		self.assertEqual((step.by_user, step.acting_for, step.role), (u("reviewer"), "anant.depthead@example.com", DEPT_HEAD))
+
+	def test_screens_show_native_states(self):
+		from anant.api import home
+		from anant.api import task as task_api
+
+		task = self.submitted()
+		frappe.set_user(u("owner"))
+		mw = home.my_work()
+		self.assertEqual([s["name"] for s in mw["states"]][:3], ["To Do", "Working", "Site Lead Review"])
+		self.assertIn(task.name, [t.name for t in mw["by_state"]["Site Lead Review"]])
+		panel = task_api.panel(task.name)
+		self.assertEqual(panel["display_state"], "Site Lead Review")
+		self.assertTrue(panel["states"])
+		frappe.set_user(u("pm"))
+		tb = home.team_board()
+		self.assertNotIn("Cancelled", tb["by_state"])
+		self.assertIn(task.name, [t.name for t in tb["by_state"]["Site Lead Review"]])
+		rep = home.reports()
+		self.assertEqual(list(rep["state_counts"])[:4], ["To Do", "Working", "Site Lead Review", "Department Head Review"])
+		self.assertGreaterEqual(rep["state_counts"]["Site Lead Review"], 1)
+		self.assertIn("Working", rep["state_cycle_time"])
+		frappe.set_user("Administrator")
+		act = frappe.get_all("Anant Activity", filters={"task": task.name, "workflow_state": "Site Lead Review"}, fields=["from_workflow_state"])
+		self.assertEqual(act[0].from_workflow_state, "Working")
+
+	def test_switching_moves_open_tasks(self):
+		task = self.submitted()
+		pv = workflows.switch_preview(NATIVE_B)
+		self.assertIn("Site Lead Review", [c["state"] for c in pv["conflicts"]])
+		self.assertIn("Working", pv["target_states"])
+		res = _switch(NATIVE_B, {"Site Lead Review": "Engineer Check"})
+		self.assertGreaterEqual(res["migrated"], 1)
+		task.reload()
+		self.assertEqual(task.workflow_state, "Engineer Check")
+		board = frappe.get_doc("Kanban Board", "Anant Stages")
+		self.assertEqual([c.column_name for c in board.columns], [s.state for s in frappe.get_doc("Workflow", NATIVE_B).states])
+		self.assertEqual(next(c for c in board.columns if c.column_name == "Cancelled").status, "Archived")
+		# no task is left in a state the new workflow does not have
+		left = frappe.get_all("Task", filters={**workflows.OPEN_TASK_FILTERS, "workflow_state": ["not in", pv["target_states"]]}, pluck="name")
+		self.assertFalse(left)
+		_switch(NATIVE_A)
+
+
+class TestNativeUpgrade(AnantTestCase):
+	"""Maps made before the behaviour ticks get them from their old stages on migrate."""
+
+	def test_patch_ticks_rows_from_stages(self):
+		from anant.patches.v2_0 import native_workflow_states
+
+		name = workflows.get_map(None).name
+		frappe.db.sql(
+			"update `tabAnant Workflow Map State` set is_closed=0, is_cancelled=0, is_rework=0 where parent=%s", name
+		)
+		native_workflow_states.execute()
+		native_workflow_states.execute()  # safe to run again
+		rows = {r.workflow_state: r for r in frappe.get_all(
+			"Anant Workflow Map State", filters={"parent": name},
+			fields=["workflow_state", "stage", "is_closed", "is_cancelled", "is_rework"])}
+		self.assertEqual(rows["Completed"].is_closed, 1)
+		self.assertEqual(rows["Cancelled"].is_cancelled, 1)
+		self.assertEqual(rows["Changes Needed"].is_rework, 1)
+		self.assertEqual(rows["Working"].is_closed + rows["Working"].is_rework, 0)
+		self.assertEqual(workflows.derive_stage(frappe._dict(is_rework=1)), "Changes needed")

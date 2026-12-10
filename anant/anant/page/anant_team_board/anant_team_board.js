@@ -15,12 +15,14 @@ anant.ui.register("anant-team-board", __("Team Board"), (page) => {
 
 	// Selected task names for the bulk bar. Kept across stage tabs and searches, cleared on reload.
 	const selected = new Set();
-	const row_opts = (extra = {}) => ({ owner: true, actions: true, handover: true, select: true, selected, ...extra });
+	let states = [];
+	const row_opts = (extra = {}) => ({ owner: true, actions: true, handover: true, select: true, selected, states, ...extra });
 
 	anant.ui.out_of_office_button(page, () => render());
 	const render = () =>
 		anant.ui.load(page, "home.team_board", filters, (d) => {
 			selected.clear();
+			states = d.states || [];
 			page.$body.html(`
 				${anant.ui.delegation_banner(d.delegation)}
 				${anant.ui.cards([
@@ -38,7 +40,8 @@ anant.ui.register("anant-team-board", __("Team Board"), (page) => {
 						${anant.ui.section(__("Workload"), anant.ui.scroll(workload(d.workload)))}
 					</div>
 				</div>`);
-			anant.ui.stage_tabs(page.$body.find(".anant-stage-tabs"), d.by_stage, (rows) => anant.ui.task_rows(rows, row_opts()));
+			anant.ui.stage_tabs(page.$body.find(".anant-stage-tabs"), d.by_state || d.by_stage, (rows) => anant.ui.task_rows(rows, row_opts()),
+				{ states: d.by_state ? states : null });
 			anant.ui.bind_task_actions(page.$body, () => render());
 			anant.ui.bind_delegation(page.$body, render);
 			page.$body.off("change.anant-board").on("change.anant-board", "[data-select-task]", function () {
@@ -92,7 +95,7 @@ anant.ui.register("anant-team-board", __("Team Board"), (page) => {
 			<span class="anant-bulk-count">${selected.size === 1 ? __("1 task selected") : __("{0} tasks selected", [selected.size])}</span>
 			<button class="btn btn-sm btn-default" data-bulk="owner">${__("Assign owner")}</button>
 			<button class="btn btn-sm btn-default" data-bulk="check">${__("Add check")}</button>
-			<button class="btn btn-sm btn-default" data-bulk="move">${__("Move to stage")}</button>
+			<button class="btn btn-sm btn-default" data-bulk="move">${__("Move to state")}</button>
 			<button class="btn btn-sm btn-link" data-bulk="clear">${__("Clear")}</button></div>`).appendTo(page.main);
 		$bar.on("click", "[data-bulk]", function () {
 			const kind = $(this).data("bulk");
@@ -120,18 +123,20 @@ anant.ui.register("anant-team-board", __("Team Board"), (page) => {
 					);
 				});
 			if (kind === "move") {
+				// the workflow's own states; a state ticked "Rework / send back" needs the reason
+				const rework = states.filter((s) => s.is_rework).map((s) => s.name);
 				const d = new frappe.ui.Dialog({
 					title: __("Move {0} tasks", [tasks.length]),
 					fields: [
-						{ fieldtype: "Select", fieldname: "stage", label: __("Stage"), reqd: 1,
-							options: anant.STAGES.map((s) => ({ value: s.key, label: __(s.key) })) },
+						{ fieldtype: "Select", fieldname: "state", label: __("State"), reqd: 1,
+							options: states.filter((s) => !s.is_cancelled).map((s) => ({ value: s.name, label: __(s.name) })) },
 						{ fieldtype: "Small Text", fieldname: "notes", label: __("Reason for amendment"),
-							depends_on: "eval:doc.stage=='Changes needed'", mandatory_depends_on: "eval:doc.stage=='Changes needed'",
+							depends_on: (doc) => rework.includes(doc.state), mandatory_depends_on: (doc) => rework.includes(doc.state),
 							description: __("Written to the Amendment Remarks of every task sent back.") },
 					],
 					primary_action_label: __("Move"),
 					primary_action(v) {
-						anant.call("task.bulk_move", { tasks, stage: v.stage, notes: v.notes }, d.get_primary_btn()).then((r) => {
+						anant.call("task.bulk_move", { tasks, state: v.state, notes: v.notes }, d.get_primary_btn()).then((r) => {
 							d.hide();
 							bulk_done(r);
 						});

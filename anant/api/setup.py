@@ -23,7 +23,16 @@ def state():
 	wfs = workflows.task_workflows()
 	for wf in wfs:
 		wf.maps = [m for m in maps if m.workflow == wf.name]
+		wf.loaded = bool(wf.maps)
 		wf.broken = workflows.broken_conditions(frappe.get_cached_doc("Workflow", wf.name))
+		# the workflow's own states and the ERPNext roles that act in each, before any map is saved
+		wf.states = [
+			{k: m[k] for k in ("name", "color", "roles", "open_review", "final_level", "is_closed", "is_cancelled", "is_rework")}
+			for m in workflows.states_meta(None, wf.name)
+		]
+		wf.flaw_count = sum(
+			1 for m in wf.maps for line in (m.problems or "").splitlines() if line.startswith(_("Advice: ").strip())
+		)
 	return {
 		"setup_complete": bool(settings.setup_complete),
 		"features": {k: {"label": v, "on": bool(settings.get(k))} for k, v in FEATURES.items()},
@@ -120,31 +129,25 @@ def workflow_preview(workflow: str, company: str | None = None):
 		]
 		status = existing.status
 		changes_actions = existing.get("changes_actions") or ""
+		flaw_check_enabled = cint(existing.flaw_check_enabled)
+		grant_decide = cint(existing.grant_decide_duty_on_final)
 	else:
 		rows = workflows.suggested_rows(workflow)
 		status = None
 		changes_actions = ""
-	clean = [
-		{
-			k: r.get(k)
-			for k in (
-				"workflow_state",
-				"stage",
-				"start_timer",
-				"open_review",
-				"review_level",
-				"level_label",
-				"final_level",
-				"checks_must_pass",
-				"freeze_points",
-				"notify_manager",
-			)
-		}
-		for r in rows
-	]
+		flaw_check_enabled, grant_decide = 1, 0
+	clean = [{k: r.get(k) for k in workflows.MAP_ROW_FIELDS} for r in workflows.normalise_rows(workflow, rows)]
 	from anant.services import levels
 
 	clean = levels.detect(workflow, clean)
+	styles = dict(
+		frappe.get_all("Workflow State", filters={"name": ["in", [r["workflow_state"] for r in clean] or [""]]},
+			fields=["name", "style"], as_list=True)
+	)
+	cancelled = {r["workflow_state"] for r in clean if cint(r.get("is_cancelled"))}
+	for r in clean:
+		r["color"] = workflows.state_color(styles.get(r["workflow_state"]), frappe._dict(r))
+		r["roles"] = sorted({t.allowed for t in wf.transitions if t.state == r["workflow_state"] and t.next_state not in cancelled})
 	probe = frappe.new_doc("Anant Workflow Map")
 	probe.workflow = workflow
 	for r in clean:
@@ -159,9 +162,11 @@ def workflow_preview(workflow: str, company: str | None = None):
 			{"state": t.state, "action": t.action, "next_state": t.next_state, "allowed": t.allowed}
 			for t in wf.transitions
 		],
-		"problems": workflows.check_map(probe),
-		"warnings": workflows.check_map_warnings(probe),
+		"problems": workflows.check_map_fatal(probe),
+		"warnings": workflows.check_map_flaws(probe) if flaw_check_enabled else [],
 		"changes_actions": changes_actions,
+		"flaw_check_enabled": flaw_check_enabled,
+		"grant_decide_duty_on_final": grant_decide,
 		"company": company or None,
 		"companies": frappe.get_all("Company", pluck="name", order_by="name asc"),
 	}
@@ -174,19 +179,60 @@ def save_workflow_map(
 	company: str | None = None,
 	activate: int = 0,
 	changes_actions: str | None = None,
+	flaw_check_enabled: int | None = None,
+	grant_decide_duty_on_final: int | None = None,
 ):
 	_guard()
 	rows = frappe.parse_json(rows) if isinstance(rows, str) else rows
 	wf_map, problems = workflows.save_map(
-		workflow, rows, company or None, activate=bool(cint(activate)), changes_actions=changes_actions
+		workflow,
+		rows,
+		company or None,
+		activate=bool(cint(activate)),
+		changes_actions=changes_actions,
+		flaw_check_enabled=flaw_check_enabled,
+		grant_decide_duty_on_final=grant_decide_duty_on_final,
 	)
 	return {
 		"name": wf_map.name,
 		"status": wf_map.status,
 		"problems": problems,
-		"warnings": workflows.check_map_warnings(wf_map),
+		"warnings": wf_map.flags.get("flaws") or [],
 		"duties_added": wf_map.flags.duties_added or [],
 	}
+
+
+@frappe.whitelist(methods=["GET"])
+def check_workflow_flaws(workflow: str, company: str | None = None, rows: str | list | None = None):
+	"""The problems that stop a workflow from being used and the advice about it, on demand, for
+	a workflow that is loaded or not yet loaded (or for the rows being edited, when given)."""
+	_guard()
+	if rows:
+		from anant.services import levels
+
+		rows = frappe.parse_json(rows) if isinstance(rows, str) else rows
+		wf_map = frappe.new_doc("Anant Workflow Map")
+		wf_map.workflow = workflow
+		for r in levels.detect(workflow, workflows.normalise_rows(workflow, rows)):
+			wf_map.append("states", {k: r.get(k) for k in workflows.MAP_ROW_FIELDS})
+	else:
+		wf_map = workflows._map_for_switch(workflow, company or None)
+	return {"workflow": workflow, "fatal": workflows.check_map_fatal(wf_map), "flaws": workflows.check_map_flaws(wf_map)}
+
+
+@frappe.whitelist(methods=["GET"])
+def switch_preview(workflow: str):
+	"""What enabling a workflow would do to open tasks, with its problems and advice."""
+	_guard()
+	return workflows.switch_preview(workflow)
+
+
+@frappe.whitelist(methods=["POST"])
+def enable_workflow(workflow: str, state_mapping: str | dict | None = None, skip_flaw_check: int = 0):
+	"""Switch to a workflow, moving open tasks from states it does not have as asked."""
+	_guard()
+	mapping = frappe.parse_json(state_mapping) if isinstance(state_mapping, str) and state_mapping else (state_mapping or {})
+	return workflows.enable_workflow(workflow, mapping or None, skip_flaw_check=bool(cint(skip_flaw_check)))
 
 
 @frappe.whitelist(methods=["POST"])
@@ -289,8 +335,17 @@ def apply_wizard(payload: str | dict):
 	wf = data.get("workflow") or {}
 	result = {}
 	if wf.get("name") and wf.get("rows"):
-		_map, problems = workflows.save_map(wf["name"], wf["rows"], None, activate=bool(wf.get("activate")))
+		_map, problems = workflows.save_map(
+			wf["name"],
+			wf["rows"],
+			None,
+			activate=bool(wf.get("activate")),
+			changes_actions=wf.get("changes_actions"),
+			flaw_check_enabled=wf.get("flaw_check_enabled"),
+			grant_decide_duty_on_final=wf.get("grant_decide_duty_on_final"),
+		)
 		result["workflow_problems"] = problems
+		result["workflow_flaws"] = _map.flags.get("flaws") or []
 	_apply_people(data.get("people"), companies)
 	if data.get("load_sample_checks"):
 		load_sample_templates()
