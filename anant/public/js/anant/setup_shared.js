@@ -33,6 +33,7 @@ anant.setup.map_editor = ($el, preview) => {
 	const draw = () => {
 		const multi = rows.filter((r) => r.open_review).length > 1;
 		$el.html(`
+			<p class="text-muted small">${__("You can also set these in ERPNext's Workflow builder: each state's \"Meaning in Anant\" and each step's \"Reason needed (Anant)\". Saving here writes them back to the workflow, so both always agree.")}</p>
 			<div class="anant-table-wrap"><table class="table table-sm anant-map-table">
 				<thead><tr><th>${__("Workflow state")}</th><th>${__("Who acts (from ERPNext)")}</th><th>${__("Review")}</th>
 				${anant.setup.FLAGS.map((a) => `<th class="text-center" title="${anant.esc(a.help)}">${a.label}</th>`).join("")}</tr></thead>
@@ -62,7 +63,8 @@ anant.setup.map_editor = ($el, preview) => {
 			<p class="text-muted small">${__("Final approvers can already approve from the Review Queue without this. Leave it off for roles such as a client or director who should not manage team boards or requests.")}</p>
 			<details><summary class="text-muted">${__("Steps in this workflow ({0})", [(preview.transitions || []).length])}</summary>
 				<div class="anant-rows">${(preview.transitions || [])
-					.map((t) => `<div class="anant-item-meta">${anant.esc(t.state)} → <strong>${anant.esc(t.action)}</strong> → ${anant.esc(t.next_state)} · <span class="anant-role-badge">${anant.esc(t.allowed)}</span></div>`)
+					.map((t) => `<div class="anant-item-meta">${anant.esc(t.state)} → <strong>${anant.esc(t.action)}</strong> → ${anant.esc(t.next_state)} · <span class="anant-role-badge">${anant.esc(t.allowed)}</span>${
+					t.reason ? ` · <span class="text-muted">${anant.esc(__(t.reason))}</span>` : ""}</div>`)
 					.join("")}</div>
 				<div class="anant-map-changes"><label><b>${__("Steps that ask for changes")}</b></label>
 				<p class="text-muted small">${__("One action per line. These steps need a reason and count as asking for changes, whatever their name. This workflow's actions: {0}", [actions.map((a) => anant.esc(a)).join(", ")])}</p>

@@ -120,22 +120,28 @@ def workflow_preview(workflow: str, company: str | None = None):
 	name = frappe.db.get_value(
 		"Anant Workflow Map", {"workflow": workflow, "company": company or ["is", "not set"]}, "name"
 	)
+	# what each state means: the saved map, then the meanings set on the workflow in ERPNext, then
+	# a suggestion from the state's name (only for states nobody has set up yet)
+	set_on_workflow = (
+		{r["workflow_state"]: r for r in workflows.workflow_rows(workflow)} if workflows.has_meanings(wf) else {}
+	)
+	suggested = workflows.suggested_rows(workflow)
 	if name:
 		existing = frappe.get_doc("Anant Workflow Map", name)
 		known = {r.workflow_state: r.as_dict() for r in existing.states}
-		rows = [
-			known.get(s.state) or r
-			for s, r in zip(wf.states, workflows.suggested_rows(workflow), strict=False)
-		]
 		status = existing.status
 		changes_actions = existing.get("changes_actions") or ""
 		flaw_check_enabled = cint(existing.flaw_check_enabled)
 		grant_decide = cint(existing.grant_decide_duty_on_final)
 	else:
-		rows = workflows.suggested_rows(workflow)
+		known = {}
 		status = None
 		changes_actions = ""
 		flaw_check_enabled, grant_decide = 1, 0
+	rows = [
+		known.get(s.state) or set_on_workflow.get(s.state) or r
+		for s, r in zip(wf.states, suggested, strict=False)
+	]
 	clean = [{k: r.get(k) for k in workflows.MAP_ROW_FIELDS} for r in workflows.normalise_rows(workflow, rows)]
 	from anant.services import levels
 
@@ -159,9 +165,16 @@ def workflow_preview(workflow: str, company: str | None = None):
 		"status": status,
 		"rows": clean,
 		"transitions": [
-			{"state": t.state, "action": t.action, "next_state": t.next_state, "allowed": t.allowed}
+			{
+				"state": t.state,
+				"action": t.action,
+				"next_state": t.next_state,
+				"allowed": t.allowed,
+				"reason": t.get("anant_reason") or "",
+			}
 			for t in wf.transitions
 		],
+		"meanings_on_workflow": bool(set_on_workflow),
 		"problems": workflows.check_map_fatal(probe),
 		"warnings": workflows.check_map_flaws(probe) if flaw_check_enabled else [],
 		"changes_actions": changes_actions,
