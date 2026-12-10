@@ -345,12 +345,10 @@ def _move_forward(task) -> bool:
 def _apply(task, action):
 	"""Take a workflow step. A delegate takes it with the roles of the person they act for, so
 	the workflow lets them take that person's steps."""
-	from frappe.model.workflow import apply_workflow
-
 	from anant.services.duties import acting_roles
 
 	with acting_roles(frappe.flags.get("anant_acting_for")):
-		apply_workflow({"doctype": "Task", "name": task.name}, action)
+		workflows.run_step(task.name, action)
 	return True
 
 

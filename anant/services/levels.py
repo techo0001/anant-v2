@@ -70,10 +70,14 @@ def label_of(row) -> str:
 	return row.level_label or row.workflow_state
 
 
-def roles_at(workflow: str, state: str) -> list[str]:
-	"""Roles the workflow lets act on a task in `state` (not counting cancel steps)."""
+def roles_at(workflow: str, state: str, wf_map=None) -> list[str]:
+	"""Roles the workflow lets act on a task in `state` (not counting cancel steps). Cancel steps
+	are read from the saved map when there is one, so custom-named cancel states count."""
 	wf = frappe.get_cached_doc("Workflow", workflow)
-	stages = {r["workflow_state"]: r["stage"] for r in workflows.suggested_rows(workflow)}
+	if wf_map is not None and wf_map.get("states"):
+		stages = {r.workflow_state: r.stage for r in wf_map.states}
+	else:
+		stages = {r["workflow_state"]: r["stage"] for r in workflows.suggested_rows(workflow)}
 	return sorted(
 		{t.allowed for t in wf.transitions if t.state == state and stages.get(t.next_state) != STAGE_CANCELLED}
 	)
@@ -132,7 +136,7 @@ def describe(wf_map) -> list[dict]:
 			"label": label_of(r),
 			"workflow_state": r.workflow_state,
 			"final": is_final(r, wf_map),
-			"roles": roles_at(wf_map.workflow, r.workflow_state),
+			"roles": roles_at(wf_map.workflow, r.workflow_state, wf_map),
 		}
 		for r in level_rows(wf_map)
 	]
@@ -146,7 +150,7 @@ def people_at(task, row, exclude=()) -> list[str]:
 	wf_map = workflows.get_map(task.get("company"))
 	if not wf_map or not row:
 		return []
-	roles = roles_at(wf_map.workflow, row.workflow_state)
+	roles = roles_at(wf_map.workflow, row.workflow_state, wf_map)
 	if not roles:
 		return []
 	users = frappe.get_all(
@@ -487,30 +491,47 @@ def round_view(rnd, task=None, wf_map=None, actions=None) -> dict:
 	}
 
 
+NEVER_AUTO_DUTY = ("Administrator", "System Manager", "All", "Guest", "Desk User")
+
+
 def ensure_review_duty(wf_map) -> list[str]:
-	"""Roles that act at an earlier level need the Review duty to open the Review Queue. Give it to
-	those that hold neither Review nor Decide yet. Returns the roles that were added."""
-	from anant.constants import DUTY_REVIEW
+	"""Give the roles of a review chain the duties they need to act.
+
+	Roles at an earlier level get "Review submitted work" (Review Queue). Roles at the final level
+	make the decision, so they get "Decide on reviews and approve requests", unless they are roles
+	that do the work (hold "Work on tasks"; for example Projects User), which only get Review.
+	Roles that already hold Review or Decide are left alone. Returns "duty: role" for each row
+	added, so setup can say what changed."""
+	from anant.constants import DUTY_REVIEW, DUTY_WORK
 	from anant.services.duties import clear_cache, get_duty_roles
 
 	if not is_multi(wf_map):
 		return []
 	held = get_duty_roles()
-	have = set(held.get(DUTY_REVIEW, set())) | set(held.get(DUTY_DECIDE, set()))
+	deciders = set(held.get(DUTY_DECIDE, set()))
+	have = set(held.get(DUTY_REVIEW, set())) | deciders
+	workers = set(held.get(DUTY_WORK, set()))
 	added = []
 	for row in level_rows(wf_map):
-		if is_final(row, wf_map):
-			continue
-		for role in roles_at(wf_map.workflow, row.workflow_state):
-			if role not in have and role not in added and role not in ("Administrator", "System Manager", "All", "Guest", "Desk User"):
-				added.append(role)
+		final = is_final(row, wf_map)
+		for role in roles_at(wf_map.workflow, row.workflow_state, wf_map):
+			if role in NEVER_AUTO_DUTY or role in deciders:
+				continue
+			if final and role not in workers:
+				duty = DUTY_DECIDE
+			elif role in have:
+				continue
+			else:
+				duty = DUTY_REVIEW
+			if (duty, role) not in added:
+				added.append((duty, role))
 	if added:
 		settings = frappe.get_doc("Anant Settings")
-		for role in added:
-			settings.append("duties", {"duty": DUTY_REVIEW, "role": role})
+		for duty, role in added:
+			settings.append("duties", {"duty": duty, "role": role})
 		settings.save(ignore_permissions=True)
 		clear_cache()
-	return added
+	return [f"{duty}: {role}" for duty, role in added]
 
 
 def waiting_steps(user: str | None = None, limit: int = 100) -> list[dict]:
@@ -538,7 +559,7 @@ def waiting_steps(user: str | None = None, limit: int = 100) -> list[dict]:
 		level_states = {r.workflow_state for r in level_rows(wf_map)}
 		reviewer_roles = set()
 		for r in level_rows(wf_map):
-			reviewer_roles |= set(roles_at(workflow, r.workflow_state))
+			reviewer_roles |= set(roles_at(workflow, r.workflow_state, wf_map))
 		stage_of = {r.workflow_state: r.stage for r in wf_map.states}
 		for s in wf.states:
 			if s.state in level_states or stage_of.get(s.state) in (STAGE_CANCELLED, None):

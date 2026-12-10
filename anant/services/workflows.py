@@ -11,7 +11,7 @@ import re
 
 import frappe
 from frappe import _
-from frappe.utils import now_datetime
+from frappe.utils import cint, now_datetime
 
 from anant.constants import (
 	STAGE_CANCELLED,
@@ -243,6 +243,16 @@ def suggested_rows(workflow: str) -> list[dict]:
 				"notify_manager": 1 if stage in (STAGE_IN_REVIEW, STAGE_DONE) else 0,
 			}
 		)
+	# a "done" state with a step on to another done state (Approved -> Completed) is a hop before
+	# the end: as Done it would hide that last step, so suggest In progress (gated by the review
+	# before it, so the owner may close it)
+	stage_of = {r["workflow_state"]: r["stage"] for r in rows}
+	for r in rows:
+		if r["stage"] == STAGE_DONE and any(
+			t.state == r["workflow_state"] and t.next_state != t.state and stage_of.get(t.next_state) == STAGE_DONE
+			for t in wf.transitions
+		):
+			r.update(stage=STAGE_IN_PROGRESS, start_timer=0, notify_manager=1)
 	return rows
 
 
@@ -251,6 +261,52 @@ def suggested_rows_with_levels(workflow: str) -> list[dict]:
 	from anant.services import levels
 
 	return levels.detect(workflow, suggested_rows(workflow))
+
+
+def gated_states(wf, wf_map) -> set[str]:
+	"""States a task can only be in after passing a review or check: the review and check states
+	themselves, and states reached only from them (for example "Approved" between "Team Lead
+	review" and "Completed"). Done states count as passed."""
+	rows = {r.workflow_state: r for r in wf_map.states}
+	gated = {s for s, r in rows.items() if r.open_review or r.checks_must_pass}
+	if not gated:
+		return set()
+	passed = {s for s, r in rows.items() if r.stage == STAGE_DONE}
+	start = wf.states[0].state if wf.states else None
+	incoming: dict[str, set] = {}
+	for t in wf.transitions:
+		incoming.setdefault(t.next_state, set()).add(t.state)
+	changed = True
+	while changed:
+		changed = False
+		for state, row in rows.items():
+			if state in gated or state == start or row.stage in (STAGE_DONE, STAGE_CANCELLED):
+				continue
+			sources = incoming.get(state, set())
+			if sources and sources <= gated | passed:
+				gated.add(state)
+				changed = True
+	return gated
+
+
+def check_map_warnings(wf_map) -> list[str]:
+	"""Things that do not stop a map from working but often surprise people, in plain words."""
+	warnings = []
+	if not wf_map or not wf_map.get("workflow"):
+		return warnings
+	wf = frappe.get_cached_doc("Workflow", wf_map.workflow)
+	stage_of = {r.workflow_state: r.stage for r in wf_map.states}
+	for t in wf.transitions:
+		if stage_of.get(t.state) in (STAGE_NOT_STARTED, STAGE_IN_PROGRESS, STAGE_CHANGES) and not cint(
+			t.allow_self_approval
+		):
+			warnings.append(
+				_(
+					"Step '{0}' from '{1}' does not allow self approval, so people cannot take it on tasks "
+					"they created themselves. Tick 'Allow Self Approval' on it in the workflow if they should."
+				).format(t.action, t.state)
+			)
+	return warnings
 
 
 def check_map(wf_map) -> list[str]:
@@ -272,12 +328,10 @@ def check_map(wf_map) -> list[str]:
 	done_states = {r.workflow_state for r in wf_map.states if r.stage == STAGE_DONE}
 	if not done_states:
 		problems.append(_("No state is mapped to Done, so tasks could never finish."))
-	review_states = {r.workflow_state for r in wf_map.states if r.open_review}
-	check_states = {r.workflow_state for r in wf_map.states if r.checks_must_pass}
-	gate_states = review_states | check_states
-	if gate_states:
+	gated = gated_states(wf, wf_map)
+	if gated:
 		for t in wf.transitions:
-			if t.next_state in done_states and t.state not in gate_states | done_states:
+			if t.next_state in done_states and t.state not in gated | done_states:
 				problems.append(
 					_("'{0}' can go straight to '{1}' without passing a review or check.").format(
 						t.state, t.next_state
@@ -481,7 +535,13 @@ def repair_v1_copy() -> str | None:
 	return new
 
 
-def save_map(workflow: str, rows: list[dict], company: str | None = None, activate: bool = False):
+def save_map(
+	workflow: str,
+	rows: list[dict],
+	company: str | None = None,
+	activate: bool = False,
+	changes_actions: str | None = None,
+):
 	"""Create or update the map for (workflow, company). Returns (map, problems)."""
 	name = frappe.db.get_value(
 		"Anant Workflow Map", {"workflow": workflow, "company": company or ["is", "not set"]}, "name"
@@ -489,6 +549,9 @@ def save_map(workflow: str, rows: list[dict], company: str | None = None, activa
 	wf_map = frappe.get_doc("Anant Workflow Map", name) if name else frappe.new_doc("Anant Workflow Map")
 	wf_map.workflow = workflow
 	wf_map.company = company
+	if changes_actions is not None:
+		wf_map.changes_actions = changes_actions
+		frappe.local.anant_changes_actions = None
 	wf_map.flags.all_companies = not company
 	wf_map.set("states", [])
 	from anant.services import levels
@@ -519,15 +582,18 @@ def save_map(workflow: str, rows: list[dict], company: str | None = None, activa
 	wf_map.last_checked = now_datetime()
 	if activate and not problems:
 		wf_map.status = "Active"
+	elif problems:
+		wf_map.status = wf_map.status or "Draft"
 	elif not wf_map.status or wf_map.status == "Needs review":
-		wf_map.status = "Draft" if problems else (wf_map.status or "Draft")
+		# saved again with nothing wrong: back in use if its workflow is the live one
+		wf_map.status = "Active" if frappe.db.get_value("Workflow", workflow, "is_active") else "Draft"
 	wf_map.save(ignore_permissions=True)
 	if activate and not problems:
 		set_workflow_active(workflow)
 	if wf_map.status == "Active":
 		from anant.services import levels as review_levels
 
-		review_levels.ensure_review_duty(wf_map)
+		wf_map.flags.duties_added = review_levels.ensure_review_duty(wf_map)
 		from anant.services import backfill
 
 		backfill.enqueue(force=True)  # existing tasks take their stage from the new map
@@ -584,12 +650,26 @@ NO_WORKFLOW_STEPS = (
 )
 
 
-_REASON_WORDS = re.compile(r"amend|send back|sent back|reject|rework|return")
+_REASON_WORDS = re.compile(
+	r"amend|send back|sent back|send it back|reject|rework|return|change|revis|redo|decline|disapprov|not approv"
+)
+
+
+def _changes_actions() -> set[str]:
+	"""Actions an administrator marked as asking for changes on any map (Anant Setup > Workflows)."""
+	cached = getattr(frappe.local, "anant_changes_actions", None)
+	if cached is None:
+		cached = set()
+		for text in frappe.get_all("Anant Workflow Map", filters={"changes_actions": ["is", "set"]}, pluck="changes_actions"):
+			cached |= {line.strip().lower() for line in (text or "").splitlines() if line.strip()}
+		frappe.local.anant_changes_actions = cached
+	return cached
 
 
 def needs_reason(action: str | None, stage: str | None) -> bool:
 	"""Sending work back always needs a written reason (the Amendment Remarks)."""
-	return stage == STAGE_CHANGES or bool(_REASON_WORDS.search((action or "").lower()))
+	name = (action or "").strip().lower()
+	return stage == STAGE_CHANGES or bool(_REASON_WORDS.search(name)) or name in _changes_actions()
 
 
 def _with_reason(steps: list[dict], current_stage: str | None = None) -> list[dict]:
@@ -797,11 +877,28 @@ def transitions_for_many(tasks, user: str | None = None) -> dict[str, list[dict]
 	return out
 
 
+def run_step(task_name: str, action: str):
+	"""Take an ERPNext workflow step on a task.
+
+	In ERPNext the role on a transition decides who may take it, but saving the task also needs
+	Task write permission. Custom reviewer roles (Tech Lead, Client Reviewer) often have the role on
+	the transition and no write on Task. When the workflow itself offers this step to the user,
+	the save goes ahead without the write check; the workflow's own rules (roles, conditions, self
+	approval) and Anant's task rules still run."""
+	from frappe.model.workflow import apply_workflow, get_transitions
+
+	doc = frappe.get_doc("Task", task_name)
+	if not frappe.has_permission("Task", "write", doc):
+		offered = {t.action for t in get_transitions(doc)}
+		if action not in offered:
+			frappe.throw(_("You cannot take the step '{0}' on this task.").format(_(action)), frappe.PermissionError)
+		doc.flags.ignore_permissions = True
+	return apply_workflow(doc, action)
+
+
 def apply_to_stage(task, stage: str, required: bool = True) -> bool:
 	"""Move the task to `stage`: with a workflow, apply the first action the user may take that
 	leads there; with no workflow, set the matching ERPNext Task status."""
-	from frappe.model.workflow import apply_workflow
-
 	if not task_state(task):
 		if stage not in STAGE_TASK_STATUS:
 			return False
@@ -811,7 +908,7 @@ def apply_to_stage(task, stage: str, required: bool = True) -> bool:
 		return True
 	for t in transitions_for(task):
 		if t["stage"] == stage:
-			apply_workflow({"doctype": "Task", "name": task.name}, t["action"])
+			run_step(task.name, t["action"])
 			return True
 	if required:
 		frappe.throw(
