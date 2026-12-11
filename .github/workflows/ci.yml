@@ -67,7 +67,7 @@ jobs:
       - name: System packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends mariadb-client libmariadb-dev wkhtmltopdf
+          sudo apt-get install -y --no-install-recommends mariadb-client libmariadb-dev pkg-config
           npm install -g yarn
 
       - name: Cache pip
