@@ -94,6 +94,8 @@ jobs:
           bench --site test.local install-app erpnext
           bench --site test.local install-app anant
           bench --site test.local set-config allow_tests true
+          # ERPNext's own test bootstrap: companies and master data the tests need
+          bench --site test.local execute erpnext.tests.utils.BootStrapTestData
 
       - name: Run the tests
         run: |
