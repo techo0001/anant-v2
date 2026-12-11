@@ -112,6 +112,29 @@ anant.setup.map_editor = ($el, preview) => {
 	return read;
 };
 
+// Duties the review chain needs, proposed after a workflow map is saved. Nothing is given until
+// the administrator agrees (saving a map or running migrate never widens permissions).
+anant.setup.offer_duties = (rows, done) => {
+	if (!(rows || []).length) return done && done();
+	const d = new frappe.ui.Dialog({
+		title: __("Give these duties?"),
+		fields: [{ fieldtype: "HTML", fieldname: "list" }],
+		primary_action_label: __("Give duties"),
+		primary_action() {
+			anant.call("setup.give_duties", { rows: JSON.stringify(rows) }, d.get_primary_btn()).then((added) => {
+				d.hide();
+				frappe.show_alert({ message: __("{0} duties given", [(added || []).length]), indicator: "green" });
+				done && done();
+			});
+		},
+		secondary_action_label: __("Not now"),
+		secondary_action() { d.hide(); done && done(); },
+	});
+	d.get_field("list").$wrapper.html(`<p>${__("The roles at this workflow's review levels need these duties to see the Review Queue and act. You can change them later under Duties and roles.")}</p>
+		<ul>${rows.map((r) => `<li>${anant.esc(__(r.duty))}: <b>${anant.esc(r.role)}</b></li>`).join("")}</ul>`);
+	d.show();
+};
+
 // Advice from the flaw check: amber, never blocking.
 anant.setup.show_flaws = ($el, flaws, fatal = []) => {
 	const f = flaws || [];

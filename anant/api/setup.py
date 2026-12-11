@@ -238,8 +238,18 @@ def save_workflow_map(
 		"status": wf_map.status,
 		"problems": problems,
 		"warnings": wf_map.flags.get("flaws") or [],
-		"duties_added": wf_map.flags.duties_added or [],
+		"duties_proposed": wf_map.flags.duties_proposed or [],
 	}
+
+
+@frappe.whitelist(methods=["POST"])
+def give_duties(rows: str | list):
+	"""Give the duties Anant proposed after a workflow map was saved, once the administrator agrees."""
+	_guard()
+	from anant.services import levels
+
+	rows = frappe.parse_json(rows) if isinstance(rows, str) else rows
+	return levels.give_duties(rows)
 
 
 @frappe.whitelist(methods=["GET", "POST"])
@@ -323,10 +333,21 @@ def people():
 		order_by="full_name asc",
 		limit=1000,
 	)
+	limited = set(
+		frappe.get_all("User Permission", filters={"allow": "Company"}, pluck="user", distinct=True)
+	)
+	for user in users:
+		# a first Company limit narrows what the person sees across all of ERPNext
+		user.company_limited = user.name in limited
 	return users
 
 
-def _apply_people(rows, companies):
+def _apply_people(rows, companies, limit_new_users: bool = False) -> list[str]:
+	"""Give each picked person their role profile's roles and the chosen companies. A person with
+	no Company limit yet sees every company today; their first limit would hide the other
+	companies from them everywhere in ERPNext, so they are only limited when the administrator
+	ticked that. Returns the people left unlimited."""
+	left_open = []
 	for row in rows or []:
 		user = row.get("user")
 		profile = row.get("role_profile")
@@ -345,6 +366,9 @@ def _apply_people(rows, companies):
 				roles = [r for r in roles if r in ANANT_ROLES]
 			doc.flags.ignore_permissions = True
 			doc.add_roles(*roles)
+		if not limit_new_users and not frappe.db.exists("User Permission", {"user": user, "allow": "Company"}):
+			left_open.append(user)
+			continue
 		for company in row.get("companies") or companies or []:
 			if not frappe.db.exists(
 				"User Permission", {"user": user, "allow": "Company", "for_value": company}
@@ -358,6 +382,7 @@ def _apply_people(rows, companies):
 						"apply_to_all_doctypes": 1,
 					}
 				).insert(ignore_permissions=True)
+	return left_open
 
 
 @frappe.whitelist(methods=["POST"])
@@ -386,7 +411,8 @@ def apply_wizard(payload: str | dict):
 		)
 		result["workflow_problems"] = problems
 		result["workflow_flaws"] = _map.flags.get("flaws") or []
-	_apply_people(data.get("people"), companies)
+		result["duties_proposed"] = _map.flags.get("duties_proposed") or []
+	result["not_limited"] = _apply_people(data.get("people"), companies, bool(cint(data.get("limit_new_users"))))
 	if data.get("load_sample_checks"):
 		load_sample_templates()
 	if data.get("sample_data"):

@@ -31,6 +31,26 @@ def get_duty_roles() -> dict[str, set[str]]:
 	return result
 
 
+# roles that cover everyone (or nobody in particular): giving them a duty would open Anant's
+# screens, and the Project access that comes with duties, to every user or to visitors
+NEVER_DUTY_ROLES = ("Guest", "All", "Administrator", "Desk User")
+
+
+def role_may_hold_duties(role: str) -> bool:
+	if not role or role in NEVER_DUTY_ROLES:
+		return False
+	desk = frappe.db.get_value("Role", role, "desk_access")
+	return desk is not None and bool(int(desk))
+
+
+def check_role_may_hold_duties(role: str):
+	if not role_may_hold_duties(role):
+		frappe.throw(
+			_("{0} cannot hold an Anant duty: pick a role given to particular people who use the desk.").format(role),
+			frappe.PermissionError,
+		)
+
+
 def clear_cache():
 	frappe.cache.delete_value(CACHE_KEY)
 

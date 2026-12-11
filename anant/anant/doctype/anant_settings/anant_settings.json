@@ -22,6 +22,7 @@
   "cb_defaults",
   "exit_checklist",
   "protected_task_fields",
+  "max_delegation_days",
   "duties_tab",
   "duties_help",
   "duties",
@@ -134,6 +135,14 @@
    "description": "Extra Task fields (one fieldname per line) that only project managers may change, for example custom_anant_qc_required. Anant's own counters, and the due date while deadline extensions are on, are always protected."
   },
   {
+   "default": "30",
+   "description": "Longest time one person can act for someone who is away (Out of office). Longer absences need a new period.",
+   "fieldname": "max_delegation_days",
+   "fieldtype": "Int",
+   "label": "Longest out-of-office period (days)",
+   "non_negative": 1
+  },
+  {
    "fieldname": "duties_tab",
    "fieldtype": "Tab Break",
    "label": "Duties and roles"
@@ -163,7 +172,7 @@
  "index_web_pages_for_search": 0,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-11 15:05:00.000000",
+ "modified": "2026-12-11 17:00:00.000000",
  "modified_by": "Administrator",
  "module": "Anant",
  "name": "Anant Settings",

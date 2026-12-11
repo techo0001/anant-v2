@@ -316,7 +316,7 @@ def on_todo_change(todo, method=None):
 	"""
 	if todo.reference_type != "Task" or todo.status != "Open" or not todo.allocated_to:
 		return
-	if frappe.flags.in_import or frappe.flags.in_migrate or frappe.flags.in_install:
+	if frappe.flags.in_migrate or frappe.flags.in_install or frappe.flags.get("anant_internal_import"):
 		return
 	from anant.constants import DUTY_ASSIGN
 	from anant.services.duties import has_duty, user_can_access_project

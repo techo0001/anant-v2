@@ -230,9 +230,7 @@ anant.ui.register("anant-setup", __("Anant Setup"), (page) => {
 							.then((r) => {
 								d.hide();
 								frappe.show_alert({ message: __("{0} is now the task workflow. {1} open tasks moved.", [anant.esc(wf), r.migrated || 0]), indicator: "green" }, 8);
-								if ((r.duties_added || []).length)
-									frappe.msgprint({ title: __("Duties given"), indicator: "blue", message: `<ul>${r.duties_added.map((x) => `<li>${anant.esc(x)}</li>`).join("")}</ul>` });
-								render();
+								anant.setup.offer_duties(r.duties_proposed, render);
 							});
 					},
 				});
@@ -267,11 +265,11 @@ anant.ui.register("anant-setup", __("Anant Setup"), (page) => {
 					anant.call("setup.save_workflow_map", args, this).then((r) => {
 						if (r.problems.length) return anant.setup.show_problems($host.find(".anant-problems"), r.problems);
 						frappe.show_alert({ message: __("Saved"), indicator: "green" });
-						const notes = (r.duties_added || []).map((d) => __("Duty given: {0}", [anant.esc(d)]));
-						if (notes.length)
-							frappe.msgprint({ title: __("Check these"), indicator: "blue", message: `<ul>${notes.map((n) => `<li>${n}</li>`).join("")}</ul>` });
-						if ((r.warnings || []).length && read.settings().flaw_check_enabled) anant.setup.show_flaws($host.find(".anant-flaws"), r.warnings);
-						else render();
+						const flaws = (r.warnings || []).length && read.settings().flaw_check_enabled;
+						anant.setup.offer_duties(r.duties_proposed, () => {
+							if (flaws) anant.setup.show_flaws($host.find(".anant-flaws"), r.warnings);
+							else render();
+						});
 					});
 				});
 			});

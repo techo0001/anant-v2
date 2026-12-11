@@ -65,7 +65,8 @@
    "fieldtype": "Link",
    "in_list_view": 1,
    "label": "By",
-   "options": "User"
+   "options": "User",
+   "permlevel": 1
   },
   {
    "default": "Now",
@@ -130,7 +131,7 @@
  "in_create": 1,
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-11 15:00:00.000000",
+ "modified": "2026-12-11 17:00:00.000000",
  "modified_by": "Administrator",
  "module": "Anant",
  "name": "Anant Activity",
@@ -171,6 +172,21 @@
    "read": 1,
    "report": 1,
    "role": "Anant Viewer"
+  },
+  {
+   "permlevel": 1,
+   "read": 1,
+   "role": "System Manager"
+  },
+  {
+   "permlevel": 1,
+   "read": 1,
+   "role": "Anant Administrator"
+  },
+  {
+   "permlevel": 1,
+   "read": 1,
+   "role": "Anant Project Manager"
   }
  ],
  "row_format": "Dynamic",

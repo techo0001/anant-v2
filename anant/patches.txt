@@ -16,3 +16,4 @@ anant.patches.v2_0.native_workflow_states
 anant.patches.v2_0.share_from_collaboration
 anant.patches.v2_0.admins_decide
 anant.patches.v2_0.inspection_values
+anant.patches.v2_0.no_duties_for_everyone

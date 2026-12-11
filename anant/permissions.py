@@ -36,6 +36,8 @@ RULES = {
 	"Anant Deadline Extension": ((), ("requested_by",)),
 	"Anant Handover": ((), ("from_user", "to_user", "decided_by")),
 	"Anant Collaboration Request": ((), ("requested_by", "ask_user", "approved_by")),
+	# who did each thing is a level 1 field (blind audit hides inspectors from the task's people)
+	"Anant Activity": ((), ("user",)),
 }
 
 
@@ -110,3 +112,7 @@ def handover_query(user=None):
 
 def collaboration_query(user=None):
 	return _query("Anant Collaboration Request", user)
+
+
+def activity_query(user=None):
+	return _query("Anant Activity", user)

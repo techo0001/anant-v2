@@ -25,7 +25,14 @@ from anant.services.settings import company_settings, get_settings
 def _owner_exempt(doc) -> bool:
 	"""Templates, file imports and migrate, and tasks ERPNext copies from a project template
 	(they get an owner before work starts) do not need an owner when they are created."""
-	return bool(doc.get("is_template") or _bulk_load() or doc.get("template_task") or doc.flags.get("anant_internal"))
+	return bool(
+		doc.get("is_template")
+		or _bulk_load()
+		# imported rows get their owner from Assigned To afterwards, like tasks made by other apps
+		or frappe.flags.in_import
+		or doc.get("template_task")
+		or doc.flags.get("anant_internal")
+	)
 
 
 def validate(doc, method=None):
@@ -80,6 +87,16 @@ def _team_key(task) -> list[tuple]:
 	return sorted((r.user, r.member_role, round(float(r.share or 0), 2)) for r in (task.get("anant_team") or []) if r.user)
 
 
+def _template_exempt(doc) -> bool:
+	"""Template tasks, and tasks ERPNext is copying from a project template with no task users yet,
+	are not checked. Judged on the saved task, never on what this save sends: otherwise anyone who
+	can edit a task could set "template task" in the same save and rewrite its team (audit F-03)."""
+	if doc.is_new():
+		return bool(doc.get("is_template") or (doc.get("template_task") and not doc.get("anant_team")))
+	before = doc.get_doc_before_save()
+	return bool(before is not None and before.get("is_template"))
+
+
 def _check_team_change(doc):
 	"""Picking the Task Owner and collaborators takes the "Assign task users" duty. Without it, a
 	person who makes a task owns it themselves and cannot change the task users. Anant's own flows
@@ -92,8 +109,7 @@ def _check_team_change(doc):
 		me == "Administrator"
 		or doc.flags.get("anant_internal")
 		or _bulk_load()
-		or doc.get("is_template")
-		or doc.get("template_task")
+		or _template_exempt(doc)
 		or has_duty(DUTY_ASSIGN, company=doc.get("company"))
 	):
 		return
@@ -122,14 +138,26 @@ def _check_team_change(doc):
 # Task fields that only Anant's own flows (or a project manager) change. People on a task can edit
 # the task through its share, and ERPNext's "read only" only hides a field on the form, so these
 # are checked on save. Sites can add their own fields in Anant Settings (Protected task fields).
-PROTECTED_FIELDS = ("anant_checks_required", "anant_review_round", "anant_review_via", "anant_rework_count")
+PROTECTED_FIELDS = (
+	"anant_checks_required",
+	"anant_review_round",
+	"anant_review_via",
+	"anant_rework_count",
+	# these decide which checks apply to the task: whether it is a template (no team guard), what
+	# it waits for (the dependency gate), and whose project and company rules cover it
+	"is_template",
+	"template_task",
+	"depends_on",
+	"project",
+	"company",
+)
 
 
 def protected_fields() -> list[str]:
 	from anant.services.reviews import MIRROR_REWORK_FIELDS
 
 	meta = frappe.get_meta("Task")
-	fields = list(PROTECTED_FIELDS) + [f for f in MIRROR_REWORK_FIELDS if meta.has_field(f)]
+	fields = [f for f in PROTECTED_FIELDS if meta.has_field(f)] + [f for f in MIRROR_REWORK_FIELDS if meta.has_field(f)]
 	extra = get_settings().get("protected_task_fields") or ""
 	fields += [line.strip() for line in extra.splitlines() if line.strip() and meta.has_field(line.strip())]
 	if get_settings().get("enable_extensions"):
@@ -171,6 +199,8 @@ def _same_value(fieldname: str, a, b) -> bool:
 	kind = df.fieldtype if df else "Data"
 	if not a and not b:
 		return True
+	if kind in ("Table", "Table MultiSelect"):
+		return _rows_key(a) == _rows_key(b)
 	if kind in ("Date", "Datetime"):
 		if not a or not b:
 			return False
@@ -180,6 +210,24 @@ def _same_value(fieldname: str, a, b) -> bool:
 	if kind in ("Float", "Currency", "Percent"):
 		return flt(a) == flt(b)
 	return str(a or "") == str(b or "")
+
+
+def _rows_key(rows) -> list:
+	"""A child table's contents, ignoring row names and order. Fetched copies (for example the
+	subject of a task depended on) follow their link, so they are left out."""
+	from frappe.model import no_value_fields
+
+	out = []
+	for r in rows or []:
+		d = r.as_dict() if hasattr(r, "as_dict") else frappe._dict(r)
+		meta = frappe.get_meta(d.get("doctype")) if d.get("doctype") else None
+		keys = (
+			[f.fieldname for f in meta.fields if f.fieldtype not in no_value_fields and not f.fetch_from]
+			if meta
+			else [k for k in d if not k.startswith("_") and k not in ("name", "idx", "parent", "parentfield", "parenttype", "doctype")]
+		)
+		out.append(tuple((k, str(d.get(k) or "")) for k in sorted(keys)))
+	return sorted(out)
 
 
 def _check_mapped_state(doc, old_state, wf_map):
@@ -353,11 +401,14 @@ def _check_dependencies(doc):
 
 
 def _bulk_load() -> bool:
-	"""Fixture sync and file imports during migrate: keep the stage, skip logs, checks and alerts.
+	"""Fixture sync during migrate or install, and Anant's own v1 import: keep the stage, skip
+	logs, checks and alerts. Tasks loaded this way get their task team later from the "bring in
+	existing tasks" job.
 
-	Tasks loaded this way get their task team later from the "bring in existing tasks" job.
-	"""
-	return bool(frappe.flags.in_import or frappe.flags.in_migrate or frappe.flags.in_install)
+	A Data Import from the desk is not a bulk load: anyone with Import on Task could otherwise
+	complete tasks past failing inspections, change protected fields and teams, and leave no
+	activity trace (audit F-04)."""
+	return bool(frappe.flags.in_migrate or frappe.flags.in_install or frappe.flags.get("anant_internal_import"))
 
 
 def after_insert(doc, method=None):

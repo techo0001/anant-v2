@@ -61,41 +61,48 @@ def adopt_workflow() -> dict:
 	"""Make Anant work with the site's own Task workflow with no manual setup (runs on install and
 	migrate).
 
+	This never changes which workflow is live and never copies one: a migrate must not swap a
+	site's approval workflow behind the administrator's back.
+
 	- If the active workflow has steps whose conditions cannot run on this site (for example rules
-	  that read Anant v1 records), make a working copy without them and use the copy instead. The
-	  original is kept, inactive, so nothing is lost.
+	  that read Anant v1 records), its maps are marked "Needs review" and the problem is logged.
+	  Anant Setup lists the broken steps; the administrator makes a working copy and switches to
+	  it there.
 	- If the workflow in use has no Anant map yet, map its states with the suggested stages.
 	Maps an administrator already made are left alone.
 	"""
 	active = active_workflow()
 	if not active:
 		return {"workflow": None}
-	target = active
-	copied = False
-	if broken_conditions(frappe.get_doc("Workflow", active)):
-		earlier = f"{active} (working copy)"
-		if frappe.db.exists("Workflow", earlier) and not broken_conditions(frappe.get_doc("Workflow", earlier)):
-			target = earlier
-		else:
-			target = working_copy(active)
-			copied = True
-	elif frappe.db.exists(
+	broken = broken_conditions(frappe.get_doc("Workflow", active))
+	if broken:
+		for name in frappe.get_all(
+			"Anant Workflow Map", filters={"workflow": active, "status": "Active"}, pluck="name"
+		):
+			frappe.db.set_value("Anant Workflow Map", name, "status", "Needs review")
+		frappe.log_error(
+			title="Anant: the task workflow has steps that cannot run on this site",
+			message=f"{active}:\n" + "\n".join(broken),
+		)
+		return {"workflow": active, "broken": broken}
+	if frappe.db.exists(
 		"Anant Workflow Map", {"workflow": active, "status": ["in", ["Active", "Needs review"]]}
 	):
 		return {"workflow": active}
-	name = frappe.db.get_value("Anant Workflow Map", {"workflow": target, "company": ["is", "not set"]}, "name")
+	name = frappe.db.get_value("Anant Workflow Map", {"workflow": active, "company": ["is", "not set"]}, "name")
 	rows = (
 		[r.as_dict() for r in frappe.get_doc("Anant Workflow Map", name).states]
 		if name
-		else workflow_rows(target)
+		else workflow_rows(active)
 	)
-	_map, problems = save_map(target, rows, None, activate=True)
+	# the workflow is already the live one: saving its map does not switch anything
+	_map, problems = save_map(active, rows, None, activate=True)
 	if problems:
 		frappe.log_error(
 			title="Anant could not start using a workflow on its own",
-			message=f"{target}:\n" + "\n".join(problems),
+			message=f"{active}:\n" + "\n".join(problems),
 		)
-	return {"workflow": target, "replaced": active if target != active else None, "copied": copied, "problems": problems}
+	return {"workflow": active, "problems": problems}
 
 
 def get_map(company: str | None, workflow: str | None = None):
@@ -1122,7 +1129,8 @@ def save_map(
 	if wf_map.status == "Active":
 		from anant.services import levels as review_levels
 
-		wf_map.flags.duties_added = review_levels.ensure_review_duty(wf_map)
+		# duties are proposed, never granted as a side effect of saving a map (or of a migrate)
+		wf_map.flags.duties_proposed = review_levels.review_duty_proposals(wf_map)
 		from anant.services import backfill
 
 		backfill.enqueue(force=True)  # existing tasks take their stage from the new map
@@ -1641,7 +1649,7 @@ def enable_workflow(
 				_("{0} open tasks with no workflow state were put in '{1}'.").format(len(empty), target_states[0]),
 			)
 	_reconcile_rounds(moved_names, wf_map, workflow)
-	duties_added = wf_map.flags.get("duties_added") or levels.ensure_review_duty(wf_map)
+	duties_proposed = wf_map.flags.get("duties_proposed") or levels.review_duty_proposals(wf_map)
 	sync_kanban_board(workflow)
 	from anant.services import backfill
 
@@ -1649,7 +1657,7 @@ def enable_workflow(
 	return {
 		"workflow": workflow,
 		"status": wf_map.status,
-		"duties_added": duties_added,
+		"duties_proposed": duties_proposed,
 		"flaws": flaws,
 		"migrated": migrated,
 	}

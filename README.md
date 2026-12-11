@@ -50,14 +50,17 @@ workflow maps.
   one place (`anant/events/task.py`). It never overrides ERPNext classes, forms or whitelisted methods.
 - **Workflows are ERPNext workflows.** Build a Task workflow in ERPNext's Workflow screen, then map
   each state to one of Anant's six stages in **Anant Setup > Workflows** (Not started, In progress, In
-  review, Changes needed, Done, Cancelled). Anant only switches a workflow on after you confirm.
-  If someone edits the workflow later, its map is marked "Needs review".
+  review, Changes needed, Done, Cancelled). Anant only switches a workflow on after you confirm;
+  `bench migrate` never switches or copies one. If someone edits the workflow later, or it has
+  steps whose conditions cannot run on the site, its map is marked "Needs review".
 - **Permissions are ERPNext permissions.** Role Permissions decide what each role may do, User
   Permissions on Company and Project decide which records people see. Task team members get the task
   shared with them.
 - **Duties, not role names.** Code checks duties (for example "Decide on reviews and approve
   requests"). Anant Settings maps duties to roles, so your own roles (Site Head, Junior Engineer)
-  work without code changes. Screens follow duties too.
+  work without code changes. Screens follow duties too. Saving a workflow map only proposes the
+  duties its review roles need; nothing is given until you agree. Guest, All, Desk User and roles
+  without desk access can never hold a duty.
 - **Quality Action is reused** for corrective actions from failed quality and safety inspections.
   ERPNext's stock Quality Inspection is not used, because it cannot point at a Task.
 - **No workflow needed to start.** With no active Task workflow, stages follow ERPNext's Task status
@@ -122,9 +125,12 @@ Also in this version:
 - **Review levels.** A Task workflow with several review states (for example Tech Lead review, then
   Team Lead approval) becomes a review chain: earlier levels recommend, the final level decides.
   A project can skip earlier levels ("Final approver only").
-- **Out of office.** Reviewers and managers name a delegate for a date range (optionally one
-  company). The delegate acts with the absent person's workflow roles, and the log says so.
-  Setting Anant up is never delegated.
+- **Out of office.** Reviewers, approvers, inspectors and managers name a delegate for a date
+  range (optionally one company), up to the limit in Anant Settings (30 days by default). The
+  delegate must be an active desk user who can see the company. The delegate acts with the absent
+  person's workflow roles, and the log says so. Setting Anant up is never delegated.
+- **Blind audit.** With "hide inspector from team" on, the task's people cannot find the inspector
+  through the inspection's Assigned To, its "last changed by", version history or the activity log.
 - **Service levels.** Hours per company for reviews, approvals and inspections; an hourly job tells
   managers once about each item over its time, and an optional morning summary.
 - **Inspections.** Postpone, waive (never an inspection that stopped work), certificates (PDF), photos,

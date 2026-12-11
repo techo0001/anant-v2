@@ -564,14 +564,15 @@ def setup_project_access():
 	holds an Anant duty gets select and read on Project (limited by User Permissions as usual), so
 	team members can move their own tasks. Shipped as Custom DocPerm rows, visible in Role Permission
 	Manager. Runs again whenever the Duties table changes, so custom roles are covered too."""
-	from anant.services.duties import get_duty_roles
+	from anant.services.duties import get_duty_roles, role_may_hold_duties
 
 	roles = set(ANANT_ROLES)
 	for duty_roles in get_duty_roles().values():
 		roles |= duty_roles
 	roles.discard("System Manager")
 	for role in sorted(roles):
-		if not frappe.db.exists("Role", role):
+		# never Guest, All or roles without desk access, whatever the Duties table says
+		if not role_may_hold_duties(role):
 			continue
 		if frappe.db.exists("Custom DocPerm", {"parent": "Project", "role": role, "permlevel": 0}):
 			continue

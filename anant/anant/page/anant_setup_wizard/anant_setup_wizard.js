@@ -9,7 +9,7 @@ anant.ui.register("anant-setup-wizard", __("Anant Setup Wizard"), (page) => {
 	let s = null; // setup state from the server
 	const choice = {
 		companies: [], features: {}, workflow: { name: null, rows: [], activate: 1 },
-		duties: null, people: [], load_sample_checks: 1, sample_data: 0,
+		duties: null, people: [], limit_new_users: 0, load_sample_checks: 1, sample_data: 0,
 	};
 	let read_map = null;
 	let read_duties = null;
@@ -69,6 +69,7 @@ anant.ui.register("anant-setup-wizard", __("Anant Setup Wizard"), (page) => {
 				const profile = $(this).val();
 				return profile ? { user: $(this).data("user"), role_profile: profile } : null;
 			}).get();
+			choice.limit_new_users = $b.find("[data-limit-new]").prop("checked") ? 1 : 0;
 		}
 		if (step === 6) {
 			choice.load_sample_checks = $b.find("[data-samples]").prop("checked") ? 1 : 0;
@@ -133,11 +134,13 @@ anant.ui.register("anant-setup-wizard", __("Anant Setup Wizard"), (page) => {
 			const picked = Object.fromEntries((choice.people || []).map((p) => [p.user, p.role_profile]));
 			$b.html(`<p class="text-muted">${__("Give each person a role profile. Anant adds the roles and lets them see the companies you picked. People keep the roles they already have.")}</p>
 				<div class="anant-rows">${users.map((u) => `<div class="anant-row anant-row-pick">
-					<div>${anant.ui.avatar(u.name)} ${anant.esc(u.full_name || u.name)} <span class="text-muted small">${anant.esc(u.name)}</span></div>
+					<div>${anant.ui.avatar(u.name)} ${anant.esc(u.full_name || u.name)} <span class="text-muted small">${anant.esc(u.name)}${u.company_limited ? "" : " · " + __("sees every company today")}</span></div>
 					<select class="form-control input-sm" data-user="${anant.esc(u.name)}" aria-label="${__("Role profile for {0}", [anant.esc(u.full_name || u.name)])}">
 						<option value="">${__("No change")}</option>
 						${s.role_profiles.map((p) => `<option value="${anant.esc(p)}" ${picked[u.name] === p ? "selected" : ""}>${anant.esc(p.replace("Anant ", ""))}</option>`).join("")}
-					</select></div>`).join("") || anant.ui.empty(__("No other users yet. Add people in ERPNext first."))}</div>`);
+					</select></div>`).join("") || anant.ui.empty(__("No other users yet. Add people in ERPNext first."))}</div>
+				${users.some((u) => !u.company_limited) ? `<label class="anant-choice"><input type="checkbox" data-limit-new ${choice.limit_new_users ? "checked" : ""}>
+					<span><strong>${__("Also limit people who see every company today")}</strong><br><span class="text-muted">${__("Their first company limit hides the other companies from them everywhere in ERPNext, not only in Anant. Leave this off to keep what they see now.")}</span></span></label>` : ""}`);
 		};
 		if (people_list) draw_people(people_list);
 		else anant.get("setup.people").then(draw_people);
@@ -183,11 +186,13 @@ anant.ui.register("anant-setup-wizard", __("Anant Setup Wizard"), (page) => {
 				frappe.msgprint(__("Setup is saved, but the workflow was not switched on because of the problems listed. Fix them in Anant Setup."));
 			} else {
 				frappe.show_alert({ message: __("Anant is set up"), indicator: "green" });
+				if ((r.not_limited || []).length)
+					frappe.show_alert({ message: __("{0} people still see every company. Limit them in ERPNext User Permissions if they should not.", [r.not_limited.length]), indicator: "orange" }, 10);
 				if ((r.workflow_flaws || []).length)
 					frappe.show_alert({ message: __("The flaw check has {0} pieces of advice about your workflow. See Anant Setup > Workflows.", [r.workflow_flaws.length]), indicator: "orange" }, 10);
 			}
 			if (frappe.boot.anant) frappe.boot.anant.setup_complete = true;
-			frappe.set_route(r.home || "anant-setup");
+			anant.setup.offer_duties(r.duties_proposed, () => frappe.set_route(r.home || "anant-setup"));
 		});
 	});
 	return render;

@@ -8,8 +8,17 @@ from frappe.model.document import Document
 
 class AnantSettings(Document):
 	def validate(self):
+		from anant.services.duties import role_may_hold_duties
+
 		seen = set()
 		for row in self.duties:
+			if not role_may_hold_duties(row.role):
+				frappe.throw(
+					_("Row {0}: {1} cannot hold an Anant duty. Pick a role given to particular people who use the desk.").format(
+						row.idx, row.role
+					),
+					frappe.PermissionError,
+				)
 			key = (row.duty, row.role)
 			if key in seen:
 				frappe.throw(_("Row {0}: {1} already holds '{2}'.").format(row.idx, row.role, row.duty))
