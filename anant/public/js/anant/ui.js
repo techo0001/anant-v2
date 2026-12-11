@@ -374,6 +374,29 @@ $(document).on("click.anant-drawer", "#anant-main a[data-anant-task], .anant-dra
 });
 
 // Render a list of task rows.
+// The unfinished tasks a task waits for, and the unfinished ones waiting for it (ERPNext "Depends
+// on"), as links under a task row. Long lists show the first two and a count.
+anant.ui.dependency_line = (t) => {
+	const list = (rows) => {
+		const shown = rows.slice(0, 2).map((d) => anant.ui.task_link(d.task, d.subject)).join(", ");
+		return rows.length > 2 ? __("{0} and {1} more", [shown, rows.length - 2]) : shown;
+	};
+	const parts = [];
+	if ((t.blocked_by || []).length) parts.push(`<span class="anant-dep is-waiting">${__("Waits for {0}", [list(t.blocked_by)])}</span>`);
+	if ((t.needed_by || []).length) parts.push(`<span class="anant-dep">${__("Needed by {0}", [list(t.needed_by)])}</span>`);
+	return parts.length ? `<div class="anant-row-deps">${parts.join(" · ")}</div>` : "";
+};
+
+// Every task a task depends on and every task that depends on it, with their states, for the
+// drawer and the task form panel.
+anant.ui.dependency_list = (d) => {
+	const row = (x) => `<li>${anant.ui.task_link(x.task, x.subject)} <span class="indicator-pill ${x.done ? "green" : "orange"} anant-pill">${anant.esc(__(x.state || x.stage || ""))}</span></li>`;
+	const block = (title, rows) => rows.length
+		? `<div class="anant-deps-block"><div class="anant-deps-title">${title}</div><ul class="anant-deps">${rows.map(row).join("")}</ul></div>`
+		: "";
+	return block(__("Waits for"), d.waits_for || []) + block(__("Needed by"), d.needed_by || []);
+};
+
 anant.ui.task_rows = (tasks, opts = {}) => {
 	if (!tasks || !tasks.length) return anant.ui.empty(opts.empty || __("Nothing in this stage right now."));
 	return `<div class="anant-rows">${tasks
@@ -385,7 +408,8 @@ anant.ui.task_rows = (tasks, opts = {}) => {
 				${anant.ui.task_link(t.name, t.subject)}
 				<div class="anant-row-sub">${anant.esc(t.project || "")}${
 				t.workflow_state && t.workflow_state !== (t.display_state || "") && !opts.states ? " · " + anant.esc(t.workflow_state) : ""
-			} ${anant.ui.rework_badge(t.anant_rework_count)} ${anant.ui.blocked_badge(t.blocked_by)}</div>
+			} ${anant.ui.rework_badge(t.anant_rework_count)}</div>
+				${anant.ui.dependency_line(t)}
 			</div>
 			${opts.owner ? `<div class="anant-row-person">${anant.ui.avatar(t.owner_user)} ${anant.esc(t.owner_name || "")}</div>` : ""}
 			${opts.share ? `<div class="anant-row-share">${anant.esc(__(t.my_role || ""))} · ${t.my_share || 0}%</div>` : ""}
@@ -567,10 +591,26 @@ anant.ui.take_params = (...keys) => {
 	return out;
 };
 
+// A screen someone opens without the duty behind it (an old link, a bookmark) says so in plain
+// words, instead of failing on its first data call.
+anant.ui.missing_duty = (name) => {
+	const screen = anant.SCREENS.find((s) => s.route === name);
+	if (!screen || screen.duties.some((d) => anant.has_duty(d))) return null;
+	return screen.duties.map((d) => anant.DUTY[d] || d);
+};
+
 anant.ui.register = (name, title, build) => {
 	frappe.pages[name].on_page_load = function (wrapper) {
 		let render = () => {};
 		const page = anant.ui.page(wrapper, title, { on_refresh: () => render() });
+		const missing = anant.ui.missing_duty(name);
+		if (missing) {
+			page.$body.html(anant.ui.empty(
+				__("{0} needs one of these duties: {1}. Ask your Anant administrator to give one of them to one of your roles in Anant Setup > Duties.",
+					[title, missing.map((d) => __(d)).join(", ")])
+			));
+			return;
+		}
 		render = build(page);
 		page.__anant_render = render;
 		render();

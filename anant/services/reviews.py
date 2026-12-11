@@ -211,11 +211,46 @@ def on_leave_review_state(task, new_stage: str):
 	if new_stage == STAGE_CANCELLED:
 		rnd.status = "Withdrawn"
 		rnd.save(ignore_permissions=True)
-	elif new_stage in (STAGE_CHANGES, STAGE_IN_PROGRESS, STAGE_NOT_STARTED):
+	elif not left_review_approved(task, new_stage):
 		notes = frappe.flags.get("anant_amendment_notes") or amendment_remarks(task)
 		_set_decision(rnd, "Sent back", notes or _("Sent back from the workflow"))
 	else:
 		_set_decision(rnd, "Approved", _("Approved from the workflow"))
+
+
+def left_review_approved(task, new_stage: str) -> bool:
+	"""Whether leaving review into the task's new state means the work was approved. Changes
+	needed is sent back. A working state is sent back too, unless it can only be reached through a
+	review or check (an "Approved" state before Completed): that one is approved."""
+	if new_stage == STAGE_CHANGES:
+		return False
+	if new_stage not in (STAGE_IN_PROGRESS, STAGE_NOT_STARTED):
+		return True
+	state = workflows.task_state(task)
+	wf_map = workflows.get_map(task.get("company"))
+	if not state or not wf_map:
+		return False
+	wf = frappe.get_cached_doc("Workflow", wf_map.workflow)
+	return state in workflows.gated_states(wf, wf_map)
+
+
+def tell_owner_to_complete(task):
+	"""After the final approval moved the task to a working state that only review reaches (an
+	"Approved" state before Completed): the approver is told the Task Owner completes it next, and the
+	owner is told it is theirs to complete."""
+	from anant.services.team import task_owner
+
+	owner = task_owner(task)
+	if not owner:
+		return
+	me = frappe.session.user
+	if me != owner:
+		frappe.msgprint(
+			_("Approved. {0} (the Task Owner) completes the task next.").format(full_name(owner)),
+			title=_("Next: the Task Owner completes it"),
+			indicator="green",
+		)
+	activity.notify(owner, _("{0} approved {1}. You can complete it now.").format(full_name(me), task.subject), doc=task)
 
 
 @clears_acting_for

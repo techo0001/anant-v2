@@ -1168,7 +1168,13 @@ class TestTaskOwnerRequired(AnantTestCase):
 
 	def test_old_task_without_owner_cannot_start(self):
 		task = self.legacy_task(subject="Old one")
-		self.assertRaises(frappe.ValidationError, self.act, "pm", task, "Start")
+		# a project manager who is not one of its users does not start a task at all
+		self.assertRaises(frappe.PermissionError, self.act, "pm", task, "Start")
+		# and nobody starts it while it has no owner
+		from frappe.model.workflow import apply_workflow
+
+		frappe.set_user("Administrator")
+		self.assertRaises(frappe.ValidationError, apply_workflow, {"doctype": "Task", "name": task.name}, "Start")
 		task.reload()
 		task.append("anant_team", {"user": u("owner"), "member_role": "Owner", "share": 100})
 		task.save()
@@ -2094,6 +2100,40 @@ class TestCustomWorkflows(AnantTestCase):
 		wf_map, problems = workflows.save_map(CUSTOM_WF, self.rows(), None)
 		self.assertFalse(problems)
 		self.assertEqual(wf_map.status, "Active")
+
+	def test_approving_into_an_approved_state_is_an_approval(self):
+		task = self.make_task()
+		task = self.act("owner", task, "Start")
+		task = self.act("owner", task, "Submit for Review")
+		from anant.api.task import move
+
+		frappe.set_user("anant.client@example.com")
+		move(task.name, "Looks Good", "Fine by us")
+		# the director uses ERPNext's own workflow button, not Anant's screens (which needs Task write)
+		from frappe.model.workflow import apply_workflow
+
+		from anant.services.team import share_write
+
+		from anant.services.activity import forget_notified
+
+		frappe.set_user("Administrator")
+		share_write(task.name, "anant.director@example.com")
+		forget_notified()  # the approval comes in its own request
+		frappe.set_user("anant.director@example.com")
+		apply_workflow({"doctype": "Task", "name": task.name}, "Approve")
+		frappe.set_user("Administrator")
+		task.reload()
+		self.assertEqual(workflows.task_state(task), "Approved")
+		rnd = frappe.get_all(
+			"Anant Review Round", filters={"task": task.name}, fields=["status"], order_by="round_no desc", limit=1
+		)[0]
+		self.assertEqual(rnd.status, "Approved")
+		self.assertTrue(
+			frappe.db.exists(
+				"Notification Log",
+				{"for_user": u("owner"), "document_name": task.name, "subject": ["like", "%complete it now%"]},
+			)
+		)
 
 	def test_changes_actions_come_from_live_maps_only(self):
 		workflows.save_map(CUSTOM_WF, self.rows(), None, activate=True, changes_actions="Needs Work")
@@ -3047,3 +3087,61 @@ class TestAdministratorsDecide(AnantTestCase):
 		ho = requests.start_handover(task.name, "Leave this task", "Leaving", None, _exit_list())
 		frappe.set_user("Administrator")
 		self.assertTrue(_notes("Administrator", ho.name))
+
+
+
+class TestPr2PermissionsAndTaskForm(AnantTestCase):
+	def test_project_manager_not_on_the_task_does_not_start_it(self):
+		from anant.api.task import move
+
+		task = self.make_task()
+		frappe.set_user(u("pm"))
+		self.assertNotIn("Start", [t["action"] for t in workflows.transitions_for(frappe.get_doc("Task", task.name))])
+		self.assertRaises(frappe.PermissionError, move, task.name, "Start")
+		# cancelling stays theirs
+		self.assertIn("Cancel Task", [t["action"] for t in workflows.transitions_for(frappe.get_doc("Task", task.name))])
+
+	def test_project_manager_on_the_task_starts_it(self):
+		task = self.make_task(owner="pm")
+		task = self.act("pm", task, "Start")
+		self.assertEqual(task.anant_stage, "In progress")
+
+	def test_pages_get_only_the_roles_of_their_duties(self):
+		from anant.install import sync_page_roles
+		from anant.services.duties import get_duty_roles
+
+		sync_page_roles()
+		page_roles = set(frappe.get_all("Has Role", filters={"parenttype": "Page", "parent": "anant-my-work"}, pluck="role"))
+		self.assertEqual(page_roles, {r for r in get_duty_roles()["Work on tasks"] if frappe.db.exists("Role", r)})
+
+	def test_reason_is_named_after_the_step(self):
+		self.assertIn("rejection", workflows.reason_needed_message("Reject"))
+		self.assertIn("amendment", workflows.reason_needed_message("Request Amendment"))
+		self.assertIn("'Hold'", workflows.reason_needed_message("Hold"))
+
+	def test_task_owner_field_from_the_quick_entry(self):
+		frappe.set_user(u("pm"))
+		task = frappe.get_doc(
+			{"doctype": "Task", "subject": f"Quick {frappe.generate_hash(length=5)}", "anant_task_owner": u("owner")}
+		).insert()
+		frappe.set_user("Administrator")
+		task.reload()
+		self.assertEqual([(r.user, r.member_role, r.share) for r in task.anant_team], [(u("owner"), "Owner", 100)])
+		self.assertFalse(task.get("anant_task_owner"))
+
+	def test_dependencies_both_ways(self):
+		from anant.api.home import my_work
+		from anant.events.task import dependency_links
+
+		first = self.make_task()
+		second = self.make_task()
+		second.append("depends_on", {"task": first.name})
+		second.save()
+		links = dependency_links([first.name, second.name])
+		self.assertEqual([d["task"] for d in links[second.name]["waits_for"]], [first.name])
+		self.assertEqual([d["task"] for d in links[first.name]["needed_by"]], [second.name])
+		self.assertFalse(links[second.name]["waits_for"][0]["done"])
+		frappe.set_user(u("owner"))
+		rows = {t.name: t for group in my_work()["by_state"].values() for t in group}
+		self.assertEqual([d["task"] for d in rows[first.name].needed_by], [second.name])
+		self.assertEqual([d["task"] for d in rows[second.name].blocked_by], [first.name])

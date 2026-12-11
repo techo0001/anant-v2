@@ -13,6 +13,7 @@ from anant.constants import (
 	STAGE_CANCELLED,
 	STAGE_CHANGES,
 	STAGE_DONE,
+	STAGE_IN_PROGRESS,
 	STAGE_IN_REVIEW,
 	STAGE_NOT_STARTED,
 )
@@ -29,6 +30,7 @@ def _owner_exempt(doc) -> bool:
 
 def validate(doc, method=None):
 	if doc.is_new():
+		team.fill_from_owner_field(doc)
 		team.fill_from_assignments(doc)
 	_check_team_change(doc)
 	if doc.is_new():
@@ -280,6 +282,51 @@ def blocked_by(task_names: list[str]) -> dict[str, list[dict]]:
 	return out
 
 
+def dependency_links(task_names: list[str]) -> dict[str, dict]:
+	"""Both directions of ERPNext "Depends on" for each task, in two queries: `waits_for` is every
+	task it depends on (finished ones too, marked done), `needed_by` every task that depends on it."""
+	out = {name: {"waits_for": [], "needed_by": []} for name in task_names}
+	if not task_names:
+		return out
+	links = frappe.get_all(
+		"Task Depends On",
+		filters={"parenttype": "Task", "parent": ["in", task_names]},
+		fields=["parent", "task"],
+	) + frappe.get_all(
+		"Task Depends On",
+		filters={"parenttype": "Task", "task": ["in", task_names]},
+		fields=["parent", "task"],
+	)
+	names = {n for r in links for n in (r.parent, r.task) if n}
+	field = workflows.state_field()
+	info = {
+		t.name: t
+		for t in frappe.get_all(
+			"Task",
+			filters={"name": ["in", list(names) or [""]]},
+			fields=["name", "subject", "status", "anant_stage", *([field] if field else [])],
+		)
+	}
+	seen = set()
+	for r in links:
+		if (r.parent, r.task) in seen:
+			continue
+		seen.add((r.parent, r.task))
+		for owner, other, key in ((r.parent, r.task, "waits_for"), (r.task, r.parent, "needed_by")):
+			t = info.get(other)
+			if owner in out and t:
+				out[owner][key].append(
+					{
+						"task": t.name,
+						"subject": t.subject,
+						"stage": t.anant_stage,
+						"state": (t.get(field) if field else None) or t.status,
+						"done": t.anant_stage in (STAGE_DONE, STAGE_CANCELLED) or t.status in ("Completed", "Cancelled"),
+					}
+				)
+	return out
+
+
 def _check_dependencies(doc):
 	"""With "Block start until dependencies are done" on, a task cannot start while a task it
 	depends on is unfinished."""
@@ -362,6 +409,13 @@ def on_update(doc, method=None):
 	was_review = old_row.open_review if old_row else old_stage == STAGE_IN_REVIEW
 	if was_review and not opens_review:
 		reviews.on_leave_review_state(doc, doc.anant_stage)
+		if (
+			get_settings().enable_reviews
+			and doc.anant_stage in (STAGE_IN_PROGRESS, STAGE_NOT_STARTED)
+			and reviews.left_review_approved(doc, doc.anant_stage)
+		):
+			# approved into a state like "Approved": the owner completes it next
+			reviews.tell_owner_to_complete(doc)
 	if opens_review and not was_review:
 		reviews.on_enter_review_state(doc)
 	levels.on_state_change(doc, before, old_row, row, wf_map)

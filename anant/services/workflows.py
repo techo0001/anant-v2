@@ -1231,6 +1231,20 @@ def needs_reason(action: str | None, stage: str | None) -> bool:
 	return bool(_REASON_WORDS.search(name)) or name in _changes_actions()
 
 
+_REJECT_WORDS = re.compile(r"reject|declin|disapprov|not approv")
+
+
+def reason_needed_message(action: str | None) -> str:
+	"""What to say when a step that sends work back has no reason: a rejection is not an amendment
+	(the dialogs name the box the same way)."""
+	name = (action or "").strip()
+	if _REJECT_WORDS.search(name.lower()):
+		return _("Please enter the reason for rejection.")
+	if not name or _REASON_WORDS.search(name.lower()):
+		return _("Please enter the reason for amendment.")
+	return _("Please enter the reason for '{0}'.").format(_(name))
+
+
 def _with_reason(steps: list[dict], current_stage: str | None = None) -> list[dict]:
 	"""Mark the steps that need a reason. A task already in Changes needed has its reason, so
 	steps out of it (passing the amendment on, or going back to work) need none."""

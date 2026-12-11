@@ -126,16 +126,24 @@ anant.dialogs.leave = (task, checklist) => {
 	);
 };
 
+// What the reason box is called for a step that sends work back: a rejection is not an amendment.
+anant.dialogs.reason_label = (action) => {
+	const a = String(action || "").toLowerCase();
+	if (/reject|declin|disapprov|not approv/.test(a)) return __("Reason for rejection");
+	if (!a || /amend|change|rework|revis|send back|sent back|return|redo|fix/.test(a)) return __("Reason for amendment");
+	return __("Reason for '{0}'", [__(action)]);
+};
+
 // Sending work back always needs a reason. It is saved as the task's Amendment Remarks.
 anant.dialogs.request_amendment = (task, action) =>
 	anant.dialogs._run(
 		__(action || "Send back"),
-		[{ fieldtype: "Small Text", fieldname: "notes", label: __("Reason for amendment"), reqd: 1,
+		[{ fieldtype: "Small Text", fieldname: "notes", label: anant.dialogs.reason_label(action), reqd: 1,
 			description: __("Saved on the task as Amendment Remarks, so the people doing the work see what to change.") }],
 		__(action || "Send back"),
 		"task.move",
 		(v) => ({ task, action, notes: v.notes }),
-		{ done: __("Sent back") }
+		{ done: action ? __("{0}: done", [__(action)]) : __("Sent back") }
 	);
 
 // Run one workflow step from any screen: the right dialog for steps that need words.
@@ -145,7 +153,7 @@ anant.dialogs.level_action = (round_name, step, roles = []) =>
 	anant.dialogs._run(
 		__(step.action),
 		[{ fieldtype: "Small Text", fieldname: "notes", reqd: step.needs_reason ? 1 : 0,
-			label: step.needs_reason ? __("Reason for amendment") : step.next_state ? __("Notes for {0}", [step.next_state]) : __("Notes") }],
+			label: step.needs_reason ? anant.dialogs.reason_label(step.action) : step.next_state ? __("Notes for {0}", [step.next_state]) : __("Notes") }],
 		__(step.action),
 		"task.review_action",
 		(v) => ({ round_name, action: step.action, notes: v.notes }),

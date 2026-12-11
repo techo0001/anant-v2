@@ -130,7 +130,7 @@ anant.ui.register("anant-team-board", __("Team Board"), (page) => {
 					fields: [
 						{ fieldtype: "Select", fieldname: "state", label: __("State"), reqd: 1,
 							options: states.filter((s) => !s.is_cancelled).map((s) => ({ value: s.name, label: __(s.name) })) },
-						{ fieldtype: "Small Text", fieldname: "notes", label: __("Reason for amendment"),
+						{ fieldtype: "Small Text", fieldname: "notes", label: __("Reason"),
 							depends_on: (doc) => rework.includes(doc.state), mandatory_depends_on: (doc) => rework.includes(doc.state),
 							description: __("Written to the Amendment Remarks of every task sent back.") },
 					],

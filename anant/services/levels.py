@@ -541,7 +541,7 @@ def act(round_name: str, action: str, notes: str | None = None):
 		frappe.throw(_("'{0}' is not a step you can take on this task now.").format(_(action)))
 	notes = (notes or "").strip()
 	if step.get("needs_reason") and not notes:
-		frappe.throw(_("Please enter the reason for amendment."))
+		frappe.throw(workflows.reason_needed_message(action))
 	frappe.flags.anant_level_action = action
 	frappe.flags.anant_level_notes = notes or None
 	if boss:

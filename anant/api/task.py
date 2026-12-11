@@ -150,8 +150,9 @@ def panel(task: str):
 		for c in check_rows:
 			c.inspector = None
 			c.inspector_name = _("Assigned inspector")
-	from anant.events.task import blocked_by
+	from anant.events.task import dependency_links
 
+	deps = dependency_links([doc.name]).get(doc.name) or {"waits_for": [], "needed_by": []}
 	return {
 		"task": doc.name,
 		"subject": doc.subject,
@@ -163,7 +164,9 @@ def panel(task: str):
 		"rework_count": doc.get("anant_rework_count") or 0,
 		"amendment_remarks": reviews.amendment_remarks(doc),
 		"remarks_field": reviews._remarks_field(),
-		"blocked_by": blocked_by([doc.name]).get(doc.name, []),
+		"blocked_by": [d for d in deps["waits_for"] if not d["done"]],
+		"waits_for": deps["waits_for"],
+		"needed_by": deps["needed_by"],
 		"has_owner": bool(task_owner(doc)),
 		"can_decide": can_decide,
 		"can_handover": has_duty(DUTY_HANDOVER),
@@ -261,7 +264,7 @@ def move(task: str, action: str, notes: str | None = None):
 		return {"stage": frappe.db.get_value("Task", doc.name, "anant_stage")}
 	sends_back = bool(step.get("needs_reason")) if step else workflows.needs_reason(action, None)
 	if sends_back and not (notes or "").strip():
-		frappe.throw(_("Please enter the reason for amendment."), title=_("Reason for amendment needed"))
+		frappe.throw(workflows.reason_needed_message(action), title=_("Reason needed"))
 	frappe.flags.anant_submission_notes = None if sends_back else (notes or None)
 	try:
 		if sends_back:

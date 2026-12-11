@@ -12,6 +12,7 @@ from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
 from anant.constants import (
 	ANANT_ROLES,
 	DEFAULT_DUTY_ROLES,
+	DUTY_ASSIGN,
 	ERP_QUALITY_MGR,
 	ERP_SAFETY_MGR,
 	FEATURES,
@@ -29,6 +30,9 @@ from anant.constants import (
 
 SUPPORTED_MAJOR = 16
 
+# Desk condition: the signed-in person picks Task Owners (boot info carries their duties)
+_CAN_ASSIGN = f"((frappe.boot.anant || {{}}).duties || []).includes('{DUTY_ASSIGN}')"
+
 TASK_FIELDS = [
 	{
 		"fieldname": "anant_stage",
@@ -41,6 +45,21 @@ TASK_FIELDS = [
 		"in_standard_filter": 1,
 		"no_copy": 1,
 		"description": "Set by Anant from the workflow state.",
+	},
+	{
+		# only while a task is being made: it lets the quick-entry pop-up name the owner, and on save
+		# it becomes the Owner row of the Users tab and is cleared (the Users tab is the record)
+		"fieldname": "anant_task_owner",
+		"label": "Task Owner",
+		"fieldtype": "Link",
+		"options": "User",
+		"insert_after": "subject",
+		"allow_in_quick_entry": 1,
+		# shown to people who pick owners ("Assign task users"); anyone else owns what they make
+		"depends_on": f"eval:doc.__islocal && !doc.is_template && {_CAN_ASSIGN}",
+		"mandatory_depends_on": f"eval:doc.__islocal && !doc.is_template && !(doc.anant_team || []).length && {_CAN_ASSIGN}",
+		"no_copy": 1,
+		"description": "Who owns this task. After saving, the Users tab shows the owner and contributors.",
 	},
 	{
 		"fieldname": "anant_team_tab",
@@ -703,7 +722,10 @@ def sync_page_roles():
 		wanted = set()
 		for duty in duties:
 			wanted |= duty_roles.get(duty, set())
-		wanted.add("System Manager")
+		# exactly the roles that hold the page's duties: a screen someone sees is one whose data they
+		# may load (a page with no roles at all would be open to everyone, so it falls back to the
+		# Administrator login)
+		wanted = wanted or {"Administrator"}
 		existing = set(
 			frappe.get_all("Has Role", filters={"parenttype": "Page", "parent": page}, pluck="role")
 		)
