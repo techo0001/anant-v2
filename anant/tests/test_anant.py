@@ -1601,7 +1601,7 @@ class TestReviewLevels(AnantTestCase):
 
 	def test_project_can_skip_earlier_levels(self):
 		project = frappe.get_doc({"doctype": "Project", "project_name": f"Skip {frappe.generate_hash(length=5)}",
-			"anant_skip_early_review": 1}).insert()
+			"company": _company(), "anant_skip_early_review": 1}).insert()
 		task = self.submitted(project.name)
 		self.assertEqual(task.workflow_state, "Team Lead Review")
 		doc = frappe.get_doc("Anant Review Round", reviews.open_round(task.name))
