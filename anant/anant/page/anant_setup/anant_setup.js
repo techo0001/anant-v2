@@ -374,4 +374,4 @@ anant.ui.register("anant-setup", __("Anant Setup"), (page) => {
 		});
 	};
 	return render;
-});
+}, { needs: ["anant_setup.bundle.js"] });

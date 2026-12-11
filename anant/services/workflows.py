@@ -22,39 +22,23 @@ from anant.constants import (
 	STAGE_NOT_STARTED,
 	STAGE_TASK_STATUS,
 	STAGES,
-	TASK_STATUS_STAGE,
 )
 
 # ---------------------------------------------------------------- reading a map
-
-
-def active_workflow() -> str | None:
-	from frappe.model.workflow import get_workflow_name
-
-	return get_workflow_name("Task") or None
-
-
-def state_field() -> str | None:
-	"""The Task field the active workflow keeps its state in, if that field exists.
-
-	ERPNext lets each workflow name its own state field, and a site with no active workflow
-	may have no state column on Task at all, so never assume "workflow_state".
-	"""
-	workflow = active_workflow()
-	if not workflow:
-		return None
-	field = frappe.get_cached_value("Workflow", workflow, "workflow_state_field") or "workflow_state"
-	if not frappe.get_meta("Task").has_field(field) or not frappe.db.has_column("Task", field):
-		return None
-	return field
-
-
-def task_state(task) -> str | None:
-	"""The task's current workflow state, or None when no workflow is active."""
-	if not task:
-		return None
-	field = state_field()
-	return task.get(field) if field else None
+# (the read model lives in stage_map.py; it is re-exported here so callers need not change)
+from anant.services.stage_map import (  # noqa: E402, F401
+	FLAG_FIELDS,
+	_flag,
+	_row_flags,
+	active_workflow,
+	derive_stage,
+	flags_from_stage,
+	get_map,
+	stage_for,
+	state_field,
+	state_row,
+	task_state,
+)
 
 
 def adopt_workflow() -> dict:
@@ -103,52 +87,6 @@ def adopt_workflow() -> dict:
 			message=f"{active}:\n" + "\n".join(problems),
 		)
 	return {"workflow": active, "problems": problems}
-
-
-def get_map(company: str | None, workflow: str | None = None):
-	"""The Active (or Needs review) map for this workflow and company, else the all-companies map."""
-	workflow = workflow or active_workflow()
-	if not workflow:
-		return None
-	for comp in ([company] if company else []) + [None]:
-		name = frappe.db.get_value(
-			"Anant Workflow Map",
-			{
-				"workflow": workflow,
-				"company": comp or ["is", "not set"],
-				"status": ["in", ["Active", "Needs review"]],
-			},
-			"name",
-		)
-		if name:
-			return frappe.get_cached_doc("Anant Workflow Map", name)
-	return None
-
-
-def state_row(task, wf_map=None):
-	"""The map row for the task's current workflow state, or None."""
-	wf_map = wf_map if wf_map is not None else get_map(task.get("company"))
-	state = task_state(task)
-	if not wf_map or not state:
-		return None
-	for row in wf_map.states:
-		if row.workflow_state == state:
-			return row
-	return None
-
-
-def stage_for(task, wf_map=None) -> str:
-	row = state_row(task, wf_map)
-	if row:
-		return row.stage
-	if task_state(task) and (wf_map or get_map(task.get("company"))):
-		# a state added to the workflow after it was mapped
-		return STAGE_IN_PROGRESS
-	stage = TASK_STATUS_STAGE.get(task.get("status") or "Open", STAGE_NOT_STARTED)
-	if stage == STAGE_IN_PROGRESS and task.get("anant_stage") == STAGE_CHANGES:
-		# ERPNext has no "changes needed" status: keep it while the task is still being worked on
-		return STAGE_CHANGES
-	return stage
 
 
 def apply_requested_stage(doc, before, stage: str):
@@ -211,45 +149,6 @@ STATE_STYLE_COLORS = {
 	"Danger": "red",
 	"Inverse": "darkgrey",
 }
-
-FLAG_FIELDS = ("is_closed", "is_cancelled", "is_rework")
-
-
-def _flag(row, key) -> bool:
-	return bool(cint(row.get(key) if hasattr(row, "get") else getattr(row, key, 0)))
-
-
-def derive_stage(row, is_start: bool | None = None) -> str:
-	"""The Anant stage (kept for older reports and code) worked out from a map row's ticks."""
-	if _flag(row, "is_cancelled"):
-		return STAGE_CANCELLED
-	if _flag(row, "is_closed"):
-		return STAGE_DONE
-	if _flag(row, "is_rework"):
-		return STAGE_CHANGES
-	if _flag(row, "open_review") or _flag(row, "checks_must_pass"):
-		return STAGE_IN_REVIEW
-	if _flag(row, "start_timer") or is_start is False:
-		return STAGE_IN_PROGRESS
-	return STAGE_NOT_STARTED
-
-
-def flags_from_stage(stage: str | None) -> dict:
-	"""The ticks a row gets from an older stage value (maps made before the ticks existed)."""
-	return {
-		"is_closed": int(stage == STAGE_DONE),
-		"is_cancelled": int(stage == STAGE_CANCELLED),
-		"is_rework": int(stage == STAGE_CHANGES),
-	}
-
-
-def _row_flags(row) -> dict:
-	"""A row's ticks, filled from its stage when it has none (older maps)."""
-	flags = {k: int(_flag(row, k)) for k in FLAG_FIELDS}
-	if not any(flags.values()):
-		flags = flags_from_stage(row.get("stage") if hasattr(row, "get") else None)
-	return flags
-
 
 def state_color(style: str | None, row=None) -> str:
 	if style and style in STATE_STYLE_COLORS:
@@ -455,26 +354,6 @@ def is_rework_state(row) -> bool:
 
 
 # ---------------------------------------------------------------- building a map
-
-_PATTERNS = [
-	(STAGE_CANCELLED, r"cancel|abandon|drop|void"),
-	(STAGE_CHANGES, r"change|amend|rework|reject|return|sent back|revis|fix"),
-	(STAGE_DONE, r"done|complete|approved|closed|finish|accept"),
-	(STAGE_IN_REVIEW, r"review|submit|pending|inspect|check|verif|qc|await"),
-	(STAGE_IN_PROGRESS, r"progress|working|start|ongoing|active|doing"),
-	(STAGE_NOT_STARTED, r"open|draft|new|assign|not started|to do|todo|backlog|planned|template"),
-]
-
-
-def suggest_stage(state_name: str, doc_status: str | int | None = None) -> str:
-	name = (state_name or "").lower()
-	if str(doc_status) == "2":
-		return STAGE_CANCELLED
-	for stage, pattern in _PATTERNS:
-		if re.search(pattern, name):
-			return stage
-	return STAGE_IN_PROGRESS
-
 
 def fingerprint(workflow) -> str:
 	if isinstance(workflow, str):
@@ -698,6 +577,10 @@ def sync_map_from_workflow(wf) -> bool:
 	)
 	if not name:
 		return False
+	# everything below (the map, the meanings, the board, the proposals) lands together or not at
+	# all: a failure part way must not leave half of it inside the customer's Workflow save (F-25)
+	savepoint = f"anant_sync_{frappe.generate_hash(length=8)}"
+	frappe.db.savepoint(savepoint)
 	try:
 		rows = workflow_rows(wf.name)
 		probe = frappe.new_doc("Anant Workflow Map")
@@ -710,6 +593,8 @@ def sync_map_from_workflow(wf) -> bool:
 		save_map(wf.name, rows, None, activate=status == "Active" and bool(wf.is_active))
 		return True
 	except Exception:
+		frappe.db.rollback(save_point=savepoint)
+		frappe.clear_document_cache("Anant Workflow Map", name)
 		frappe.log_error(title=f"Anant could not update its map from workflow {wf.name}")
 		return False
 
@@ -733,13 +618,6 @@ def _reason_overrides() -> dict[str, bool]:
 		out = {a: any(v) for a, v in votes.items()}
 	frappe.local.anant_reason_overrides = out
 	return out
-
-
-def suggested_rows_with_levels(workflow: str) -> list[dict]:
-	"""Suggested rows with the review levels numbered (for setup screens)."""
-	from anant.services import levels
-
-	return levels.detect(workflow, suggested_rows(workflow))
 
 
 def gated_states(wf, wf_map) -> set[str]:
@@ -866,16 +744,6 @@ def check_map_flaws(wf_map) -> list[str]:
 	return [f for f in flaws if not (f in seen or seen.add(f))]
 
 
-def check_map(wf_map) -> list[str]:
-	"""Problems that stop a map from being used (see check_map_fatal). Kept for older callers."""
-	return check_map_fatal(wf_map)
-
-
-def check_map_warnings(wf_map) -> list[str]:
-	"""Advice about the workflow (see check_map_flaws). Kept for older callers."""
-	return check_map_flaws(wf_map)
-
-
 # ---------------------------------------------------------------- broken transition conditions
 
 _DOCTYPE_IN_CONDITION = re.compile(
@@ -986,6 +854,8 @@ def working_copy(workflow: str, name: str | None = None) -> str:
 
 def copied_transitions(src) -> list[dict]:
 	"""The steps a working copy of `src` gets (see working_copy)."""
+	from anant.legacy.v1_workflow import _DROP, _V1_ROUND, translate_v1_condition
+
 	transitions = []
 	has_v1 = any(_V1_ROUND in (t.condition or "") for t in src.transitions)
 	for t in src.transitions:
@@ -1298,7 +1168,7 @@ def no_workflow_step(task, action: str) -> dict:
 	from anant.services.duties import has_duty
 	from anant.services.team import is_member
 
-	for t in _narrow(task, no_workflow_steps(task.get("anant_stage"), is_member(task), has_duty(DUTY_DECIDE), True)):
+	for t in _narrow(task, no_workflow_steps(task.get("anant_stage"), is_member(task), has_duty(DUTY_DECIDE, company=task.get("company")), True)):
 		if t["action"] == action:
 			return t
 	frappe.throw(
@@ -1316,7 +1186,7 @@ def transitions_for(task) -> list[dict]:
 		from anant.services.duties import has_duty
 		from anant.services.team import is_member
 
-		return _narrow(task, no_workflow_steps(task.get("anant_stage"), is_member(task), has_duty(DUTY_DECIDE), True))
+		return _narrow(task, no_workflow_steps(task.get("anant_stage"), is_member(task), has_duty(DUTY_DECIDE, company=task.get("company")), True))
 	if not task_state(task):
 		return []
 	wf_map = get_map(task.company)
@@ -1689,55 +1559,4 @@ def _reconcile_rounds(task_names: list[str], wf_map, workflow: str):
 			levels.on_state_change(task, None, None, row, wf_map)
 
 
-KANBAN_BOARD = "Anant Stages"
-_KANBAN_COLORS = {
-	"blue": "Blue",
-	"purple": "Purple",
-	"green": "Green",
-	"orange": "Orange",
-	"red": "Red",
-	"yellow": "Yellow",
-	"cyan": "Cyan",
-	"pink": "Pink",
-}
-
-
-def sync_kanban_board(workflow: str | None = None):
-	"""Point the "Anant Stages" Kanban board at the workflow's own states (or ERPNext's Task status
-	when no workflow is in use), with the states' colours. Cancelled states are archived. Written
-	straight to the database: the board ships with the app, so Frappe only lets migrate save it."""
-	if not frappe.db.exists("Kanban Board", KANBAN_BOARD):
-		return
-	workflow = workflow or active_workflow()
-	if workflow:
-		field = frappe.db.get_value("Workflow", workflow, "workflow_state_field") or "workflow_state"
-		meta = states_meta(None, workflow)
-	else:
-		field = "status"
-		meta = [m for m in states_meta(None, None) if m["name"] != "Changes needed"]
-	board = frappe.get_doc("Kanban Board", KANBAN_BOARD)
-	old = {c.column_name: c for c in board.columns}
-	if board.field_name == field and [c.column_name for c in board.columns] == [m["name"] for m in meta]:
-		return
-	frappe.db.delete("Kanban Board Column", {"parent": KANBAN_BOARD, "parenttype": "Kanban Board"})
-	for idx, m in enumerate(meta, start=1):
-		col = frappe.get_doc(
-			{
-				"doctype": "Kanban Board Column",
-				"parent": KANBAN_BOARD,
-				"parenttype": "Kanban Board",
-				"parentfield": "columns",
-				"idx": idx,
-				"column_name": m["name"],
-				"status": "Archived" if m["is_cancelled"] else "Active",
-				"indicator": _KANBAN_COLORS.get(m["color"], "Gray"),
-				"order": old[m["name"]].order if m["name"] in old else None,
-			}
-		)
-		col.db_insert()
-	frappe.db.set_value("Kanban Board", KANBAN_BOARD, {"field_name": field, "modified": now_datetime()})
-	frappe.clear_document_cache("Kanban Board", KANBAN_BOARD)
-
-
-# Anant v1 migration helpers live in their own module; kept importable from here for older callers.
-from anant.services.v1_workflow import _DROP, _V1_ROUND, translate_v1_condition  # noqa: E402
+from anant.services.kanban import KANBAN_BOARD, sync_kanban_board  # noqa: E402, F401

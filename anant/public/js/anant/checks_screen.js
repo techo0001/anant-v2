@@ -9,7 +9,6 @@ anant.checks.screen = (page, kind) => {
 	const manager = anant.has_duty("DECIDE") || anant.has_duty(safety ? "MANAGE_SAFETY" : "MANAGE_QUALITY");
 	const can_stop = anant.has_duty("SAFETY") || anant.has_duty("MANAGE_SAFETY");
 	// anyone with the duty carries out any open check on the projects they can see
-	const everyone = 1;
 	// a check always belongs to a task: pick the task and one of this kind's templates
 	if (manager)
 		page.set_primary_action(__("New inspection"), () =>
@@ -30,7 +29,7 @@ anant.checks.screen = (page, kind) => {
 
 	anant.ui.out_of_office_button(page, () => render());
 	const render = () =>
-		anant.ui.load(page, "task.check_list", { kind, everyone }, (d) => {
+		anant.ui.load(page, "task.check_list", { kind }, (d) => {
 			const due_today = d.open.filter((c) => c.due_today || c.overdue);
 			const later = d.open.filter((c) => !(c.due_today || c.overdue));
 			const how = d.templates
@@ -51,7 +50,7 @@ anant.checks.screen = (page, kind) => {
 				].concat(manager ? [{ label: __("Planned"), value: d.planned.length }] : []).concat(safety ? [{ label: __("Tasks stopped"), value: d.stopped.length, tone: d.stopped.length ? "late" : "" }] : []))}
 				<div class="anant-grid-2"><div>
 					${anant.ui.section(__("Due today"), anant.ui.scroll(list(due_today, __("Nothing due today."))))}
-					${anant.ui.section(__("Coming up"), anant.ui.scroll(list(later, everyone ? __("No other open inspections.") : __("No other inspections assigned to you."))))}
+					${anant.ui.section(__("Coming up"), anant.ui.scroll(list(later, __("No other open inspections."))))}
 					${anant.ui.section(__("Recent results"), anant.ui.scroll(recent(d.recent)))}
 				</div><div>
 					${manager ? anant.ui.section(__("Planned"), anant.ui.scroll(planned(d.planned))) : ""}

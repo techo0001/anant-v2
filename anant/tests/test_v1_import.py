@@ -3,7 +3,8 @@
 import frappe
 from frappe.utils import add_days, now_datetime, today
 
-from anant.services import reviews, v1_import
+from anant.legacy import v1_import
+from anant.services import reviews
 from anant.tests.test_anant import AnantTestCase, u
 
 INT, TXT, DT, DATE, FLT = "int", "longtext", "datetime(6)", "date", "decimal(21,9)"

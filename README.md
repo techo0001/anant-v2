@@ -29,25 +29,52 @@ There are no steps after install. The first time an Anant administrator (or a Sy
 
 | What | Where it comes from |
 | --- | --- |
-| 23 Anant doctypes | `anant/anant/doctype/` (standard doctype files, nothing kept only in the database) |
+| 24 Anant doctypes | `anant/anant/doctype/` (standard doctype files, nothing kept only in the database) |
 | 9 roles and 9 role profiles (made only when missing, so your edits survive `bench migrate`) | `anant/install.py` (`ensure_roles`, `ensure_role_profiles`) |
 | Task fields: `anant_stage`, `anant_team` (the **Users** tab), `anant_checks_required`, `anant_review_round`, `anant_review_via`, `anant_rework_count` and the Amendment Remarks field, plus tabs and a panel | `anant/install.py` (`create_custom_fields`) |
 | 3 fields on Quality Action (`anant_task`, `anant_check_doctype`, `anant_check`) and `anant_skip_early_review` on Project | `anant/install.py` |
 | Create and write on Quality Action for the inspection roles; select and read on Project for every role that holds a duty | Custom DocPerm rows, visible in Role Permission Manager |
 | Two indexes on the Anant Activity log for the service level job and the morning summary | `anant/install.py` (`add_indexes`) |
 | 3 ready-made Task workflows (Simple, With Review, With Review and Inspections), all inactive | `anant/install.py`, created only if missing |
-| Default duties table in Anant Settings, every optional feature off | `anant/install.py` |
+| Default duties table in Anant Settings, with every feature (reviews, inspections, extensions, hand over, collaboration) switched on; switch them off in Anant Settings | `anant/install.py` (`setup_settings`) |
 | "Anant Stages" Kanban board on Task (standard ERPNext Kanban, one column per stage) | `anant/anant/doctype/task/kanban_board/` |
 | Workspace, sidebar and 10 desk pages | `anant/anant/workspace/`, `anant/anant/sidebar/`, `anant/anant/page/` |
 
 Uninstall removes the Task, Project and Quality Action fields, the Custom DocPerm rows Anant added
 (it keeps a list, so rows your site made itself are left alone), unused Anant role profiles and the
-workflow maps.
+workflow maps. Where Anant's install made Frappe copy the standard Project or Quality Action
+permission rows into Custom DocPerm, and nobody changed them since, uninstall gives those doctypes
+their standard rows back.
+
+## What `bench migrate` changes
+
+`after_migrate` runs the same steps as install (`anant/install.py`, `setup`). Each one only adds
+what is missing, except the two marked *reverts*:
+
+| Step | What it does on an existing site |
+| --- | --- |
+| `create_custom_fields`, `setup_amendment_remarks` | Adds Anant's Task, Project, Quality Action and Workflow fields that are missing |
+| `ensure_roles`, `ensure_role_profiles` | Creates Anant's roles and role profiles only if missing (your edits stay) |
+| `setup_settings` | Fills the Duties table only when it is empty (a new site) |
+| `setup_quality_action_permissions`, `setup_site_role_permissions`, `setup_project_access` | Adds Custom DocPerm rows that are missing; never for Guest, All, Desk User or roles without desk access |
+| `lock_service_doctypes` | *Reverts*: write, create and delete on Anant's service records (inspections, requests, review rounds) go back to administrators only. Each row it changes is listed in the Error Log |
+| `setup_workflow_templates`, `mark_workflow_templates` | Creates the ready-made workflows if missing, inactive |
+| `sync_page_roles` | *Reverts*: each Anant page's roles are rewritten from the Duties table |
+| `add_indexes` | Adds missing indexes |
+| `adopt_workflow` | Never switches or copies the live workflow. Maps it with suggested stages only when it has no map; marks it "Needs review" when it has steps that cannot run on the site |
+| `meanings_onto_workflows` | Copies state meanings onto workflows that have none yet |
+| Bringing in existing tasks | A background job, queued only when tasks lack a stage, a team or their shares |
+
+Migrate never gives duties: a workflow map only proposes them, and Anant Setup asks first.
 
 ## How it fits ERPNext
 
 - **Task stays the record of the work.** Anant reacts to Task through document events registered in
   one place (`anant/events/task.py`). It never overrides ERPNext classes, forms or whitelisted methods.
+  Two things wrap Frappe at runtime, both narrowly: while a delegate acts for someone who is away,
+  `frappe.get_roles` adds that person's workflow roles for that one request only
+  (`services/duties.py`, `acting_roles`); and the Task form narrows the workflow buttons it shows
+  to the steps Anant allows (`public/js/task.js`).
 - **Workflows are ERPNext workflows.** Build a Task workflow in ERPNext's Workflow screen, then map
   each state to one of Anant's six stages in **Anant Setup > Workflows** (Not started, In progress, In
   review, Changes needed, Done, Cancelled). Anant only switches a workflow on after you confirm;
@@ -103,10 +130,10 @@ are never changed. Each imported record is noted in **Anant Import Record**, so 
 again only adds what is new.
 
 ```bash
-bench --site <site> execute anant.services.v1_import.run --kwargs "{'dry_run': 1}"
-bench --site <site> execute anant.services.v1_import.run
+bench --site <site> execute anant.legacy.v1_import.run --kwargs "{'dry_run': 1}"
+bench --site <site> execute anant.legacy.v1_import.run
 # once the result is checked: remove write, create and delete from the v1 doctypes
-bench --site <site> execute anant.services.v1_import.lock_v1_records
+bench --site <site> execute anant.legacy.v1_import.lock_v1_records
 ```
 
 ## Screens
@@ -150,10 +177,14 @@ anant/
   install.py          install, migrate and uninstall steps
   events/task.py      the single Task event dispatcher
   services/           business rules: duties, team, workflows, reviews, checks (inspections), requests, activity
+  services/stage_map.py   the read model (live workflow, task state, map row, stage); imports no other service
+  services/kanban.py      the "Anant Stages" board
+  legacy/             the one-time Anant v1 import (not loaded in normal use)
   api/                whitelisted endpoints for the screens (each checks access first)
-  anant/doctype/      the 23 doctypes
+  anant/doctype/      the 24 doctypes
   anant/page/         desk pages
-  public/js/          shared UI, dialogs, Task form additions
+  public/js/          shared UI, dialogs, Task form additions (anant.bundle.js on every Desk page;
+                      anant_setup and anant_inspections bundles load only on their own pages)
   tests/              end-to-end tests
 ```
 
@@ -167,6 +198,10 @@ bench --site <test-site> run-tests --app anant
 The tests cover install, duties and custom roles, task teams and sharing, stage mapping, the review
 round flow, quality inspections with corrective actions and re-inspections, stop work, deadline extensions,
 hand overs, leaving a task and help requests.
+
+Run them on a throwaway site only: they switch the site's active Task workflow and some commit.
+GitHub Actions runs them on a fresh version-16 site, with ERPNext, for every pull request and push
+to `main` (`.github/workflows/ci.yml`), together with `ruff check`.
 
 ## Not in this version
 

@@ -6,7 +6,6 @@ from frappe.utils import add_days, getdate, today
 
 from anant.constants import (
 	CLOSED_STAGES,
-	DUTIES,
 	DUTY_DECIDE,
 	DUTY_MANAGE_QUALITY,
 	DUTY_MANAGE_SAFETY,
@@ -14,6 +13,7 @@ from anant.constants import (
 	DUTY_SETUP,
 	DUTY_WORK,
 	FEATURES,
+	RESULT_CHECK_STATUSES,
 	STAGES,
 	TASK_STATUS_STAGE,
 )
@@ -126,18 +126,6 @@ def boot_session(bootinfo):
 		"home": home_page(),
 		"setup_complete": bool(settings.setup_complete),
 		"features": {k: bool(settings.get(k)) for k in FEATURES},
-	}
-
-
-@frappe.whitelist(methods=["GET"])
-def whoami():
-	settings = frappe.get_cached_doc("Anant Settings")
-	return {
-		"duties": get_user_duties(),
-		"home": home_page(),
-		"setup_complete": bool(settings.setup_complete),
-		"features": {k: bool(settings.get(k)) for k in FEATURES},
-		"all_duties": DUTIES,
 	}
 
 
@@ -504,7 +492,7 @@ def reports(project: str | None = None, from_date: str | None = None, to_date: s
 	for kind, doctype in (("Quality", "Anant Quality Inspection"), ("Safety", "Anant Safety Inspection")):
 		rows = frappe.get_all(
 			doctype,
-			filters={"task": ["in", names], "status": ["in", ["Passed", "Failed", "Re-inspected", "Waived", "Postponed"]]},
+			filters={"task": ["in", names], "status": ["in", [*RESULT_CHECK_STATUSES, "Postponed"]]},
 			fields=["name", "task", "status", "recheck_of"],
 		)
 		counts = {}
@@ -677,9 +665,3 @@ def _state_cycle_time(task_names: list[str], states: list[dict]) -> dict:
 		for name in wanted
 		if name in totals
 	}
-
-
-@frappe.whitelist(methods=["GET"])
-def can_access(user: str, project: str | None = None) -> bool:
-	require_duty(DUTY_DECIDE, DUTY_SETUP)
-	return user_can_access_project(user, project)

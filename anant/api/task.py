@@ -9,6 +9,7 @@ from frappe.utils import getdate, today
 
 from anant.constants import (
 	CHECK_DOCTYPES,
+	DUTY_ASSIGN,
 	DUTY_DECIDE,
 	DUTY_HANDOVER,
 	DUTY_MANAGE_QUALITY,
@@ -17,13 +18,18 @@ from anant.constants import (
 	DUTY_REVIEW,
 	DUTY_SAFETY,
 	DUTY_SETUP,
+	FEATURES,
 	MANAGE_CHECK_DUTY,
+	RESULT_CHECK_STATUSES,
 	STAGE_CANCELLED,
 )
 from anant.services import checks, requests, reviews, workflows
 from anant.services.common import full_name, get_task
-from anant.services.duties import get_user_duties, has_duty, require_access, require_duty
-from anant.services.settings import get_settings
+from anant.services.duties import clear_action_flags, get_user_duties, has_duty, require_access, require_duty
+from anant.services.settings import (
+	get_settings,
+	requires_feature,  # noqa: E402
+)
 from anant.services.team import is_member, task_owner
 
 
@@ -144,7 +150,7 @@ def panel(task: str):
 			as_dict=True,
 		),
 	}
-	can_decide = has_duty(DUTY_DECIDE)
+	can_decide = has_duty(DUTY_DECIDE, company=doc.company)
 	manage = {kind: checks.can_manage(kind, company=doc.company) for kind in CHECK_DOCTYPES}
 	if checks.hide_inspector(doc):
 		for c in check_rows:
@@ -188,17 +194,7 @@ def panel(task: str):
 		"stopped_by": checks.stopping_check(doc.name),
 		"open_requests": open_requests,
 		"duties": get_user_duties(),
-		"features": {
-			k: bool(settings.get(k))
-			for k in (
-				"enable_reviews",
-				"enable_quality_checks",
-				"enable_safety_checks",
-				"enable_extensions",
-				"enable_handover",
-				"enable_collaboration",
-			)
-		},
+		"features": {k: bool(settings.get(k)) for k in FEATURES},
 		"templates": frappe.get_all(
 			"Anant Inspection Template",
 			filters={"enabled": 1, "check_type": ["in", [k for k, ok in manage.items() if ok] or [""]]},
@@ -274,8 +270,7 @@ def move(task: str, action: str, notes: str | None = None):
 		else:
 			workflows.apply_to_stage(doc, step["stage"])
 	finally:
-		frappe.flags.anant_submission_notes = None
-		frappe.flags.anant_amendment_notes = None
+		clear_action_flags()
 	return {"stage": frappe.db.get_value("Task", doc.name, "anant_stage")}
 
 
@@ -299,6 +294,7 @@ def review_queue():
 
 
 @frappe.whitelist(methods=["POST"])
+@requires_feature("enable_reviews")
 def review_action(round_name: str, action: str, notes: str | None = None):
 	"""Take a workflow step at the task's current review level (multi-level review chains)."""
 	from anant.services import levels
@@ -307,11 +303,13 @@ def review_action(round_name: str, action: str, notes: str | None = None):
 
 
 @frappe.whitelist(methods=["POST"])
+@requires_feature("enable_reviews")
 def recommend(round_name: str, recommendation: str, notes: str | None = None):
 	return reviews.recommend(round_name, recommendation, notes).as_dict()
 
 
 @frappe.whitelist(methods=["POST"])
+@requires_feature("enable_reviews")
 def decide(round_name: str, decision: str, notes: str | None = None):
 	return reviews.decide(round_name, decision, notes).as_dict()
 
@@ -320,19 +318,23 @@ def decide(round_name: str, decision: str, notes: str | None = None):
 
 
 def _check_doctype(kind_or_doctype: str) -> str:
+	"""The inspection doctype, once its kind of inspection is known to be switched on."""
+	from anant.services.settings import require_check_feature
+
 	if kind_or_doctype in CHECK_DOCTYPES:
+		require_check_feature(kind_or_doctype)
 		return CHECK_DOCTYPES[kind_or_doctype]
 	if kind_or_doctype in CHECK_DOCTYPES.values():
+		require_check_feature(checks.kind_of(kind_or_doctype))
 		return kind_or_doctype
 	frappe.throw(_("Unknown inspection type."))
 
 
 @frappe.whitelist(methods=["GET"])
-def check_list(kind: str, everyone: int = 0):
+def check_list(kind: str):
 	from anant.services.duties import require_duty
 
-	if kind not in CHECK_DOCTYPES:
-		frappe.throw(_("Unknown inspection type."))
+	_check_doctype(kind)
 	duty = DUTY_QUALITY if kind == "Quality" else DUTY_SAFETY
 	require_duty(duty, DUTY_DECIDE, MANAGE_CHECK_DUTY[kind])
 	manager = checks.can_manage(kind)
@@ -414,6 +416,7 @@ def complete_fix(quality_action: str, row_name: str, resolution: str):
 
 @frappe.whitelist(methods=["POST"])
 def stop_work(name: str, reason: str):
+	_check_doctype("Safety")
 	return checks.stop_work(name, reason).as_dict()
 
 
@@ -452,6 +455,7 @@ def ask_for_time(task: str, new_end_date: str, reason: str, evidence: str | None
 
 
 @frappe.whitelist(methods=["POST"])
+@requires_feature("enable_extensions")
 def decide_time(name: str, approve: int, notes: str | None = None):
 	return requests.decide_extension(name, bool(int(approve)), notes).as_dict()
 
@@ -477,11 +481,13 @@ def hand_over(
 
 
 @frappe.whitelist(methods=["POST"])
+@requires_feature("enable_handover")
 def answer_handover(name: str, accept: int, notes: str | None = None):
 	return requests.respond_handover(name, bool(int(accept)), notes).as_dict()
 
 
 @frappe.whitelist(methods=["POST"])
+@requires_feature("enable_handover")
 def decide_handover(name: str, approve: int, notes: str | None = None, to_user: str | None = None):
 	return requests.decide_handover(name, bool(int(approve)), notes, to_user or None).as_dict()
 
@@ -494,6 +500,7 @@ def ask_for_help(
 
 
 @frappe.whitelist(methods=["POST"])
+@requires_feature("enable_collaboration")
 def decide_help(name: str, approve: int, notes: str | None = None):
 	return requests.decide_help(name, bool(int(approve)), notes).as_dict()
 
@@ -510,8 +517,10 @@ def fix_list(quality_action: str):
 		allowed = (
 			any(r.responsible == me for r in qa.resolutions)
 			or is_member(task, me)
-			or has_duty(DUTY_DECIDE)
-			or checks.can_manage(checks.kind_of(qa.get("anant_check_doctype") or "Anant Quality Inspection"))
+			or has_duty(DUTY_DECIDE, company=task.company)
+			or checks.can_manage(
+				checks.kind_of(qa.get("anant_check_doctype") or "Anant Quality Inspection"), company=task.company
+			)
 			or qa.has_permission("read")
 		)
 		if not allowed:
@@ -531,6 +540,7 @@ def fix_list(quality_action: str):
 
 
 @frappe.whitelist(methods=["POST"])
+@requires_feature("enable_collaboration")
 def answer_help(name: str, accept: int, notes: str | None = None):
 	return requests.respond_help(name, bool(int(accept)), notes).as_dict()
 
@@ -638,11 +648,11 @@ def waive_check(doctype: str, name: str, reason: str):
 # ---------------------------------------------------------------- bulk actions (Team Board)
 
 
-def _bulk(tasks, fn) -> dict:
+def _bulk(tasks, fn, duty: str = DUTY_DECIDE) -> dict:
 	"""Run fn on each task on its own: one task failing never undoes or stops the others."""
 	from anant.services.duties import check_delegation
 
-	require_duty(DUTY_DECIDE)
+	require_duty(duty)
 	names = frappe.parse_json(tasks) if isinstance(tasks, str) else (tasks or [])
 	if not names:
 		frappe.throw(_("Pick at least one task."))
@@ -655,7 +665,7 @@ def _bulk(tasks, fn) -> dict:
 		try:
 			doc = get_task(name)
 			require_access(doc)
-			check_delegation(doc, DUTY_DECIDE)
+			check_delegation(doc, duty)  # a delegation must cover this task's company
 			fn(doc)
 			out["succeeded"].append(name)
 		except Exception as e:
@@ -669,8 +679,7 @@ def _bulk(tasks, fn) -> dict:
 				error = _("Something went wrong. The details are in the Error Log.")
 			out["failed"].append({"task": name, "error": error})
 		finally:
-			frappe.flags.anant_acting_for = None
-			frappe.flags.anant_amendment_notes = None
+			clear_action_flags()  # nothing one task set can reach the next
 	return out
 
 
@@ -704,7 +713,7 @@ def bulk_assign_owner(tasks: str | list, owner: str):
 				)
 		doc.save(ignore_permissions=True)
 
-	return _bulk(tasks, run)
+	return _bulk(tasks, run, duty=DUTY_ASSIGN)  # the same duty the Task form asks for
 
 
 @frappe.whitelist(methods=["POST"])
@@ -831,7 +840,7 @@ def check_certificate(doctype: str, name: str):
 		# everyone else needs to be able to open the task itself (its users, people it is shared with)
 		task.check_permission("read")
 	require_access(task)
-	if check.status not in ("Passed", "Failed", "Re-inspected", "Waived"):
+	if check.status not in RESULT_CHECK_STATUSES:
 		frappe.throw(_("A certificate is made once the inspection is finished."))
 	fmt = "Anant Safety Certificate" if kind == "Safety" else "Anant Quality Certificate"
 	frappe.flags.ignore_print_permissions = True

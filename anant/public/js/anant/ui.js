@@ -647,7 +647,9 @@ anant.ui.missing_duty = (name) => {
 	return screen.duties.map((d) => anant.DUTY[d] || d);
 };
 
-anant.ui.register = (name, title, build) => {
+// opts.needs: script bundles only this page uses (setup, inspections), loaded when it opens, so
+// they are not parsed on every Desk page for everyone.
+anant.ui.register = (name, title, build, opts = {}) => {
 	frappe.pages[name].on_page_load = function (wrapper) {
 		let render = () => {};
 		const page = anant.ui.page(wrapper, title, { on_refresh: () => render() });
@@ -659,9 +661,15 @@ anant.ui.register = (name, title, build) => {
 			));
 			return;
 		}
-		render = build(page);
-		page.__anant_render = render;
-		render();
+		const start = () => {
+			render = build(page);
+			page.__anant_render = render;
+			render();
+		};
+		if ((opts.needs || []).length) {
+			page.$body.html(anant.ui.loading(3));
+			frappe.require(opts.needs, start);
+		} else start();
 	};
 	frappe.pages[name].on_page_show = function (wrapper) {
 		const page = wrapper.page;

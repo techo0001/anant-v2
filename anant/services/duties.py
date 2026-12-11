@@ -176,17 +176,41 @@ def check_delegation(task, *duties: str) -> str | None:
 	return boss
 
 
+# Request flags that carry one action's state between modules (who a delegate acts for, the
+# reason being written, which step is running). Every action clears them all when it ends.
+ACTION_FLAGS = (
+	"anant_acting_for",
+	"anant_amendment_notes",
+	"anant_decision_in_progress",
+	"anant_extension_in_progress",
+	"anant_level_action",
+	"anant_level_notes",
+	"anant_submission_notes",
+)
+
+
+def clear_action_flags():
+	for flag in ACTION_FLAGS:
+		frappe.flags[flag] = None
+
+
 def clears_acting_for(fn):
-	"""Forget who a delegate acted for once the action ends, whether it worked or not, so the
-	next action (bulk actions run many in one request) starts clean."""
+	"""Forget one action's request flags once it ends, whether it worked or not, so the next action
+	(bulk actions run many in one request) starts clean, even when the first one failed before it
+	reached its own try block (audit F-16). Actions called from inside another action leave the
+	flags to the outer one."""
 	from functools import wraps
 
 	@wraps(fn)
 	def wrapper(*args, **kwargs):
+		depth = getattr(frappe.local, "anant_action_depth", 0)
+		frappe.local.anant_action_depth = depth + 1
 		try:
 			return fn(*args, **kwargs)
 		finally:
-			frappe.flags.anant_acting_for = None
+			frappe.local.anant_action_depth = depth
+			if depth == 0:
+				clear_action_flags()
 
 	return wrapper
 
