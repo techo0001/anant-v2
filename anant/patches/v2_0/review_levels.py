@@ -19,7 +19,7 @@ def execute():
 		for name in frappe.get_all("Project", filters={"custom_anant_pe_review_enabled": ["!=", 1]}, pluck="name"):
 			frappe.db.set_value("Project", name, "anant_skip_early_review", 1, update_modified=False)
 
-	from anant.services.v1_workflow import repair_v1_copy
+	from anant.legacy.v1_workflow import repair_v1_copy
 
 	repair_v1_copy()
 

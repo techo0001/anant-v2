@@ -196,4 +196,4 @@ anant.ui.register("anant-setup-wizard", __("Anant Setup Wizard"), (page) => {
 		});
 	});
 	return render;
-});
+}, { needs: ["anant_setup.bundle.js"] });

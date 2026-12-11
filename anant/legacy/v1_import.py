@@ -25,7 +25,7 @@ Each imported record is noted in Anant Import Record, so the import can run agai
 only picks up what is new.
 
 From the command line:
-    bench --site <site> execute anant.services.v1_import.run --kwargs "{'dry_run': 1}"
+    bench --site <site> execute anant.legacy.v1_import.run --kwargs "{'dry_run': 1}"
 """
 
 import json
@@ -124,7 +124,7 @@ def run(dry_run: int | bool = 1) -> dict:
 
 def enqueue(dry_run: bool = True):
 	frappe.enqueue(
-		"anant.services.v1_import.run",
+		"anant.legacy.v1_import.run",
 		queue="long",
 		timeout=3600,
 		job_id="anant_v1_import",

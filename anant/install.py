@@ -1,7 +1,7 @@
 """Install, migrate and uninstall.
 
-Everything Anant needs is created here or shipped as doctype files and fixtures, so a site needs no
-manual setup after `bench --site <site> install-app anant`. Every step is idempotent: after_migrate
+Everything Anant needs is created here or shipped as doctype files (Anant ships no fixtures), so a
+site needs no manual setup after `bench --site <site> install-app anant`. Every step is idempotent: after_migrate
 runs the same steps, so `bench migrate` repairs anything missing.
 """
 
@@ -453,8 +453,8 @@ def adopt_workflow():
 
 
 def ensure_roles():
-	"""Anant's roles also ship as fixtures; create any that are missing so the duties and
-	permissions below always have them, whatever order install steps run in."""
+	"""Create any of Anant's roles that are missing (they are made here, not shipped as fixtures,
+	so a site's own edits to them survive migrate)."""
 	for role in ANANT_ROLES:
 		if not frappe.db.exists("Role", role):
 			frappe.get_doc({"doctype": "Role", "role_name": role, "desk_access": 1}).insert(
@@ -557,17 +557,21 @@ def lock_service_doctypes():
 	"""Where a site keeps its own permission rows (Custom DocPerm) for Anant's service records,
 	bring them in line with the doctype files: read only for everyone but administrators, and the
 	inspector field readable only by people who are not on the task's team."""
+	reverted = []
 	for doctype in SERVICE_DOCTYPES:
 		rows = frappe.get_all(
-			"Custom DocPerm", filters={"parent": doctype}, fields=["name", "role", "permlevel"]
+			"Custom DocPerm",
+			filters={"parent": doctype},
+			fields=["name", "role", "permlevel", "write", "create", "delete", "if_owner"],
 		)
 		if not rows:
 			continue
 		for r in rows:
-			if r.role not in ADMIN_ROLES and r.permlevel == 0:
+			if r.role not in ADMIN_ROLES and r.permlevel == 0 and (r.write or r.create or r.delete or r.if_owner):
 				frappe.db.set_value(
 					"Custom DocPerm", r.name, {"write": 0, "create": 0, "delete": 0, "if_owner": 0}, update_modified=False
 				)
+				reverted.append(f"{doctype}: {r.role}")
 		if doctype in ("Anant Quality Inspection", "Anant Safety Inspection"):
 			have = {(r.role, r.permlevel) for r in rows}
 			for r in rows:
@@ -586,6 +590,12 @@ def lock_service_doctypes():
 					).insert(ignore_permissions=True)
 					have.add((r.role, 1))
 		frappe.clear_cache(doctype=doctype)
+	if reverted:
+		# kept on purpose (only Anant's own services may change these records), but never silently
+		frappe.log_error(
+			title="Anant set its service records back to read only",
+			message="Migrate removed write, create or delete from these permission rows:\n" + "\n".join(reverted),
+		)
 
 
 def setup_settings():

@@ -126,7 +126,10 @@ FEATURES = {
 }
 
 CHECK_DOCTYPES = {"Quality": "Anant Quality Inspection", "Safety": "Anant Safety Inspection"}
+# Inspection statuses, in one place (audit F-22)
 OPEN_CHECK_STATUSES = ("Planned", "Open", "Failed", "Postponed")
+CLOSED_CHECK_STATUSES = ("Passed", "Re-inspected", "Cancelled", "Waived")  # nothing more to do
+RESULT_CHECK_STATUSES = ("Passed", "Failed", "Re-inspected", "Waived")  # has a result (or a waiver)
 
 # Desk pages and the duties that open them. Page roles are synced from this on install and
 # whenever the Duties table changes, so custom roles get the right screens.

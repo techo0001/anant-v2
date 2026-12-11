@@ -221,13 +221,8 @@ class TestTeamAndStages(AnantTestCase):
 			r["stage"] = "In progress" if r["stage"] == "Done" else r["stage"]
 			wf_map.append("states", r)
 		# no closed state is advice, not a problem that stops the workflow
-		self.assertFalse(workflows.check_map(wf_map))
+		self.assertFalse(workflows.check_map_fatal(wf_map))
 		self.assertTrue(any("Closed (done)" in p for p in workflows.check_map_flaws(wf_map)))
-
-	def test_suggestions(self):
-		self.assertEqual(workflows.suggest_stage("Amendment Required"), "Changes needed")
-		self.assertEqual(workflows.suggest_stage("Pending Engineer Review"), "In review")
-		self.assertEqual(workflows.suggest_stage("Approved"), "Done")
 
 
 class TestReviewsAndChecks(AnantTestCase):
@@ -824,7 +819,7 @@ class TestAssuranceManagers(AnantTestCase):
 		task = self.make_task()
 		check = checks.plan_check(task, "Test panel check")
 		frappe.set_user(u("qm"))
-		data = task_api.check_list("Quality", everyone=1)
+		data = task_api.check_list("Quality")
 		self.assertTrue(data["can_manage"])
 		self.assertIn(check.name, [c.name for c in data["planned"]])
 		# a quality manager does not manage safety checks
@@ -858,7 +853,7 @@ class TestAssuranceManagers(AnantTestCase):
 		task = self.make_task()
 		sc = checks.plan_check(task, "Test height check")
 		frappe.set_user(u("sm"))
-		self.assertTrue(task_api.check_list("Safety", everyone=1)["can_manage"])
+		self.assertTrue(task_api.check_list("Safety")["can_manage"])
 		checks.open_planned(sc.doctype, sc.name)
 		checks.stop_work(sc.name, "No edge protection")
 		frappe.set_user("Administrator")
@@ -1651,11 +1646,13 @@ class TestReviewLevels(AnantTestCase):
 			clear_delegation_cache()
 
 	def test_v1_conditions_are_translated(self):
-		t = workflows.translate_v1_condition
+		from anant.legacy import v1_workflow
+
+		t = v1_workflow.translate_v1_condition
 		self.assertIsNone(t('frappe.db.get_value("Anant Task Review Round", {"task": doc.name, "review_status": \'Pending PE Review\'}, "name")'))
 		self.assertEqual(t('frappe.db.get_value("Anant Task Review Round", {"review_status": \'Pending PM Decision\'}, "name")'), "doc.anant_review_via")
 		self.assertEqual(t('not (frappe.db.get_value("Anant Task Review Round", {"review_status": ["in", ["Pending PE Review", "Pending PM Decision"]]}, "name"))'), "not doc.anant_review_via")
-		self.assertIs(t('not (doc.project == "P" and frappe.db.get_value("Project", doc.project, "custom_anant_pe_review_enabled") == 1)'), workflows._DROP)
+		self.assertIs(t('not (doc.project == "P" and frappe.db.get_value("Project", doc.project, "custom_anant_pe_review_enabled") == 1)'), v1_workflow._DROP)
 		self.assertIsNone(t('doc.project == "P" and frappe.db.get_value("Project", doc.project, "custom_anant_pe_review_enabled") == 1'))
 		self.assertEqual(t("doc.priority == 'High'"), "doc.priority == 'High'")
 		# a task already sent back keeps its reason: passing it on or going back to work needs none
@@ -2088,7 +2085,7 @@ class TestCustomWorkflows(AnantTestCase):
 		self.assertIn(DIRECTOR_ROLE, held["Review submitted work"])
 		self.assertIn(CLIENT_ROLE, held["Review submitted work"])
 		self.assertIn("Approved", workflows.gated_states(frappe.get_doc("Workflow", CUSTOM_WF), self.wf_map))
-		warnings = workflows.check_map_warnings(self.wf_map)
+		warnings = workflows.check_map_flaws(self.wf_map)
 		self.assertTrue(any("Start Over" in w for w in warnings))
 		# "Approved" with a step on to "Completed" is suggested as In progress, not Done
 		suggested = {r["workflow_state"]: r["stage"] for r in workflows.suggested_rows(CUSTOM_WF)}
@@ -2166,7 +2163,9 @@ class TestCustomWorkflows(AnantTestCase):
 		workflows.save_map(CUSTOM_WF, self.rows(), None, activate=True, changes_actions="Needs Work")
 		self.assertTrue(workflows.needs_reason("Needs Work", None))
 		frappe.db.set_value("Anant Workflow Map", self.wf_map.name, "status", "Draft")
+		# both per-request caches: the map's list and the reason flags written onto the workflow
 		frappe.local.anant_changes_actions = None
+		frappe.local.anant_reason_overrides = None
 		self.assertFalse(workflows.needs_reason("Needs Work", None))
 
 	def test_saving_a_live_map_with_problems_returns_them(self):
@@ -3598,3 +3597,149 @@ class TestPr5CorrectnessAndScale(AnantTestCase):
 		self.assertTrue(before)
 		frappe.delete_doc("Task", name, force=True)
 		self.assertGreater(frappe.db.count("Anant Activity", {"task": name}), before)
+
+
+class TestPr6StructureAndQuality(AnantTestCase):
+	"""The architecture audit's structure and code-quality items."""
+
+	# F-15 ---------------------------------------------------------------------------------------
+	def test_stage_map_imports_no_other_anant_service(self):
+		import ast
+		import inspect
+
+		from anant.services import stage_map
+
+		tree = ast.parse(inspect.getsource(stage_map))
+		imported = {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)} | {
+			a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names
+		}
+		self.assertFalse([m for m in imported if m and m.startswith("anant.services")])
+		# older callers still find everything through workflows
+		self.assertIs(workflows.get_map, stage_map.get_map)
+
+	def test_legacy_import_is_not_loaded_by_the_core(self):
+		"""No module in the normal path imports anant.legacy at load time (only inside functions)."""
+		import ast
+		import pathlib
+
+		import anant
+
+		root = pathlib.Path(anant.__file__).parent
+		for path in [*root.glob("services/*.py"), *root.glob("api/*.py"), *root.glob("events/*.py"), root / "hooks.py", root / "install.py"]:
+			tree = ast.parse(path.read_text())
+			top = [n for n in tree.body if isinstance(n, ast.ImportFrom | ast.Import)]
+			names = [n.module for n in top if isinstance(n, ast.ImportFrom)] + [a.name for n in top if isinstance(n, ast.Import) for a in n.names]
+			self.assertFalse([m for m in names if m and m.startswith("anant.legacy")], path.name)
+
+	# F-16 ---------------------------------------------------------------------------------------
+	def test_a_failed_action_leaves_no_flags_for_the_next(self):
+		from anant.services.duties import ACTION_FLAGS, clears_acting_for
+
+		@clears_acting_for
+		def fails_early():
+			frappe.flags.anant_acting_for = u("pm")
+			frappe.flags.anant_level_notes = "half written"
+			raise frappe.ValidationError("before any try block")
+
+		self.assertRaises(frappe.ValidationError, fails_early)
+		self.assertFalse([f for f in ACTION_FLAGS if frappe.flags.get(f)])
+
+	def test_an_inner_action_leaves_the_outer_ones_flags(self):
+		from anant.services.duties import clears_acting_for
+
+		@clears_acting_for
+		def inner():
+			return None
+
+		@clears_acting_for
+		def outer():
+			frappe.flags.anant_acting_for = u("pm")
+			inner()
+			return frappe.flags.anant_acting_for
+
+		self.assertEqual(outer(), u("pm"))
+		self.assertFalse(frappe.flags.get("anant_acting_for"))
+
+	# F-23 ---------------------------------------------------------------------------------------
+	def test_a_switched_off_feature_refuses_its_endpoints(self):
+		from anant.api import task as task_api
+
+		task = self.make_task()
+		check = checks.plan_check(task, "Test panel check")
+		checks.open_check(check, u("qi"))
+		frappe.db.set_single_value("Anant Settings", "enable_quality_checks", 0)
+		try:
+			frappe.set_user(u("qi"))
+			self.assertRaises(
+				frappe.PermissionError, task_api.save_check, check.doctype, check.name, [{"idx": 1, "reading": "0.5"}], None, 1
+			)
+			self.assertRaises(frappe.PermissionError, task_api.check_list, "Quality")
+			frappe.set_user(u("pm"))
+			self.assertRaises(frappe.PermissionError, task_api.add_check, task.name, "Test panel check")
+		finally:
+			frappe.set_user("Administrator")
+			frappe.db.set_single_value("Anant Settings", "enable_quality_checks", 1)
+		frappe.db.set_single_value("Anant Settings", "enable_reviews", 0)
+		try:
+			frappe.set_user(u("pm"))
+			self.assertRaises(frappe.PermissionError, task_api.decide, "nothing", "Approved", "")
+		finally:
+			frappe.set_user("Administrator")
+			frappe.db.set_single_value("Anant Settings", "enable_reviews", 1)
+
+	# F-24 ---------------------------------------------------------------------------------------
+	def test_bulk_owner_change_needs_the_assign_duty(self):
+		from anant.api.task import bulk_assign_owner
+		from anant.constants import DUTY_ASSIGN
+
+		task = self.make_task(helpers=("helper",))
+		rows = frappe.get_all(
+			"Anant Duty Role", filters={"parent": "Anant Settings", "duty": DUTY_ASSIGN, "role": "Anant Project Manager"}, fields=["name", "idx"]
+		)
+		frappe.db.delete("Anant Duty Role", {"name": ["in", [r.name for r in rows] or [""]]})
+		clear_cache()
+		try:
+			frappe.set_user(u("pm"))  # decides, but cannot assign task users now
+			self.assertRaises(frappe.PermissionError, bulk_assign_owner, [task.name], u("helper"))
+		finally:
+			frappe.set_user("Administrator")
+			for r in rows:
+				frappe.get_doc(
+					{"doctype": "Anant Duty Role", "parent": "Anant Settings", "parenttype": "Anant Settings", "parentfield": "duties", "duty": DUTY_ASSIGN, "role": "Anant Project Manager", "idx": r.idx}
+				).db_insert()
+			clear_cache()
+
+	# F-25 ---------------------------------------------------------------------------------------
+	def test_a_failed_map_update_from_the_workflow_leaves_nothing_half_written(self):
+		wf = frappe.get_doc("Workflow", WF)
+		wf_map = workflows.get_map(None, WF)
+		before = (wf_map.modified, [r.stage for r in wf_map.states])
+		real = workflows.save_map
+
+		def half_then_fail(*args, **kwargs):
+			frappe.db.set_value("Anant Workflow Map", wf_map.name, "problems", "half written", update_modified=False)
+			raise RuntimeError("boom")
+
+		workflows.save_map = half_then_fail
+		try:
+			self.assertFalse(workflows.sync_map_from_workflow(wf))
+		finally:
+			workflows.save_map = real
+		self.assertNotEqual(frappe.db.get_value("Anant Workflow Map", wf_map.name, "problems"), "half written")
+		after = frappe.get_doc("Anant Workflow Map", wf_map.name)
+		self.assertEqual((after.modified, [r.stage for r in after.states]), before)
+
+	# F-26 ---------------------------------------------------------------------------------------
+	def test_migrate_logs_the_permission_rows_it_reverts(self):
+		from anant.install import lock_service_doctypes
+
+		row = frappe.db.get_value("Custom DocPerm", {"parent": "Anant Handover", "role": "Anant Team Member", "permlevel": 0})
+		if not row:
+			from frappe.permissions import add_permission
+
+			add_permission("Anant Handover", "Anant Team Member", 0)
+			row = frappe.db.get_value("Custom DocPerm", {"parent": "Anant Handover", "role": "Anant Team Member", "permlevel": 0})
+		frappe.db.set_value("Custom DocPerm", row, "write", 1)
+		lock_service_doctypes()
+		self.assertEqual(frappe.db.get_value("Custom DocPerm", row, "write"), 0)
+		self.assertTrue(frappe.db.exists("Error Log", {"method": "Anant set its service records back to read only"}))

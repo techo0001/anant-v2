@@ -20,12 +20,14 @@ from frappe.utils import cint, getdate, now_datetime, today
 
 from anant.constants import (
 	CHECK_DOCTYPES,
+	CLOSED_CHECK_STATUSES,
 	DUTY_DECIDE,
 	DUTY_QUALITY,
 	DUTY_SAFETY,
 	DUTY_SETUP,
 	MANAGE_CHECK_DUTY,
 	OPEN_CHECK_STATUSES,
+	RESULT_CHECK_STATUSES,
 )
 from anant.services import activity
 from anant.services.common import deciders_for, full_name, not_on_own_task, people_with_duty_on
@@ -44,7 +46,7 @@ from anant.services.team import share_read, task_owner, team_users
 FEATURE = {"Quality": "enable_quality_checks", "Safety": "enable_safety_checks"}
 DUTY = {"Quality": DUTY_QUALITY, "Safety": DUTY_SAFETY}
 ACTIVITY = {"Quality": "Quality inspection", "Safety": "Safety inspection"}
-CLOSED = ("Passed", "Re-inspected", "Cancelled", "Waived")
+CLOSED = CLOSED_CHECK_STATUSES
 RECORDABLE = ("Open", "Postponed")
 
 
@@ -147,6 +149,9 @@ def add_planned(task_name: str, template: str):
 	kind = frappe.db.get_value("Anant Inspection Template", template, "check_type")
 	if not kind:
 		frappe.throw(_("Inspection template {0} was not found.").format(template))
+	from anant.services.settings import require_check_feature
+
+	require_check_feature(kind)
 	duties = (DUTY_DECIDE, MANAGE_CHECK_DUTY[kind], DUTY[kind])  # only this kind's own people
 	require_duty(*duties)
 	task = frappe.get_doc("Task", task_name)
@@ -553,10 +558,13 @@ def complete_resolution(quality_action: str, row_name: str, resolution: str):
 		frappe.throw(_("That fix is not on this corrective action."))
 	if not (resolution or "").strip():
 		frappe.throw(_("Say what was done to fix it."))
+	company = None
 	if qa.get("anant_task"):
-		require_access(frappe.get_doc("Task", qa.anant_task))
+		task = frappe.get_doc("Task", qa.anant_task)
+		require_access(task)
+		company = task.get("company")
 	kind = kind_of(qa.anant_check_doctype) if qa.get("anant_check_doctype") else None
-	manager = has_duty(DUTY_DECIDE) or (kind and has_duty(MANAGE_CHECK_DUTY[kind]))
+	manager = has_duty(DUTY_DECIDE, company=company) or (kind and has_duty(MANAGE_CHECK_DUTY[kind], company=company))
 	if row.responsible != frappe.session.user and not manager:
 		frappe.throw(_("Only the person responsible can mark this fix done."), frappe.PermissionError)
 	row.resolution = resolution
@@ -786,7 +794,7 @@ def on_check_update(doc, method=None):
 	"""doc_events on_update for both check doctypes: a closed inspection takes back the task share
 	it gave the inspector (audit F-07). A failed one keeps it: the inspector still follows it up
 	(re-inspection, corrective action, stop work) until a re-inspection closes it."""
-	if doc.task and doc.status in ("Passed", "Waived", "Cancelled", "Re-inspected"):
+	if doc.task and doc.status in CLOSED_CHECK_STATUSES:
 		from anant.services.team import release
 
 		release(doc.task, "Inspection", doc)
@@ -837,7 +845,7 @@ def inspector_list(
 	recent = _visible_rows(user,
 		doctype,
 		filters={
-			"status": ["in", ["Passed", "Failed", "Re-inspected", "Waived"]],
+			"status": ["in", list(RESULT_CHECK_STATUSES)],
 			**({} if include_all else {"inspector": user}),
 		},
 		fields=fields + ["checked_on", "quality_action"],
