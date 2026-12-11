@@ -152,7 +152,7 @@ def check_delegation(task, *duties: str) -> str | None:
 	"""Before a delegate acts on a task: the delegation must cover the task's company, and the
 	person they act for must not be on the task either. Returns that person (or None when the
 	user holds one of the duties themselves)."""
-	from anant.services.team import is_member
+	from anant.services.team import is_involved
 
 	user = frappe.session.user
 	frappe.flags.anant_acting_for = None
@@ -165,7 +165,7 @@ def check_delegation(task, *duties: str) -> str | None:
 			_("You need the duty '{0}' for this company to do this.").format(_(duties[0])),
 			frappe.PermissionError,
 		)
-	if is_member(task, boss):
+	if is_involved(task, boss):
 		frappe.throw(
 			_("You are acting for {0}, who is one of this task's users, so you cannot decide on it.").format(
 				frappe.utils.get_fullname(boss)
@@ -212,41 +212,70 @@ def _delegable_roles() -> set[str]:
 	return allowed - NEVER_BORROWED
 
 
+_ROLE_HOOKS_INSTALLED = False
+
+
+def _install_role_hooks():
+	"""Wrap frappe.get_roles once. The wrapper adds borrowed roles only for the request that set
+	them (frappe.local is per request and per thread), so a second thread or greenlet in the same
+	worker never sees another user's borrowed roles (audit F-13)."""
+	global _ROLE_HOOKS_INSTALLED
+	if _ROLE_HOOKS_INSTALLED:
+		return
+	import frappe.permissions as perms
+
+	def wrap(base):
+		def roles(username=None, *args, **kwargs):
+			out = base(username, *args, **kwargs)
+			state = getattr(frappe.local, "anant_borrowed_roles", None)
+			if state:
+				me, extra = state
+				if (username or frappe.session.user) == me:
+					return sorted(set(out) | extra)
+			return out
+
+		roles._anant_wrapped = True
+		return roles
+
+	if not getattr(perms.get_roles, "_anant_wrapped", False):
+		perms.get_roles = wrap(perms.get_roles)
+	if not getattr(frappe.get_roles, "_anant_wrapped", False):
+		frappe.get_roles = wrap(frappe.get_roles)
+	_ROLE_HOOKS_INSTALLED = True
+
+
 @contextmanager
 def acting_roles(boss: str | None):
 	"""While a delegate acts for `boss` on one task (after check_delegation), ERPNext's workflow
 	sees the delegate with the boss's roles too, so the boss's workflow steps can be taken. Only
-	for the signed-in user and only inside this block."""
+	for the signed-in user, only in this request and only inside this block."""
 	if not boss:
 		yield
 		return
 	import frappe.permissions as perms
 
+	_install_role_hooks()
 	me = frappe.session.user
+	before = getattr(frappe.local, "anant_borrowed_roles", None)
+	frappe.local.anant_borrowed_roles = None  # the boss's own roles, unborrowed
 	extra = set(perms.get_roles(boss)) & _delegable_roles()
-	base_frappe, base_perms = frappe.get_roles, perms.get_roles
-
-	def roles(username=None, *args, **kwargs):
-		out = base_perms(username or me, *args, **kwargs)
-		return sorted(set(out) | extra) if (username or me) == me else out
-
-	frappe.get_roles, perms.get_roles = roles, roles
+	frappe.local.anant_borrowed_roles = (me, extra)
 	try:
 		yield
 	finally:
-		frappe.get_roles, perms.get_roles = base_frappe, base_perms
+		frappe.local.anant_borrowed_roles = before
 
 
 def can_act_on(task, duty: str, user: str | None = None) -> bool:
 	"""Holds the duty for this task: their own, or through a delegation that covers the task's
 	company from someone who is not on the task."""
-	from anant.services.team import is_member
+	from anant.services.team import is_involved
 
 	user = user or frappe.session.user
 	if user == "Administrator" or duty in _own_duties(user):
 		return True
 	boss = acting_for(duty, task.get("company"), user)
-	return bool(boss) and not is_member(task, boss)
+	return bool(boss) and not is_involved(task, boss)
 
 
 def require_duty(*duties: str, user: str | None = None):

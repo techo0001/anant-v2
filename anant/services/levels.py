@@ -273,6 +273,21 @@ def _via(task) -> list[int]:
 	return [cint(x) for x in (task.get("anant_review_via") or "").split(",") if cint(x)]
 
 
+def check_one_level(rnd, row, user: str):
+	"""Nobody acts at two levels of one review round: the person who recommended at the first
+	level cannot also approve at the next."""
+	if user == "Administrator" or rnd is None or row is None:
+		return
+	earlier = [s for s in rnd.steps if s.by_user == user and s.outcome != "Skipped" and s.level != cint(row.review_level)]
+	if earlier:
+		frappe.throw(
+			_("You already acted on this round at {0}, so someone else has to act at {1}.").format(
+				earlier[-1].level_label, label_of(row)
+			),
+			frappe.PermissionError,
+		)
+
+
 def on_state_change(task, before, old_row, row, wf_map):
 	"""Keep the review round in step with a move between workflow states (called from the Task
 	dispatcher after the round was opened or closed)."""
@@ -388,7 +403,7 @@ def _move_round_to(rnd, row):
 def _arrived(task, rnd, row, wf_map):
 	"""The round reached a level: skip it when the project asks for the final approver only,
 	otherwise tell the people who act at it."""
-	from anant.services.team import share_read, team_users
+	from anant.services.team import share_read
 
 	final = final_row(wf_map)
 	if (
@@ -414,10 +429,12 @@ def _arrived(task, rnd, row, wf_map):
 
 			checks.on_enter_checks_state(task)
 		row = final
-	team = team_users(task)
+	from anant.services.team import involved_users
+
+	team = involved_users(task)
 	people = people_at(task, row, team)
 	for user in people + [d for d in _delegates_of(people, task) if d not in team]:
-		share_read(task.name, user)  # so "Open task" works from the Review Queue (and for anyone covering)
+		share_read(task.name, user, "Review", rnd)  # "Open task" works from the Review Queue (and for anyone covering)
 	if is_multi(wf_map):
 		activity.notify(people, _("{0} is waiting for {1}").format(task.subject, label_of(row)), doc=task)
 
@@ -469,23 +486,35 @@ def share_with_delegate(from_user: str, to_user: str, company: str | None = None
 	"""When someone starts covering for `from_user`, let them open the tasks now waiting at a
 	review level where `from_user` acts."""
 	from anant.services.reviews import OPEN
-	from anant.services.team import share_read, team_users
+	from anant.services.team import share_read
 
-	rounds = frappe.get_all("Anant Review Round", filters={"status": ["in", OPEN]}, pluck="task", limit=500)
-	for name in set(rounds):
+	filters = {"status": ["in", OPEN]}
+	if company:
+		filters["company"] = company
+	# every open round of the company (no cut before the filter, audit F-17), excluding tasks the
+	# person away or the person covering is on, before any task is loaded
+	rounds = set(frappe.get_all("Anant Review Round", filters=filters, pluck="task", limit=0))
+	theirs = set(
+		frappe.get_all(
+			"Anant Task Member",
+			filters={"parenttype": "Task", "user": ["in", [from_user, to_user]], "parent": ["in", list(rounds) or [""]]},
+			pluck="parent",
+		)
+	)
+	for name in rounds - theirs:
 		task = frappe.get_doc("Task", name)
-		if company and task.get("company") != company:
-			continue
 		row = level_row(task, workflows.get_map(task.get("company")))
 		if row is None:
 			continue
-		team = team_users(task)
+		from anant.services.team import involved_users
+
+		team = involved_users(task)
 		if to_user in team or from_user in team:
 			continue
 		if not user_can_access_project(to_user, task.get("project"), task.get("company")):
 			continue  # the person covering cannot see this project, so it is not shared with them
 		if from_user in people_at(task, row, team):
-			share_read(task.name, to_user)
+			share_read(task.name, to_user, "Review", _round_for(task.name))
 
 
 @clears_acting_for
@@ -502,7 +531,7 @@ def act(round_name: str, action: str, notes: str | None = None):
 	not_on_own_task(task, "review")
 	from anant.constants import DUTY_REVIEW
 	from anant.services.duties import acting_for, acting_for_workflow_roles, acting_roles
-	from anant.services.team import is_member
+	from anant.services.team import is_involved
 
 	wf_map = workflows.get_map(task.company)
 	row = level_row(task, wf_map)
@@ -516,22 +545,17 @@ def act(round_name: str, action: str, notes: str | None = None):
 	boss = acting_for_workflow_roles(roles, task.company, me)
 	if not boss and me != "Administrator" and not (set(frappe.get_roles(me)) & set(roles)):
 		boss = acting_for(DUTY_DECIDE if is_final(row, wf_map) else DUTY_REVIEW, task.company, me)
-	if boss and is_member(task, boss):
+	if boss and is_involved(task, boss):
 		frappe.throw(
-			_("You are acting for {0}, who is one of this task's users, so you cannot act on it.").format(full_name(boss)),
+			_("You are acting for {0}, who is or was one of this task's users, so you cannot act on it.").format(full_name(boss)),
 			frappe.PermissionError,
 		)
 	frappe.flags.anant_acting_for = boss
-	if me != "Administrator":
-		earlier = [s for s in rnd.steps if s.by_user == me and s.outcome != "Skipped" and s.level != cint(row.review_level)]
-		if earlier:
-			frappe.flags.anant_acting_for = None
-			frappe.throw(
-				_("You already acted on this round at {0}, so someone else has to act at {1}.").format(
-					earlier[-1].level_label, label_of(row)
-				),
-				frappe.PermissionError,
-			)
+	try:
+		check_one_level(rnd, row, me)
+	except frappe.PermissionError:
+		frappe.flags.anant_acting_for = None
+		raise
 	with acting_roles(boss):
 		step = next((t for t in actions_for(task, wf_map, boss) if t["action"] == action), None)
 	if not step:
@@ -547,7 +571,7 @@ def act(round_name: str, action: str, notes: str | None = None):
 	if boss:
 		from anant.services.team import share_read
 
-		share_read(task.name, me)  # the person covering can open the task they act on
+		share_read(task.name, me, "Review", rnd)  # the person covering can open the task they act on
 	try:
 		if step["stage"] == STAGE_CHANGES:
 			reviews.write_amendment_remarks(task, notes)
@@ -704,7 +728,6 @@ def waiting_steps(user: str | None = None, limit: int = 100) -> list[dict]:
 	"""Tasks outside a review level that wait on a reviewer's workflow step, for example an
 	amendment the Tech Lead passes on to the task owner. These are states whose steps only
 	review-level roles may take."""
-	from anant.services.team import team_users
 
 	user = user or frappe.session.user
 	workflow = workflows.active_workflow()
@@ -741,15 +764,24 @@ def waiting_steps(user: str | None = None, limit: int = 100) -> list[dict]:
 		filters={field: ["in", states]},
 		fields=["name", "subject", "project", "company", "modified", f"{field} as workflow_state"],
 		order_by="modified desc",
-		limit=limit,
+		limit=0,
+	)
+	# the cheap filters (projects, the person's own tasks) run on every waiting task before the
+	# list is cut, so a busy site cannot push out the ones this person may act on (audit F-17)
+	own = set(
+		frappe.get_all(
+			"Anant Task Member",
+			filters={"parenttype": "Task", "user": user, "parent": ["in", [t.name for t in tasks] or [""]]},
+			pluck="parent",
+		)
 	)
 	out = []
 	for t in tasks:
-		if not user_can_access_project(user, t.project, t.company):
+		if len(out) >= limit:
+			break
+		if t.name in own or not user_can_access_project(user, t.project, t.company):
 			continue
 		doc = frappe.get_doc("Task", t.name)
-		if user in team_users(doc):
-			continue
 		steps = actions_for(doc)
 		if steps:
 			t.actions = steps

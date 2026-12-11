@@ -127,6 +127,16 @@ TASK_FIELDS = [
 		"fieldtype": "HTML",
 		"insert_after": "anant_rework_count",
 	},
+	{
+		"fieldname": "anant_former_members",
+		"label": "Former task users",
+		"fieldtype": "Small Text",
+		"insert_after": "anant_team_cb",
+		"read_only": 1,
+		"hidden": 1,
+		"no_copy": 1,
+		"description": "People who were task users and left. They cannot review, inspect or approve this task either.",
+	},
 ]
 
 # Added only on sites that do not already have a "Manager Remarks" field on Task.
@@ -283,6 +293,13 @@ ROLE_PROFILES = {
 # Permission rows Anant adds to doctypes it does not own, remembered so uninstall removes exactly
 # those (and never rows the site made itself).
 ADDED_PERMS_KEY = "anant_added_perms"
+# DocTypes whose standard permission rows Frappe copied into Custom DocPerm because Anant added the
+# first custom row (audit F-08): uninstall gives them back their standard rows
+COPIED_PERMS_KEY = "anant_copied_standard_perms"
+PERM_COLUMNS = (
+	"role", "permlevel", "if_owner", "select", "read", "write", "create", "delete", "submit",
+	"cancel", "amend", "report", "export", "import", "share", "print", "email",
+)
 
 WORKFLOW_STATES = {
 	"To Do": "",
@@ -335,7 +352,7 @@ def _bring_in_tasks():
 	from anant.services import backfill
 
 	try:
-		backfill.enqueue(force=True)  # also repairs task shares; only changes what is missing
+		backfill.enqueue()  # only when tasks lack a stage, a team or their shares
 	except Exception:
 		# no background workers (e.g. during a fresh install): Anant Setup has a button for it
 		frappe.log_error(title="Anant: could not queue bringing in existing tasks")
@@ -475,6 +492,11 @@ def _add_perm(doctype: str, role: str, ptypes) -> None:
 	"""A Custom DocPerm row (level 0) for role on doctype, remembered for uninstall."""
 	from frappe.permissions import add_permission, update_permission_property
 
+	if not frappe.db.exists("Custom DocPerm", {"parent": doctype}):
+		# Frappe is about to copy the standard rows into Custom DocPerm: remember it for uninstall
+		copied = _copied_perms()
+		if doctype not in copied:
+			frappe.db.set_default(COPIED_PERMS_KEY, frappe.as_json(copied + [doctype]))
 	add_permission(doctype, role, 0)
 	for ptype in ptypes:
 		update_permission_property(doctype, role, 0, ptype, 1, validate=False)
@@ -482,6 +504,36 @@ def _add_perm(doctype: str, role: str, ptypes) -> None:
 	if [doctype, role] not in added:
 		added.append([doctype, role])
 		frappe.db.set_default(ADDED_PERMS_KEY, frappe.as_json(added))
+
+
+def _copied_perms() -> list:
+	try:
+		return frappe.parse_json(frappe.db.get_default(COPIED_PERMS_KEY) or "[]") or []
+	except Exception:
+		return []
+
+
+def _perm_rows(doctype: str, table: str) -> set:
+	return {
+		tuple(r.get(c) or 0 for c in PERM_COLUMNS)
+		for r in frappe.get_all(table, filters={"parent": doctype}, fields=list(PERM_COLUMNS))
+	}
+
+
+def custom_perms_are_standard(doctype: str) -> bool:
+	"""The Custom DocPerm rows left on doctype are exactly its standard rows (nobody changed them)."""
+	return _perm_rows(doctype, "Custom DocPerm") == _perm_rows(doctype, "DocPerm")
+
+
+def restore_standard_perms():
+	"""Uninstall: a doctype whose standard rows were copied when Anant added its first row, and
+	whose remaining rows still equal the standard ones, goes back to following the standard rows
+	(including changes later ERPNext versions ship)."""
+	for doctype in _copied_perms():
+		if frappe.db.exists("DocType", doctype) and custom_perms_are_standard(doctype):
+			frappe.db.delete("Custom DocPerm", {"parent": doctype})
+			frappe.clear_cache(doctype=doctype)
+	frappe.db.set_default(COPIED_PERMS_KEY, None)
 
 
 def _added_perms() -> list:
@@ -763,6 +815,7 @@ def before_uninstall():
 	for doctype in ("Quality Action", "Project"):
 		frappe.db.delete("Custom DocPerm", {"parent": doctype, "role": ["in", list(ANANT_ROLES)]})
 	frappe.db.set_default(ADDED_PERMS_KEY, None)
+	restore_standard_perms()
 	for name in ROLE_PROFILES:
 		if frappe.db.exists("Role Profile", name) and not frappe.db.exists("User", {"role_profile_name": name}):
 			frappe.delete_doc("Role Profile", name, ignore_permissions=True, force=True)

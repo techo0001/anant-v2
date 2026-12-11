@@ -7,7 +7,7 @@ Anant Settings skip themselves.
 
 import frappe
 from frappe import _
-from frappe.utils import today
+from frappe.utils import cint, today
 
 from anant.constants import (
 	STAGE_CANCELLED,
@@ -52,6 +52,7 @@ def validate(doc, method=None):
 	before = None if doc.is_new() else doc.get_doc_before_save()
 	if before is not None:
 		_check_protected_fields(doc, before)
+		team.remember_leavers(doc, before)
 	old_stage = before.get("anant_stage") if before else None
 	old_state = workflows.task_state(before)
 	if (
@@ -78,6 +79,7 @@ def validate(doc, method=None):
 		_check_mapped_state(doc, old_state, wf_map)
 		_gate(doc, before, old_stage, new_stage, wf_map)
 		_check_self_approval(doc, before, old_state)
+		_check_one_level(doc, before, wf_map)
 	doc.anant_stage = new_stage
 	doc.flags.anant_old_stage = old_stage
 	doc.flags.anant_old_state = old_state
@@ -150,6 +152,7 @@ PROTECTED_FIELDS = (
 	"depends_on",
 	"project",
 	"company",
+	"anant_former_members",
 )
 
 
@@ -262,6 +265,16 @@ def _check_self_approval(doc, before, old_state):
 	steps = [t for t in steps if not t.condition or is_transition_condition_satisfied(t, before)]
 	if steps and not any(has_approval_access(user, before, t) for t in steps):
 		frappe.throw(_("Self approval is not allowed"), frappe.PermissionError)
+
+
+def _check_one_level(doc, before, wf_map):
+	"""A move out of a review level taken with ERPNext's own buttons (or the Kanban board) keeps the
+	rule that nobody acts at two levels of one round, as Anant's own Review Queue does."""
+	old_row = workflows.state_row(before, wf_map) if wf_map else None
+	if old_row is None or not old_row.open_review or not cint(old_row.review_level):
+		return
+	rnd = levels._round_for(doc.name)
+	levels.check_one_level(rnd, old_row, frappe.session.user)
 
 
 def _gate(doc, before, old_stage, new_stage, wf_map):
@@ -470,6 +483,8 @@ def on_update(doc, method=None):
 	if opens_review and not was_review:
 		reviews.on_enter_review_state(doc)
 	levels.on_state_change(doc, before, old_row, row, wf_map)
+	if was_review and not opens_review:
+		reviews.release_review_shares(doc)
 	if row and row.checks_must_pass:
 		checks.on_enter_checks_state(doc)
 	elif (
@@ -491,8 +506,11 @@ def on_update(doc, method=None):
 
 
 def on_trash(doc, method=None):
-	"""Remove Anant's own log and unused planned checks so the task can be deleted."""
-	frappe.db.delete("Anant Activity", {"task": doc.name})
+	"""Remove unused planned checks and Anant's share records so the task can be deleted. The
+	activity log is kept, with a last line saying who deleted the task: deleting a task must not
+	erase the record of what happened on it."""
+	activity.log(doc, "Stage change", _("Task {0} ({1}) deleted").format(doc.name, doc.subject))
+	frappe.db.delete("Anant Task Share", {"task": doc.name})
 	for doctype in ("Anant Quality Inspection", "Anant Safety Inspection"):
 		for name in frappe.get_all(
 			doctype, filters={"task": doc.name, "status": ["in", ["Planned", "Cancelled"]]}, pluck="name"

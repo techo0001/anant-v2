@@ -16,27 +16,40 @@ from anant.services import workflows
 BATCH = 500
 
 
+_NO_TEAM = """
+	from `tabTask` t
+	where t.is_template = 0 and ifnull(t._assign, '') not in ('', '[]')
+	and not exists (
+		select 1 from `tabAnant Task Member` m where m.parenttype = 'Task' and m.parent = t.name
+	)"""
+
+_NO_SHARE = """
+	from `tabAnant Task Member` m
+	where m.parenttype = 'Task' and ifnull(m.user, '') != ''
+	and not exists (
+		select 1 from `tabDocShare` s
+		where s.share_doctype = 'Task' and s.share_name = m.parent and s.user = m.user
+		and s.`read` = 1 and s.`write` = 1
+	)"""
+
+
 def pending_counts() -> dict:
 	no_stage = frappe.db.count("Task", {"anant_stage": ["is", "not set"], "is_template": 0})
-	with_team = frappe.get_all(
-		"Anant Task Member", filters={"parenttype": "Task"}, pluck="parent", distinct=True
-	)
-	no_team = frappe.db.count(
-		"Task",
-		{
-			"is_template": 0,
-			"_assign": ["not in", ["", "[]"]],
-			**({"name": ["not in", with_team]} if with_team else {}),
-		},
-	)
+	no_team = frappe.db.sql(f"select count(*) {_NO_TEAM}")[0][0]
 	return {"no_stage": no_stage, "no_team": no_team}
 
 
+def missing_shares() -> int:
+	return frappe.db.sql(f"select count(*) {_NO_SHARE}")[0][0]
+
+
 def enqueue(force: bool = False):
-	"""Run in a background job; quietly skip when there is nothing to do."""
+	"""Run in a background job; quietly skip when there is nothing to do. Migrate passes no force,
+	so a site with nothing missing starts no job (audit F-11); a map that goes live forces one,
+	because every task's stage may change with it."""
 	if not force:
 		counts = pending_counts()
-		if not counts["no_stage"] and not counts["no_team"]:
+		if not counts["no_stage"] and not counts["no_team"] and not missing_shares():
 			return
 	frappe.enqueue(
 		"anant.services.backfill.run",
@@ -54,23 +67,28 @@ def run() -> dict:
 	if state_field:
 		fields.append(state_field)
 	maps = {}
-	has_team = set(
-		frappe.get_all("Anant Task Member", filters={"parenttype": "Task"}, pluck="parent", distinct=True)
-	)
 	stages = teams = 0
-	start = 0
+	last = ""
 	while True:
+		# page by name, not by offset: each batch is an index range, however far in
 		tasks = frappe.get_all(
 			"Task",
-			filters={"is_template": 0},
+			filters={"is_template": 0, "name": [">", last]},
 			fields=fields,
-			order_by="creation asc",
-			limit_start=start,
+			order_by="name asc",
 			limit_page_length=BATCH,
 		)
 		if not tasks:
 			break
-		start += BATCH
+		last = tasks[-1].name
+		has_team = set(
+			frappe.get_all(
+				"Anant Task Member",
+				filters={"parenttype": "Task", "parent": ["in", [t.name for t in tasks]]},
+				pluck="parent",
+				distinct=True,
+			)
+		)
 		for t in tasks:
 			if t.company not in maps:
 				maps[t.company] = workflows.get_map(t.company)
@@ -86,28 +104,15 @@ def run() -> dict:
 
 def ensure_shares() -> int:
 	"""Every task team member can open and edit the task (teams written straight to the database,
-	by this job or the v1 import, skip the share that a normal task save adds)."""
+	by this job or the v1 import, skip the share that a normal task save adds). Only the missing
+	ones are read."""
 	from anant.services.team import share_write
 
-	members = frappe.get_all(
-		"Anant Task Member", filters={"parenttype": "Task"}, fields=["parent", "user"], limit=0
-	)
-	shared = {
-		(r.share_name, r.user)
-		for r in frappe.get_all(
-			"DocShare",
-			filters={"share_doctype": "Task", "read": 1, "write": 1},
-			fields=["share_name", "user"],
-			limit=0,
-		)
-	}
-	added = 0
-	for m in members:
-		if m.user and (m.parent, m.user) not in shared:
-			share_write(m.parent, m.user)
-			added += 1
+	missing = frappe.db.sql(f"select m.parent, m.user {_NO_SHARE}", as_dict=True)
+	for m in missing:
+		share_write(m.parent, m.user)
 	frappe.db.commit()  # nosemgrep
-	return added
+	return len(missing)
 
 
 def _add_team(task) -> bool:

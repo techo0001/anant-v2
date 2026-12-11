@@ -25,6 +25,40 @@ def task_owner(task) -> str | None:
 	return None
 
 
+def former_members(task) -> list[str]:
+	"""People who were on the task and left (separation of duties still covers them)."""
+	if isinstance(task, str):
+		text = frappe.db.get_value("Task", task, "anant_former_members") if frappe.get_meta("Task").has_field("anant_former_members") else ""
+	else:
+		text = task.get("anant_former_members")
+	return [line.strip() for line in (text or "").splitlines() if line.strip()]
+
+
+def involved_users(task) -> list[str]:
+	"""The task's users now, and the ones who left it."""
+	now = team_users(task) if not isinstance(task, str) else frappe.get_all(
+		"Anant Task Member", filters={"parenttype": "Task", "parent": task}, pluck="user"
+	)
+	return list(dict.fromkeys(now + former_members(task)))
+
+
+def is_involved(task, user: str | None = None) -> bool:
+	user = user or frappe.session.user
+	return is_member(task, user) or user in former_members(task)
+
+
+def remember_leavers(task, before):
+	"""People who left the team in this save are kept on the task (Former task users), so they
+	cannot come back as its reviewer, inspector or approver."""
+	if before is None or not frappe.get_meta("Task").has_field("anant_former_members"):
+		return
+	gone = [u for u in team_users(before) if u not in team_users(task)]
+	if not gone:
+		return
+	known = former_members(task)
+	task.anant_former_members = "\n".join(known + [u for u in gone if u not in known])
+
+
 def is_member(task, user: str | None = None) -> bool:
 	user = user or frappe.session.user
 	if isinstance(task, str):
@@ -142,14 +176,60 @@ def share_write(task_name: str, user: str):
 	)
 
 
-def share_read(task_name: str, user: str):
-	"""Read access for a reviewer or inspector who is not on the team."""
-	if user and not frappe.db.exists(
-		"DocShare", {"share_doctype": "Task", "share_name": task_name, "user": user}
-	):
+def share_read(task_name: str, user: str, reason: str | None = None, reference=None):
+	"""Read access for a reviewer, inspector or invitee who is not on the team. With a reason, the
+	share is recorded (Anant Task Share) so it can be taken back when the reason closes (audit
+	F-07). A share the person already had for another cause (their own, or given by hand) is never
+	recorded, so it is never taken away."""
+	if not user:
+		return
+	existing = frappe.db.exists("DocShare", {"share_doctype": "Task", "share_name": task_name, "user": user})
+	if existing and not frappe.db.exists("Anant Task Share", {"task": task_name, "user": user}):
+		return  # not Anant's to take back later
+	if not existing:
 		frappe.share.add_docshare(
 			"Task", task_name, user, read=1, write=0, flags={"ignore_share_permission": True}, notify=0
 		)
+	if not reason:
+		return
+	ref_doctype = reference.doctype if reference is not None else None
+	ref_name = reference.name if reference is not None else None
+	if not frappe.db.exists(
+		"Anant Task Share",
+		{"task": task_name, "user": user, "reason": reason, "reference_doctype": ref_doctype, "reference_name": ref_name},
+	):
+		frappe.get_doc(
+			{
+				"doctype": "Anant Task Share",
+				"task": task_name,
+				"user": user,
+				"reason": reason,
+				"reference_doctype": ref_doctype,
+				"reference_name": ref_name,
+			}
+		).insert(ignore_permissions=True)
+
+
+def release(task_name: str, reason: str, reference=None, user: str | None = None):
+	"""A reason for sharing closed (a review round ended, an inspection finished, an invitation was
+	declined): drop its records, and take the share back from anyone left with no other reason,
+	who is not on the team and has no open inspection on the task."""
+	filters = {"task": task_name, "reason": reason}
+	if reference is not None:
+		filters.update(reference_doctype=reference.doctype, reference_name=reference.name)
+	if user:
+		filters["user"] = user
+	rows = frappe.get_all("Anant Task Share", filters=filters, fields=["name", "user"])
+	for row in rows:
+		frappe.db.delete("Anant Task Share", {"name": row.name})
+	for person in {r.user for r in rows}:
+		if frappe.db.exists("Anant Task Share", {"task": task_name, "user": person}):
+			continue
+		if is_member(task_name, person) or _has_open_work(task_name, person):
+			continue
+		if frappe.db.get_value("DocShare", {"share_doctype": "Task", "share_name": task_name, "user": person}, "write"):
+			continue  # someone gave them write access by hand since
+		unshare(task_name, person)
 
 
 def unshare(task_name: str, user: str):
@@ -329,6 +409,9 @@ def on_todo_change(todo, method=None):
 		return  # assigning someone does not make them a task user without the duty
 	if not user_can_access_project(todo.allocated_to, project, company):
 		return  # someone who cannot see the project does not join its tasks
+	# lock the task first and read its team after the lock: two assignments at once must not both
+	# see an empty team and both add an owner (audit F-12)
+	frappe.db.get_value("Task", task, "name", for_update=True)
 	members = frappe.get_all(
 		"Anant Task Member", filters={"parenttype": "Task", "parent": task}, pluck="user"
 	)

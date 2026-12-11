@@ -17,3 +17,4 @@ anant.patches.v2_0.share_from_collaboration
 anant.patches.v2_0.admins_decide
 anant.patches.v2_0.inspection_values
 anant.patches.v2_0.no_duties_for_everyone
+anant.patches.v2_0.remember_copied_perms

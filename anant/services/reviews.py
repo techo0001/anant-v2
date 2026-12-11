@@ -121,7 +121,9 @@ def on_enter_review_state(task):
 	frappe.db.set_value("Task", task.name, "anant_review_round", round_no, update_modified=False)
 	task.anant_review_round = round_no
 	activity.log(task, "Review", _("Review round {0} opened").format(round_no), reference=rnd)
-	exclude = team_users(task)
+	from anant.services.team import involved_users
+
+	exclude = involved_users(task)  # people on the task now, or who left it
 	from anant.services import levels
 
 	if levels.is_multi(workflows.get_map(task.get("company"))):
@@ -130,7 +132,7 @@ def on_enter_review_state(task):
 	from anant.services.team import share_read
 
 	for user in reviewers:
-		share_read(task.name, user)  # so "Open task" works from the Review Queue
+		share_read(task.name, user, "Review", rnd)  # so "Open task" works from the Review Queue
 	activity.notify(
 		reviewers,
 		_("{0} is ready for review").format(task.subject),
@@ -198,6 +200,17 @@ def validate_stage_move(task, old_stage: str, new_stage: str, old_row):
 		return
 	if not can_act_on(task, DUTY_DECIDE):
 		frappe.throw(_("Only a project manager can decide on a submitted task."), frappe.PermissionError)
+
+
+def release_review_shares(task):
+	"""Once the task has left review (approved, sent back, withdrawn), the read shares its rounds
+	gave reviewers, and anyone covering for them, outside the team are taken back (audit F-07).
+	This runs after the move, because the reviewer needs the task to take the step itself."""
+	if open_round(task.name):
+		return
+	from anant.services.team import release
+
+	release(task.name, "Review")
 
 
 def on_leave_review_state(task, new_stage: str):
@@ -477,9 +490,23 @@ def queue(user: str | None = None) -> list[dict]:
 	_level_roles, my_level_roles = _review_roles(user)
 	if not (can_review or can_decide or my_level_roles):
 		return []
+	from anant.services.duties import visible_projects
+
+	# filter in the query, then limit: the person's own tasks and projects they cannot see are left
+	# out first, so a busy site cannot push their rounds past the limit (audit F-17)
+	filters = {"status": ["in", OPEN]}
+	or_filters = None
+	if user != "Administrator":
+		mine = frappe.get_all("Anant Task Member", filters={"parenttype": "Task", "user": user}, pluck="parent")
+		if mine:
+			filters["task"] = ["not in", mine]
+		projects = visible_projects(user)
+		if projects is not None:
+			or_filters = [["project", "in", projects], ["project", "is", "not set"]]
 	rounds = frappe.get_all(
 		"Anant Review Round",
-		filters={"status": ["in", OPEN]},
+		filters=filters,
+		or_filters=or_filters,
 		fields=[
 			"name",
 			"task",
@@ -509,6 +536,10 @@ def queue(user: str | None = None) -> list[dict]:
 		"Anant Task Member", filters={"parenttype": "Task", "parent": ["in", tasks]}, fields=["parent", "user"]
 	):
 		teams.setdefault(m.parent, set()).add(m.user)
+	former = {
+		t.name: set((t.anant_former_members or "").splitlines()) - {""}
+		for t in frappe.get_all("Task", filters={"name": ["in", tasks]}, fields=["name", "anant_former_members"])
+	}
 	earlier_by_task = {}
 	for e in frappe.get_all(
 		"Anant Review Round",
@@ -532,6 +563,9 @@ def queue(user: str | None = None) -> list[dict]:
 		team = teams.get(r.task, set())
 		if user in team:
 			continue
+		if user != "Administrator" and user in former.get(r.task, ()):
+			continue
+		team = team | former.get(r.task, set())  # nobody acts for someone who was on the task
 		if r.company not in maps:
 			maps[r.company] = workflows.get_map(r.company)
 		wf_map = maps[r.company]

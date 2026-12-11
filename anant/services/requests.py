@@ -12,7 +12,7 @@ from frappe.utils import cint, date_diff, flt, get_datetime, getdate, now_dateti
 
 from anant.constants import DUTY_DECIDE, DUTY_HANDOVER, DUTY_SETUP, DUTY_WORK
 from anant.services import activity
-from anant.services.common import approvers_for, deciders_for, full_name, get_task, pct
+from anant.services.common import approvers_for, deciders_for, full_name, get_task, not_on_own_task, pct
 from anant.services.duties import (
 	acting_for,
 	check_delegation,
@@ -111,34 +111,46 @@ def request_extension(task_name: str, new_end_date: str, reason: str, evidence: 
 	return ext
 
 
-def step_approvers(ext, task=None) -> list[str]:
+def step_approvers(ext, task=None, cache: dict | None = None) -> list[str]:
+	"""Who may decide the request's current step. `cache` (one dict for a whole list) keeps the
+	people for each kind of step and project, so a list of requests does not look them up again
+	for every row (audit F-09)."""
 	task = task or frappe.get_doc("Task", ext.task)
 	step = _current_step(ext)
 	if not step:
 		return []
-	exclude = {ext.requested_by}
-	if step.approver_type == "User":
-		users = [step.approver_user] if step.approver_user else []
-	elif step.approver_type == "Role":
-		users = frappe.get_all(
-			"Has Role",
-			filters={"parenttype": "User", "role": step.approver_role},
-			pluck="parent",
-			distinct=True,
-		)
-		users = [u for u in users if user_can_access_project(u, task.project, task.company)]
+	from anant.services.team import involved_users
+
+	# separation of duties: nobody approves a request on a task they are on, or were on (audit F-18)
+	exclude = {ext.requested_by, *involved_users(task)}
+	key = (step.approver_type, step.approver_role, step.approver_user, task.get("project"), task.get("company"))
+	if cache is not None and key in cache:
+		users = cache[key]
 	else:
-		users = deciders_for(task)
+		if step.approver_type == "User":
+			users = [step.approver_user] if step.approver_user else []
+		elif step.approver_type == "Role":
+			users = frappe.get_all(
+				"Has Role",
+				filters={"parenttype": "User", "role": step.approver_role},
+				pluck="parent",
+				distinct=True,
+			)
+			users = [u for u in users if user_can_access_project(u, task.project, task.company)]
+		else:
+			users = deciders_for(task)
+		if cache is not None:
+			cache[key] = users
 	return [u for u in users if u not in exclude]
 
 
 def _delegated_approver(user, approvers, task) -> str | None:
 	"""The approver `user` acts for on this task, if any (never someone on the task)."""
-	from anant.services.team import is_member
+	from anant.services.team import is_involved
 
 	for row in delegations_to(user):
 		if row.from_user in approvers and (not row.company or row.company == task.get("company")):
-			if not is_member(task.get("name"), row.from_user):
+			if not is_involved(task, row.from_user):
 				return row.from_user
 	return None
 
@@ -163,6 +175,7 @@ def decide_extension(name: str, approve: bool, notes: str | None = None):
 		frappe.throw(_("This request is already closed."))
 	task = frappe.get_doc("Task", ext.task)
 	require_access(task)
+	not_on_own_task(task, "approve a request on", frappe.PermissionError)
 	if not approve and not (notes or "").strip():
 		frappe.throw(_("Say why you are rejecting this request."))
 	me = frappe.session.user
@@ -454,6 +467,7 @@ def decide_handover(name: str, approve: bool, notes: str | None = None, to_user:
 		frappe.throw(_("You cannot approve a hand over you are part of."))
 	task = frappe.get_doc("Task", ho.task)
 	require_access(task)
+	not_on_own_task(task, "approve a request on", frappe.PermissionError)
 	boss = check_delegation(task, DUTY_DECIDE)
 	if boss and boss in (ho.from_user, ho.to_user):
 		frappe.throw(_("You cannot approve a hand over that the person you act for is part of."))
@@ -623,7 +637,7 @@ def ask_for_help(
 		req.approved_on = now_datetime()
 	req.insert(ignore_permissions=True)
 	if not needs_approval:
-		_let_invitee_in(task, ask_user)
+		_let_invitee_in(task, ask_user, req)
 	activity.log(task, "Collaboration", _("Asked {0} to collaborate").format(full_name(ask_user)), reference=req)
 	if needs_approval:
 		activity.notify(
@@ -656,17 +670,17 @@ def ask_for_help(
 	return req
 
 
-def _let_invitee_in(task, user: str):
+def _let_invitee_in(task, user: str, req):
 	"""While the person decides: read access to this task only."""
-	share_read(task.name, user)
+	share_read(task.name, user, "Invitation", req)
 
 
 def _revoke_invite(req):
-	"""A declined or withdrawn invitation takes back the task share it gave."""
-	from anant.services.team import _has_open_work, unshare
+	"""A declined or withdrawn invitation takes back the task share it gave (unless the person
+	has another reason to see the task)."""
+	from anant.services.team import release
 
-	if not is_member(req.task, req.ask_user) and not _has_open_work(req.task, req.ask_user):
-		unshare(req.task, req.ask_user)
+	release(req.task, "Invitation", req)
 
 
 def _let_collaborator_in(task, user: str):
@@ -701,6 +715,7 @@ def decide_help(name: str, approve: bool, notes: str | None = None):
 		frappe.throw(_("You cannot approve a collaboration request you are part of."))
 	task = frappe.get_doc("Task", req.task)
 	require_access(task)
+	not_on_own_task(task, "approve a request on", frappe.PermissionError)
 	boss = check_delegation(task, DUTY_DECIDE)
 	if boss and boss in (req.requested_by, req.ask_user):
 		frappe.throw(_("You cannot approve a collaboration request that the person you act for is part of."))
@@ -712,7 +727,7 @@ def decide_help(name: str, approve: bool, notes: str | None = None):
 	req.status = "Waiting for answer" if approve else "Declined"
 	req.save(ignore_permissions=True)
 	if approve:
-		_let_invitee_in(task, req.ask_user)
+		_let_invitee_in(task, req.ask_user, req)
 		activity.log(task, "Collaboration", _("Collaboration with {0} approved").format(full_name(req.ask_user)), reference=req)
 		activity.notify(
 			req.ask_user,
@@ -772,6 +787,7 @@ def respond_help(name: str, accept: bool, notes: str | None = None):
 		task.flags.anant_internal = True
 		task.save(ignore_permissions=True)
 		_let_collaborator_in(task, req.ask_user)
+		_revoke_invite(req)  # the invitation's share record goes; their team share stays
 		activity.log(
 			task, "Team change", _("{0} joined as a collaborator").format(full_name(req.ask_user)), reference=req
 		)
@@ -870,16 +886,31 @@ def approvals_for(user: str | None = None) -> list[dict]:
 	user may see."""
 	user = user or frappe.session.user
 	out = []
+	# tasks the user is or was on: nobody decides on those (separation of duties, audit F-18)
+	mine = set()
+	if user != "Administrator":
+		mine = set(
+			frappe.get_all("Anant Task Member", filters={"parenttype": "Task", "user": user}, pluck="parent")
+		)
+		for t in frappe.get_all(
+			"Task", filters={"anant_former_members": ["like", f"%{user}%"]}, fields=["name", "anant_former_members"]
+		):
+			if user in (t.anant_former_members or "").splitlines():
+				mine.add(t.name)
+	cache = {}
+	# every open request is read (a few fields), then filtered, so none is cut off before the
+	# filter (audit F-17); only the ones this person may see are loaded in full
 	for row in frappe.get_all(
 		"Anant Deadline Extension",
 		filters={"status": "Waiting for approval"},
-		fields=["name", "project", "company"],
-		limit=500,
+		fields=["name", "task", "project", "company"],
+		order_by="creation desc",
+		limit=0,
 	):
-		if not _can_see(user, row):  # only load the requests this person may see
+		if row.task in mine or not _can_see(user, row):
 			continue
 		ext = frappe.get_doc("Anant Deadline Extension", row.name)
-		approvers = step_approvers(ext)
+		approvers = step_approvers(ext, cache=cache)
 		boss = None
 		if user not in approvers and user != "Administrator":
 			boss = _delegated_approver(user, approvers, frappe._dict(name=ext.task, company=ext.company))
@@ -911,7 +942,7 @@ def approvals_for(user: str | None = None) -> list[dict]:
 			)
 	own_decide = user == "Administrator" or has_duty(DUTY_DECIDE, user, own_only=True)
 	if has_duty(DUTY_DECIDE, user):
-		for ho in frappe.get_all(
+		handovers = frappe.get_all(
 			"Anant Handover",
 			filters={"status": "Waiting for approval"},
 			fields=[
@@ -927,15 +958,33 @@ def approvals_for(user: str | None = None) -> list[dict]:
 				"status",
 				"creation",
 			],
+			order_by="creation desc",
+			limit=0,
+		)
+		names = [h.task for h in handovers] or [""]
+		owner_of = dict(
+			frappe.get_all(
+				"Anant Task Member",
+				filters={"parenttype": "Task", "parent": ["in", names], "member_role": "Owner"},
+				fields=["parent", "user"],
+				as_list=True,
+			)
+		)
+		checklists = {}
+		for item in frappe.get_all(
+			"Anant Exit Checklist Item",
+			filters={"parenttype": "Anant Handover", "parent": ["in", [h.name for h in handovers] or [""]]},
+			fields=["parent", "item", "done"],
+			order_by="idx asc",
 		):
-			if user in (ho.from_user, ho.to_user) or not _can_see(user, ho):
+			checklists.setdefault(item.parent, []).append({"item": item.item, "done": item.done})
+		for ho in handovers:
+			if user in (ho.from_user, ho.to_user) or ho.task in mine or not _can_see(user, ho):
 				continue
 			boss = None if own_decide else acting_for(DUTY_DECIDE, ho.company, user)
 			if not own_decide and (not boss or boss in (ho.from_user, ho.to_user)):
 				continue
-			owner = frappe.db.get_value(
-				"Anant Task Member", {"parenttype": "Task", "parent": ho.task, "member_role": "Owner"}, "user"
-			)
+			owner = owner_of.get(ho.task)
 			ho.update(
 				kind="handover" if ho.handover_type == "Hand over" else "leave",
 				actionable=1,
@@ -944,12 +993,7 @@ def approvals_for(user: str | None = None) -> list[dict]:
 				acting_for_name=full_name(boss),
 				from_name=full_name(ho.from_user),
 				to_name=full_name(ho.to_user),
-				checklist=frappe.get_all(
-					"Anant Exit Checklist Item",
-					filters={"parenttype": "Anant Handover", "parent": ho.name},
-					fields=["item", "done"],
-					order_by="idx asc",
-				),
+				checklist=checklists.get(ho.name, []),
 			)
 			out.append(ho)
 		for req in frappe.get_all(
@@ -968,8 +1012,10 @@ def approvals_for(user: str | None = None) -> list[dict]:
 				"status",
 				"creation",
 			],
+			order_by="creation desc",
+			limit=0,
 		):
-			if not _can_see(user, req):
+			if req.task in mine or not _can_see(user, req):
 				continue
 			boss = None if own_decide else acting_for(DUTY_DECIDE, req.company, user)
 			if not own_decide and (not boss or boss in (req.requested_by, req.ask_user)):

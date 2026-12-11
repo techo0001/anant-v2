@@ -141,6 +141,37 @@ def whoami():
 	}
 
 
+# Open tasks are listed in full (up to a high limit); finished ones only the most recent. A
+# person's or team's history of closed tasks must never push their open work off the list (audit
+# F-17).
+OPEN_LIMIT = 2000
+RECENT_CLOSED = 200
+REPORT_LIMIT = 20000
+
+
+def _open_and_recent(filters: dict, open_limit: int, closed_limit: int) -> list:
+	done = list(CLOSED_STAGES)
+	open_tasks = frappe.get_all(
+		"Task",
+		filters={**filters, "anant_stage": ["not in", done], "status": ["not in", ["Completed", "Cancelled"]]},
+		fields=_task_fields(),
+		order_by="creation desc",  # every Anant list shows the newest first
+		limit=open_limit,
+	)
+	seen = {t.name for t in open_tasks}
+	closed = frappe.get_all(
+		"Task",
+		filters=filters,
+		or_filters=[["anant_stage", "in", done], ["status", "in", ["Completed", "Cancelled"]]],
+		fields=_task_fields(),
+		order_by="modified desc",
+		limit=closed_limit,
+	)
+	tasks = open_tasks + [t for t in closed if t.name not in seen]
+	tasks.sort(key=lambda t: str(t.get("creation") or ""), reverse=True)
+	return tasks
+
+
 def _my_tasks(user):
 	names = frappe.get_all(
 		"Anant Task Member",
@@ -150,12 +181,8 @@ def _my_tasks(user):
 	if not names:
 		return []
 	role_of = {n.parent: n for n in names}
-	tasks = frappe.get_all(
-		"Task",
-		filters={"name": ["in", list(role_of)]},
-		fields=_task_fields(),
-		order_by="creation desc",  # every Anant list shows the newest first
-		limit=500,
+	tasks = _open_and_recent(
+		{"name": ["in", list(role_of)]}, open_limit=OPEN_LIMIT, closed_limit=RECENT_CLOSED
 	)
 	_with_stage(tasks)
 	_with_blockers(tasks)
@@ -275,7 +302,9 @@ def _visible_companies(user):
 	return visible_companies(user)
 
 
-def _team_tasks(project=None, person=None, with_actions=False, extra_filters=None):
+def _team_tasks(project=None, person=None, with_actions=False, extra_filters=None, whole_period=False):
+	"""Tasks for Team Board (open ones, and the most recent finished ones) or, with whole_period,
+	for Reports: every task in the period, finished or not."""
 	user = frappe.session.user
 	filters = {"status": ["!=", "Cancelled"], "is_template": 0, **(extra_filters or {})}
 	projects = _visible_projects(user)
@@ -293,9 +322,10 @@ def _team_tasks(project=None, person=None, with_actions=False, extra_filters=Non
 			"Anant Task Member", filters={"parenttype": "Task", "user": person}, pluck="parent"
 		)
 		filters["name"] = ["in", names or [""]]
-	tasks = frappe.get_all(
-		"Task", filters=filters, fields=_task_fields(), order_by="creation desc", limit=1000
-	)
+	if whole_period:
+		tasks = frappe.get_all("Task", filters=filters, fields=_task_fields(), order_by="creation desc", limit=REPORT_LIMIT)
+	else:
+		tasks = _open_and_recent(filters, open_limit=OPEN_LIMIT, closed_limit=RECENT_CLOSED)
 	cancelled = workflows.cancelled_state_names()
 	tasks = [t for t in _with_stage(tasks) if t.anant_stage != "Cancelled" and t.display_state not in cancelled]
 	if with_actions:
@@ -444,7 +474,7 @@ def reports(project: str | None = None, from_date: str | None = None, to_date: s
 		dates["modified"] = [">=", f"{getdate(from_date)} 00:00:00"]
 	if to_date:
 		dates["creation"] = ["<=", f"{getdate(to_date)} 23:59:59.999999"]
-	tasks = _team_tasks(project, extra_filters=dates)
+	tasks = _team_tasks(project, extra_filters=dates, whole_period=True)
 	stage_counts = {s: 0 for s in STAGES}
 	for t in tasks:
 		stage_counts[t.anant_stage or STAGES[0]] = stage_counts.get(t.anant_stage or STAGES[0], 0) + 1

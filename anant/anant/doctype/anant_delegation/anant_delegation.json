@@ -44,7 +44,8 @@
    "in_standard_filter": 1,
    "label": "Acts in their place",
    "options": "User",
-   "reqd": 1
+   "reqd": 1,
+   "search_index": 1
   },
   {
    "description": "Leave empty for every company.",
@@ -89,7 +90,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-09 12:00:00.000000",
+ "modified": "2026-12-11 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Anant",
  "name": "Anant Delegation",

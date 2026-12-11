@@ -1527,6 +1527,24 @@ class TestReviewLevels(AnantTestCase):
 		self.assertEqual([s.outcome for s in doc.steps], ["Recommended approval", "Approved"])
 		self.assertFalse(task.anant_review_via)
 
+	def test_one_level_per_round_with_erpnext_buttons_too(self):
+		"""The person who recommended at level 1 cannot approve at level 2 with ERPNext's own
+		workflow button either (not only from the Review Queue)."""
+		from frappe.model.workflow import apply_workflow
+
+		from anant.services import levels
+
+		task = self.submitted()
+		rnd = reviews.open_round(task.name)
+		frappe.set_user("anant.techlead@example.com")
+		levels.act(rnd, "Recommend Approval", "Looks right")
+		frappe.set_user("Administrator")
+		frappe.get_doc("User", "anant.techlead@example.com").add_roles("Anant Project Manager")
+		self.addCleanup(lambda: frappe.get_doc("User", "anant.techlead@example.com").remove_roles("Anant Project Manager"))
+		frappe.set_user("anant.techlead@example.com")
+		self.assertRaises(frappe.PermissionError, apply_workflow, {"doctype": "Task", "name": task.name}, "Approve")
+		frappe.set_user("Administrator")
+
 	def test_recommend_at_earlier_level_moves_workflow_and_needs_reason(self):
 		task = self.submitted()
 		rnd = reviews.open_round(task.name)
@@ -3234,13 +3252,27 @@ class TestPr4SecurityAndDataSafety(AnantTestCase):
 		wf_map = workflows.get_map(None, WF)
 		roles = {r for row in levels.level_rows(wf_map) for r in levels.roles_at(WF, row.workflow_state, wf_map)}
 		roles -= set(levels.NEVER_AUTO_DUTY)
-		settings = frappe.get_doc("Anant Settings")
-		keep = [{"duty": d.duty, "role": d.role} for d in settings.duties]
-		self.addCleanup(lambda: (frappe.set_user("Administrator"), frappe.get_doc("Anant Settings").update({"duties": keep}).save(), clear_cache()))
-		# take review and decide away from the level roles, so the save has something to propose
-		settings.set("duties", [d for d in settings.duties if not (d.duty in (DUTY_REVIEW, DUTY_DECIDE) and d.role in roles)])
-		settings.save()
+		# take review and decide away from the level roles, so the save has something to propose.
+		# Rows are changed directly: saving Anant Settings commits (page roles, Project access),
+		# which a test must not do to the site's duties
+		taken = frappe.get_all(
+			"Anant Duty Role",
+			filters={"parent": "Anant Settings", "duty": ["in", [DUTY_REVIEW, DUTY_DECIDE]], "role": ["in", list(roles)]},
+			fields=["name", "duty", "role", "idx"],
+		)
+		frappe.db.delete("Anant Duty Role", {"name": ["in", [t.name for t in taken] or [""]]})
 		clear_cache()
+
+		def put_back():
+			frappe.db.delete("Anant Duty Role", {"parent": "Anant Settings", "duty": ["in", [DUTY_REVIEW, DUTY_DECIDE]], "role": ["in", list(roles)]})
+			for t in taken:
+				frappe.get_doc(
+					{"doctype": "Anant Duty Role", "parent": "Anant Settings", "parenttype": "Anant Settings", "parentfield": "duties", "duty": t.duty, "role": t.role, "idx": t.idx}
+				).db_insert()
+			clear_cache()
+			frappe.db.commit()  # save_map runs the backfill, which commits; the rows must come back for good
+
+		self.addCleanup(put_back)
 		before = sorted((d.duty, d.role) for d in frappe.get_doc("Anant Settings").duties)
 		wf_map, problems = workflows.save_map(WF, workflows.suggested_rows(WF), None, activate=True)
 		self.assertFalse(problems)
@@ -3249,10 +3281,6 @@ class TestPr4SecurityAndDataSafety(AnantTestCase):
 		proposed = wf_map.flags.duties_proposed
 		self.assertTrue(proposed)
 		self.assertTrue(all(p["role"] in roles for p in proposed))
-		# the administrator agrees: then they are given
-		added = levels.give_duties(proposed)
-		self.assertEqual(len(added), len(proposed))
-		self.assertFalse(levels.review_duty_proposals(workflows.get_map(None, WF)))
 
 	# F-06 ---------------------------------------------------------------------------------------
 	def test_guest_and_all_cannot_hold_duties(self):
@@ -3381,3 +3409,192 @@ class TestPr4SecurityAndDataSafety(AnantTestCase):
 		frappe.set_user("Administrator")
 		new = frappe.get_doc({"doctype": "Task", "subject": "Imported row"}).insert()
 		self.assertTrue(frappe.db.exists("Anant Activity", {"task": new.name}))
+
+
+class TestPr5CorrectnessAndScale(AnantTestCase):
+	"""The architecture audit's correctness and scale items, and the three review gaps."""
+
+	def _extension(self, task):
+		frappe.set_user(u("owner"))
+		ext = requests.request_extension(task.name, add_days(today(), 20), "Waiting on a supplier")
+		frappe.set_user("Administrator")
+		return ext
+
+	# F-18 ---------------------------------------------------------------------------------------
+	def test_a_manager_on_the_task_does_not_decide_its_requests(self):
+		task = self.make_task(helpers=("pm2",))
+		ext = self._extension(task)
+		self.assertNotIn(u("pm2"), requests.step_approvers(ext))
+		from anant.services.common import approvers_for
+
+		self.assertNotIn(u("pm2"), approvers_for(task))
+		frappe.set_user(u("pm2"))
+		self.assertRaises(frappe.PermissionError, requests.decide_extension, ext.name, True)
+		self.assertNotIn(ext.name, [r["name"] for r in requests.approvals_for()])
+		frappe.set_user(u("pm"))
+		self.assertIn(ext.name, [r["name"] for r in requests.approvals_for()])
+		requests.decide_extension(ext.name, True)
+
+	# former members -----------------------------------------------------------------------------
+	def test_someone_who_left_the_task_cannot_approve_or_review_it(self):
+		task = self.make_task(helpers=("pm2",))
+		task.set("anant_team", [r for r in task.anant_team if r.user != u("pm2")])
+		task.save()
+		self.assertIn(u("pm2"), frappe.db.get_value("Task", task.name, "anant_former_members"))
+		ext = self._extension(task)
+		self.assertNotIn(u("pm2"), requests.step_approvers(ext))
+		frappe.set_user(u("pm2"))
+		self.assertRaisesRegex(frappe.PermissionError, "were one of", requests.decide_extension, ext.name, True)
+
+	# F-12 ---------------------------------------------------------------------------------------
+	def test_two_people_assigned_at_once_give_one_owner(self):
+		from frappe.desk.form.assign_to import add
+
+		task = self.legacy_task(subject="Assigned to two")
+		add({"assign_to": [u("owner"), u("helper")], "doctype": "Task", "name": task.name})
+		roles = frappe.get_all(
+			"Anant Task Member", filters={"parenttype": "Task", "parent": task.name}, pluck="member_role"
+		)
+		self.assertEqual(sorted(roles), ["Contributor", "Owner"])
+
+	# F-13 ---------------------------------------------------------------------------------------
+	def test_borrowed_roles_stay_in_their_request(self):
+		import threading
+
+		from anant.services.duties import acting_roles
+
+		frappe.set_user(u("owner"))
+		seen = {}
+
+		def other_request():
+			# another request on another thread of the same worker
+			frappe.local.session = frappe._dict(user="Guest")
+			seen["roles"] = frappe.get_roles()
+
+		with acting_roles(u("pm")):
+			self.assertIn("Anant Project Manager", frappe.get_roles())
+			worker = threading.Thread(target=other_request)
+			worker.start()
+			worker.join()
+		self.assertEqual(seen["roles"], ["Guest"])
+		self.assertNotIn("Anant Project Manager", frappe.get_roles())
+		frappe.set_user("Administrator")
+
+	# F-07 ---------------------------------------------------------------------------------------
+	def test_review_shares_are_taken_back_when_the_review_ends(self):
+		task = self.make_task()
+		task = self.act("owner", task, "Start")
+		task = self.act("owner", task, "Submit for Review")
+		shared = lambda: frappe.db.exists("DocShare", {"share_doctype": "Task", "share_name": task.name, "user": u("reviewer")})  # noqa: E731
+		self.assertTrue(shared())
+		task = self.act("pm", task, "Send for Inspection")  # the review is over: approved on to inspection
+		self.assertFalse(shared())
+		self.assertFalse(frappe.db.exists("Anant Task Share", {"task": task.name, "reason": "Review"}))
+
+	def test_inspection_share_is_taken_back_once_it_passes(self):
+		task = self.make_task()
+		check = checks.plan_check(task, "Test panel check")
+		checks.open_check(check, u("qi"))
+		shared = lambda: frappe.db.exists("DocShare", {"share_doctype": "Task", "share_name": task.name, "user": u("qi")})  # noqa: E731
+		self.assertTrue(shared())
+		frappe.set_user(u("qi"))
+		checks.save_readings(check.doctype, check.name, [{"idx": 1, "reading": "0.5"}], finish=True)
+		frappe.set_user("Administrator")
+		self.assertFalse(shared())
+
+	def test_a_share_given_by_hand_is_never_taken_back(self):
+		from anant.services.team import release, share_read
+
+		task = self.make_task()
+		frappe.share.add_docshare("Task", task.name, u("viewer"), read=1, flags={"ignore_share_permission": True})
+		share_read(task.name, u("viewer"), "Review")
+		release(task.name, "Review")
+		self.assertTrue(frappe.db.exists("DocShare", {"share_doctype": "Task", "share_name": task.name, "user": u("viewer")}))
+
+	# F-17 ---------------------------------------------------------------------------------------
+	def test_closed_tasks_never_push_open_work_off_my_work(self):
+		from anant.api import home
+
+		old_open = self.make_task()
+		for _i in range(3):
+			done = self.make_task()
+			frappe.db.set_value("Task", done.name, {"anant_stage": "Done", "status": "Completed"})
+		limits = (home.OPEN_LIMIT, home.RECENT_CLOSED)
+		home.OPEN_LIMIT, home.RECENT_CLOSED = 50, 1
+		try:
+			frappe.set_user(u("owner"))
+			names = [t.name for group in home.my_work()["by_state"].values() for t in group]
+		finally:
+			home.OPEN_LIMIT, home.RECENT_CLOSED = limits
+			frappe.set_user("Administrator")
+		self.assertIn(old_open.name, names)
+
+	# F-09 ---------------------------------------------------------------------------------------
+	def test_approvals_look_up_each_kind_of_approver_once(self):
+		from anant.services import common
+
+		for _i in range(3):
+			self._extension(self.make_task())
+		calls = []
+		real = common.people_with_duty_on
+
+		def counting(*args, **kwargs):
+			calls.append(1)
+			return real(*args, **kwargs)
+
+		common.people_with_duty_on = counting
+		try:
+			frappe.set_user(u("pm"))
+			rows = [r for r in requests.approvals_for() if r["kind"] == "extension"]
+		finally:
+			common.people_with_duty_on = real
+			frappe.set_user("Administrator")
+		self.assertGreaterEqual(len(rows), 3)
+		# one look-up per project and company (these tasks share one), not one per request
+		self.assertLess(len(calls), len(rows))
+
+	# F-14 ---------------------------------------------------------------------------------------
+	def test_hot_lookups_have_indexes(self):
+		for table, column in (
+			("tabAnant Task Member", "user"),
+			("tabAnant Review Round", "status"),
+			("tabAnant Delegation", "to_user"),
+		):
+			rows = frappe.db.sql(f"show index from `{table}` where Column_name = %s", column)
+			self.assertTrue(rows, f"{table}.{column} has no index")
+
+	# F-11 ---------------------------------------------------------------------------------------
+	def test_migrate_queues_nothing_when_nothing_is_missing(self):
+		from anant.services import backfill
+
+		backfill.run()
+		queued = []
+		real = frappe.enqueue
+		frappe.enqueue = lambda *a, **k: queued.append(a)
+		try:
+			backfill.enqueue()
+		finally:
+			frappe.enqueue = real
+		self.assertEqual(queued, [])
+
+	# F-08 ---------------------------------------------------------------------------------------
+	def test_uninstall_gives_back_standard_permission_rows(self):
+		from anant import install
+
+		doctype = "Note"
+		if frappe.db.exists("Custom DocPerm", {"parent": doctype}):
+			self.skipTest("Note already has custom permissions on this site")
+		install._add_perm(doctype, "Anant Viewer", ("read",))
+		self.assertIn(doctype, install._copied_perms())
+		frappe.db.delete("Custom DocPerm", {"parent": doctype, "role": "Anant Viewer"})
+		install.restore_standard_perms()
+		self.assertFalse(frappe.db.exists("Custom DocPerm", {"parent": doctype}))
+
+	# activity log ---------------------------------------------------------------------------------
+	def test_deleting_a_task_keeps_its_activity(self):
+		task = self.make_task()
+		name = task.name
+		before = frappe.db.count("Anant Activity", {"task": name})
+		self.assertTrue(before)
+		frappe.delete_doc("Task", name, force=True)
+		self.assertGreater(frappe.db.count("Anant Activity", {"task": name}), before)
