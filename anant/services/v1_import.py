@@ -304,7 +304,8 @@ class Importer:
 		if not has_v1_data():
 			self.report["message"] = "No Anant v1 tables were found on this site. Nothing to import."
 			return self.report
-		frappe.flags.in_import = True  # Task events skip logs, alerts and gates
+		frappe.flags.in_import = True
+		frappe.flags.anant_internal_import = True  # Task events skip logs, alerts and gates
 		try:
 			self.templates()
 			self.teams()
@@ -318,6 +319,7 @@ class Importer:
 			self.history()
 		finally:
 			frappe.flags.in_import = False
+			frappe.flags.anant_internal_import = False
 		if not self.dry_run:
 			from anant.services import backfill
 			from anant.services.team import backfill_share_from

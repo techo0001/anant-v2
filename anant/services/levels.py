@@ -621,18 +621,30 @@ def round_view(rnd, task=None, wf_map=None, actions=None) -> dict:
 NEVER_AUTO_DUTY = ("Administrator", "System Manager", "All", "Guest", "Desk User")
 
 
-def ensure_review_duty(wf_map) -> list[str]:
-	"""Give the roles of a review chain the duties they need to act.
+def approves_at_a_level(user: str) -> bool:
+	"""True when one of the user's roles takes a step at a review level of a live workflow map (for
+	example a Director who approves through the workflow role, with no Anant duty)."""
+	mine = set(frappe.get_roles(user))
+	for name in frappe.get_all("Anant Workflow Map", filters={"status": "Active"}, pluck="name"):
+		wf_map = frappe.get_cached_doc("Anant Workflow Map", name)
+		for row in level_rows(wf_map):
+			if mine & set(roles_at(wf_map.workflow, row.workflow_state, wf_map)):
+				return True
+	return False
 
-	Every review-level role gets "Review submitted work" (Review Queue and the project access it
+
+def review_duty_proposals(wf_map) -> list[dict]:
+	"""The duties the roles of a review chain need to act, as rows {"duty", "role"}. Nothing is
+	saved: the administrator approves them in Anant Setup (see give_duties).
+
+	Every review-level role needs "Review submitted work" (Review Queue and the project access it
 	needs). The workflow's own role is what lets them approve at the final level, so a Director or
 	Client Approver needs nothing more. Only when the map asks for it ("Give final-level roles Team
 	Board & Approvals access") do final-level roles get "Decide on reviews and approve requests",
 	and never roles that do the work (hold "Work on tasks"). Roles that already hold Review or
-	Decide are left alone. Returns "duty: role" for each row
-	added, so setup can say what changed."""
+	Decide are left out."""
 	from anant.constants import DUTY_REVIEW, DUTY_WORK
-	from anant.services.duties import clear_cache, get_duty_roles
+	from anant.services.duties import get_duty_roles
 
 	if not wf_map:
 		return []
@@ -641,7 +653,7 @@ def ensure_review_duty(wf_map) -> list[str]:
 	deciders = set(held.get(DUTY_DECIDE, set()))
 	have = set(held.get(DUTY_REVIEW, set())) | deciders
 	workers = set(held.get(DUTY_WORK, set()))
-	added = []
+	out = []
 	for row in level_rows(wf_map):
 		final = is_final(row, wf_map)
 		for role in roles_at(wf_map.workflow, row.workflow_state, wf_map):
@@ -653,15 +665,39 @@ def ensure_review_duty(wf_map) -> list[str]:
 				continue
 			else:
 				duty = DUTY_REVIEW
-			if (duty, role) not in added:
-				added.append((duty, role))
+			if {"duty": duty, "role": role} not in out:
+				out.append({"duty": duty, "role": role})
+	return out
+
+
+def give_duties(rows: list[dict]) -> list[str]:
+	"""Add the duty rows an administrator approved (from review_duty_proposals). Rows already held
+	are skipped; roles that may never hold duties are refused. Returns "duty: role" per row added."""
+	from anant.constants import DUTIES
+	from anant.services.duties import check_role_may_hold_duties, clear_cache
+
+	settings = frappe.get_doc("Anant Settings")
+	have = {(d.duty, d.role) for d in settings.duties}
+	added = []
+	for row in rows or []:
+		duty, role = row.get("duty"), row.get("role")
+		if duty not in DUTIES or not role or (duty, role) in have:
+			continue
+		check_role_may_hold_duties(role)
+		settings.append("duties", {"duty": duty, "role": role})
+		have.add((duty, role))
+		added.append(f"{duty}: {role}")
 	if added:
-		settings = frappe.get_doc("Anant Settings")
-		for duty, role in added:
-			settings.append("duties", {"duty": duty, "role": role})
 		settings.save(ignore_permissions=True)
 		clear_cache()
-	return [f"{duty}: {role}" for duty, role in added]
+	return added
+
+
+def ensure_review_duty(wf_map) -> list[str]:
+	"""Give the roles of a review chain the duties they need straight away (see
+	review_duty_proposals). Only for explicit callers such as the v1 import; saving a map or
+	running migrate only proposes them."""
+	return give_duties(review_duty_proposals(wf_map))
 
 
 def waiting_steps(user: str | None = None, limit: int = 100) -> list[dict]:

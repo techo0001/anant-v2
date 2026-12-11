@@ -74,6 +74,7 @@ permission_query_conditions = {
 	"Anant Deadline Extension": "anant.permissions.extension_query",
 	"Anant Handover": "anant.permissions.handover_query",
 	"Anant Collaboration Request": "anant.permissions.collaboration_query",
+	"Anant Activity": "anant.permissions.activity_query",
 }
 has_permission = {
 	doctype: "anant.permissions.has_permission"
@@ -84,6 +85,7 @@ has_permission = {
 		"Anant Deadline Extension",
 		"Anant Handover",
 		"Anant Collaboration Request",
+		"Anant Activity",
 	)
 }
 

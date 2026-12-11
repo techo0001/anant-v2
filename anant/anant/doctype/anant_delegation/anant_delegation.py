@@ -1,7 +1,9 @@
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import getdate
+from frappe.utils import cint, date_diff, getdate
+
+DEFAULT_MAX_DAYS = 30
 
 
 class AnantDelegation(Document):
@@ -17,6 +19,7 @@ class AnantDelegation(Document):
 		if getdate(self.to_date) < getdate(self.from_date):
 			frappe.throw(_("The end date is before the start date."))
 		if self.active:
+			self.check_delegate_and_period()
 			overlap = frappe.get_all(
 				"Anant Delegation",
 				filters={
@@ -36,6 +39,33 @@ class AnantDelegation(Document):
 						)
 					)
 		clear_delegation_cache()
+
+	def check_delegate_and_period(self):
+		"""Audit F-02: only someone with duties worth handing on can name a stand-in; the stand-in is
+		an enabled desk user who can see the company; and the period has a limit (Anant Settings)."""
+		from anant.constants import DUTY_WORK
+		from anant.services.duties import NOT_DELEGATED, get_user_duties, user_can_access_company
+		from anant.services.levels import approves_at_a_level
+
+		handed_on = set(get_user_duties(self.from_user, own_only=True)) - NOT_DELEGATED - {DUTY_WORK}
+		if not handed_on and not approves_at_a_level(self.from_user):
+			frappe.throw(
+				_("{0} has no reviewing, approving, deciding or inspection work to hand on while away.").format(self.from_user),
+				frappe.PermissionError,
+			)
+		to = frappe.db.get_value("User", self.to_user, ["enabled", "user_type"], as_dict=True)
+		if not to or not to.enabled or to.user_type != "System User":
+			frappe.throw(_("{0} cannot act for anyone: pick an active desk user.").format(self.to_user), frappe.PermissionError)
+		if self.company and not user_can_access_company(self.to_user, self.company):
+			frappe.throw(_("{0} cannot see {1}, so they cannot act for anyone there.").format(self.to_user, self.company), frappe.PermissionError)
+		longest = cint(frappe.db.get_single_value("Anant Settings", "max_delegation_days")) or DEFAULT_MAX_DAYS
+		days = date_diff(self.to_date, self.from_date) + 1
+		if days > longest:
+			frappe.throw(
+				_("Someone can act for you for at most {0} days at a time ({1} days asked). Set up a new period when this one ends.").format(
+					longest, days
+				)
+			)
 
 	def on_trash(self):
 		from anant.services.duties import clear_delegation_cache
