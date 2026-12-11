@@ -316,6 +316,7 @@ def _bulk_load() -> bool:
 def after_insert(doc, method=None):
 	if _bulk_load():
 		return
+	team.notify_new_members(doc)
 	checks.plan_from_rules(doc)
 	activity.log(
 		doc,
@@ -335,6 +336,7 @@ def on_update(doc, method=None):
 	before = doc.get_doc_before_save()
 	if before is None:
 		return  # new task: after_insert handled it
+	team.notify_new_members(doc, before)
 	if old_stage == doc.anant_stage and old_state == workflows.task_state(doc):
 		return
 	wf_map = workflows.get_map(doc.company)

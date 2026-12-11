@@ -55,20 +55,61 @@ def log(
 	return doc
 
 
+def forget_notified(*args, **kwargs):
+	"""Start a new action: anyone may be notified again (hooks: before each request and job, and
+	after each commit or rollback)."""
+	frappe.local.anant_notified = None
+
+
+def _not_told_yet(users: list[str], doctype: str | None, name: str | None) -> list[str]:
+	"""The users not yet notified about this record in the current transaction (see notify)."""
+	if not doctype or not name:
+		return users
+	told = getattr(frappe.local, "anant_notified", None)
+	if told is None:
+		told = frappe.local.anant_notified = set()
+		frappe.db.after_commit.add(forget_notified)
+		frappe.db.after_rollback.add(forget_notified)
+	out = [u for u in users if (u, doctype, name) not in told]
+	told.update((u, doctype, name) for u in out)
+	return out
+
+
 def notify(
-	users, subject: str, doc=None, doctype=None, name=None, message: str | None = None, from_user: str | None = None
+	users,
+	subject: str,
+	doc=None,
+	doctype=None,
+	name=None,
+	message: str | None = None,
+	from_user: str | None = None,
+	link: str | None = None,
 ):
 	"""Send an ERPNext notification (bell icon) to each user except the sender. from_user shows
-	someone else as the sender (blind audit sends check results to the team as Administrator)."""
+	someone else as the sender (blind audit sends check results to the team as Administrator).
+
+	One action tells each person about one record once: a single save can reach several of
+	Anant's modules (a task entering review tells reviewers it is ready, and project managers that
+	it moved), and someone who is both would otherwise get two notifications. The first, most
+	specific one is kept. The memory lasts until the transaction is committed or rolled back.
+
+	link: where clicking the notification goes, when that is not the record itself (for example
+	My Work with the answer dialog open)."""
 	from frappe.desk.doctype.notification_log.notification_log import enqueue_create_notification
 
 	if isinstance(users, str):
 		users = [users]
 	users = sorted({u for u in (users or []) if u and u not in ("Guest", frappe.session.user)})
-	if not users:
-		return
 	doctype = doc.doctype if doc else doctype
 	name = doc.name if doc else name
+	users = _not_told_yet(users, doctype, name)
+	if "Administrator" in users:
+		# Frappe finds the people to notify by email address, and the Administrator login is not
+		# named after its email
+		email = frappe.db.get_value("User", "Administrator", "email")
+		users = [u for u in users if u != "Administrator"] + ([email] if email else [])
+	if not users:
+		return
 	enqueue_create_notification(
 		users,
 		{
@@ -78,5 +119,6 @@ def notify(
 			"subject": subject,
 			"email_content": message or subject,
 			"from_user": from_user or frappe.session.user,
+			**({"link": link} if link else {}),
 		},
 	)

@@ -30,6 +30,17 @@ def deciders_for(task, exclude=()) -> list[str]:
 	return people_with_duty_on(task, DUTY_DECIDE, exclude)
 
 
+def approvers_for(task, exclude=()) -> list[str]:
+	"""Who to ask for a decision on a request: the project managers who can see the task, and the
+	Administrator login, which holds every duty and sees every request on Approvals (it is left out
+	of deciders_for, which also picks people to give work to)."""
+	exclude = set(exclude or ())
+	out = deciders_for(task, exclude)
+	if "Administrator" not in exclude and "Administrator" not in out:
+		out.append("Administrator")
+	return out
+
+
 def not_on_own_task(task, action: str):
 	"""Separation of duties: nobody reviews, inspects or approves a task they are on."""
 	from anant.services.team import is_member
@@ -42,3 +53,8 @@ def full_name(user: str | None) -> str:
 	if not user:
 		return ""
 	return frappe.utils.get_fullname(user)
+
+
+def pct(value) -> str:
+	"""A share of work for messages: 5 for 5.0, 12.5 for 12.5 (the % sign is in the message)."""
+	return f"{frappe.utils.flt(value, 2):g}"

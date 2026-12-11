@@ -50,6 +50,17 @@ anant.ui.register("anant-approvals", __("Approvals"), (page) => {
 				const r = state.rows.find((x) => x.name === $(this).data("decide"));
 				if (r) anant.dialogs.decide_request(r).then(render);
 			});
+			// opened from a notification: show that request's tab and its decision dialog
+			const want = anant.ui.take_params("open");
+			if (want.open) {
+				const r = state.rows.find((x) => x.name === want.open);
+				const tab = r && TABS.find((t) => t.key !== "all" && t.test(r));
+				if (tab) state.tab = tab.key;
+				draw();
+				if (r && r.actionable && anant.approval_kind(r).method) anant.dialogs.decide_request(r).then(render);
+				else if (!r) frappe.msgprint(__("This request is no longer waiting for your decision. Someone may have decided it already, or it was withdrawn."));
+				return;
+			}
 			draw();
 		});
 

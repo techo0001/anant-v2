@@ -31,13 +31,16 @@ anant.ui.register("anant-my-work", __("My Work"), (page) => {
 			anant.ui.bind_task_actions(page.$body, () => render());
 			anant.ui.bind_delegation(page.$body, render);
 			page.$body.find("[data-answer]").on("click", function () {
-				const $b = $(this);
-				const method = $b.data("answer") === "help" ? "task.answer_help" : "task.answer_handover";
-				const title = $b.data("answer") === "help" ? __("Answer collaboration request") : __("Take over this task?");
-				const row = (d.waiting || []).find((w) => w.name === $b.data("name"));
-				const intro = row && row.kind === "handover" ? anant.dialogs.handover_brief(row) : "";
-				anant.dialogs.answer(method, $b.data("name"), title, __("Accept"), __("Decline"), intro).then(render);
+				const row = (d.waiting || []).find((w) => w.name === $(this).data("name"));
+				if (row) answer(row);
 			});
+			// opened from a notification: show that request's answer dialog straight away
+			const want = anant.ui.take_params("answer", "name");
+			if (want.name) {
+				const row = (d.waiting || []).find((w) => w.name === want.name && (w.kind === "help" || w.kind === "handover"));
+				if (row) answer(row);
+				else frappe.msgprint(__("This request is no longer waiting for your answer. It may have been answered or withdrawn."));
+			}
 			page.$body.find("[data-withdraw]").on("click", function () {
 				const $b = $(this);
 				frappe.confirm(__("Withdraw this request?"), () =>
@@ -45,6 +48,14 @@ anant.ui.register("anant-my-work", __("My Work"), (page) => {
 				);
 			});
 		});
+
+	const answer = (row) => {
+		const help = row.kind === "help";
+		const method = help ? "task.answer_help" : "task.answer_handover";
+		const title = help ? __("Answer collaboration request") : __("Take over this task?");
+		const intro = help ? anant.dialogs.help_brief(row) : anant.dialogs.handover_brief(row);
+		anant.dialogs.answer(method, row.name, title, __("Accept"), __("Decline"), intro).then(render);
+	};
 
 	const waiting = (rows) => {
 		if (!rows.length) return anant.ui.empty(__("Nothing is waiting on you."));

@@ -12,3 +12,5 @@ anant.patches.v2_0.sync_rework_counts
 anant.patches.v2_0.review_levels
 anant.patches.v2_0.assign_and_handover_duties
 anant.patches.v2_0.native_workflow_states
+anant.patches.v2_0.share_from_collaboration
+anant.patches.v2_0.admins_decide
