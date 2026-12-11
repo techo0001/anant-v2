@@ -181,6 +181,13 @@ def _check_protected_fields(doc, before):
 	):
 		return
 	changed = [f for f in protected_fields() if not _same_value(f, doc.get(f), before.get(f))]
+	if (
+		"company" in changed
+		and "project" not in changed
+		and doc.get("project")
+		and doc.get("company") == frappe.db.get_value("Project", doc.project, "company")
+	):
+		changed.remove("company")  # ERPNext filled it in from the task's own project, nobody chose it
 	if not changed:
 		return
 	if has_duty(DUTY_DECIDE, company=doc.get("company")) or has_duty(DUTY_SETUP, own_only=True):

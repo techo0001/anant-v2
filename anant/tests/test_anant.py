@@ -3743,3 +3743,19 @@ class TestPr6StructureAndQuality(AnantTestCase):
 		lock_service_doctypes()
 		self.assertEqual(frappe.db.get_value("Custom DocPerm", row, "write"), 0)
 		self.assertTrue(frappe.db.exists("Error Log", {"method": "Anant set its service records back to read only"}))
+
+	def test_company_filled_in_from_the_project_does_not_block_the_team(self):
+		"""A task whose company ERPNext fills in from its project can still be saved by its own users
+		(the company is protected only against someone choosing another one)."""
+		company = _company()
+		if not company:
+			self.skipTest("needs a company")
+		project = frappe.get_doc({"doctype": "Project", "project_name": f"Fill {frappe.generate_hash(length=5)}", "company": company}).insert()
+		task = self.make_task()
+		frappe.db.set_value("Task", task.name, {"project": project.name, "company": None})
+		frappe.set_user(u("owner"))
+		doc = frappe.get_doc("Task", task.name)
+		doc.description = "Notes"
+		doc.save()
+		frappe.set_user("Administrator")
+		self.assertEqual(frappe.db.get_value("Task", task.name, "company"), company)
