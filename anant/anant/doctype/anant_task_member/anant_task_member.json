@@ -10,7 +10,8 @@
   "member_role",
   "share",
   "joined_on",
-  "joined_via"
+  "joined_via",
+  "share_from"
  ],
  "fields": [
   {
@@ -59,12 +60,20 @@
    "fieldtype": "Select",
    "label": "Joined through",
    "options": "Assigned\nCollaboration\nHand over"
+  },
+  {
+   "description": "Who gave this person their share of the work. It goes back to them if this person leaves the task.",
+   "fieldname": "share_from",
+   "fieldtype": "Link",
+   "label": "Share given by",
+   "options": "User",
+   "read_only": 1
   }
  ],
  "index_web_pages_for_search": 0,
  "istable": 1,
  "links": [],
- "modified": "2026-12-09 12:00:00.000000",
+ "modified": "2026-12-11 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Anant",
  "name": "Anant Task Member",

@@ -11,15 +11,22 @@ anant.dialogs._run = (title, fields, primary, method, build_args, opts = {}) =>
 			size: opts.size || "small",
 			primary_action_label: primary,
 			primary_action(values) {
-				const $btn = d.get_primary_btn();
-				anant
-					.call(method, build_args(values), $btn)
-					.then((r) => {
-						d.hide();
-						frappe.show_alert({ message: opts.done || __("Saved"), indicator: "green" });
-						resolve(r);
-					})
-					.catch(() => {});
+				const send = () => {
+					const $btn = d.get_primary_btn();
+					anant
+						.call(method, build_args(values), $btn)
+						.then((r) => {
+							d.hide();
+							frappe.show_alert({ message: opts.done || __("Saved"), indicator: "green" });
+							resolve(r);
+						})
+						.catch(() => {});
+				};
+				// opts.confirm(values) returns (or resolves to) a message to confirm first, or nothing
+				Promise.resolve(opts.confirm ? opts.confirm(values) : null).then((question) => {
+					if (question) frappe.confirm(question, send);
+					else send();
+				});
 			},
 		});
 		if (opts.intro) d.$body.prepend(`<p class="text-muted anant-dialog-intro">${opts.intro}</p>`);
@@ -225,8 +232,34 @@ anant.dialogs.ask_for_help = (task, my_share, opts = {}) => {
 		"task.ask_for_help",
 		(v) => ({ ...v, task: task || v.task }),
 		{ done: __("Collaboration request sent"),
-			intro: __("If they accept, they join the task users and the shares are adjusted. Someone who cannot see the project yet needs a manager's approval first.") }
+			intro: __("If they accept, they join the task users and the shares are adjusted. Someone who cannot see the project yet needs a manager's approval first."),
+			confirm: (v) => anant.dialogs.share_question(v, task ? my_share : null) }
 	);
+};
+
+// Said before a collaboration request that gives away a share of the work, so nobody hands over
+// their share by accident. `mine` is the asker's own share when known (opened from a task).
+anant.dialogs.share_question = async (v, mine) => {
+	const offered = Number(v.share_offered) || 0;
+	if (offered <= 0) return null;
+	let name = v.ask_user;
+	try {
+		const r = await frappe.db.get_value("User", v.ask_user, "full_name");
+		name = (r && r.message && r.message.full_name) || name;
+	} catch (e) {
+		// keep the user id if the name cannot be read
+	}
+	const who = anant.esc(name);
+	const have = mine === null || mine === undefined ? null : Number(mine) || 0;
+	if (have === null) {
+		return __("If {0} accepts, {1}% of the work on this task moves to them from your share (or the Task Owner's, if you are not one of the task users). Send the request?", [who, offered]);
+	}
+	const left = Math.round((have - offered) * 100) / 100;
+	if (left <= 0) {
+		return `<p><strong>${__("This gives away all of your share.")}</strong></p>`
+			+ `<p>${__("If {0} accepts, your {1}% moves to them and you stay on the task with 0%. Send the request?", [who, offered])}</p>`;
+	}
+	return __("If {0} accepts, {1}% of your share moves to them and you keep {2}%. Send the request?", [who, offered, left]);
 };
 
 anant.dialogs.submit_for_review = (task, action) =>
@@ -332,6 +365,19 @@ anant.dialogs.handover_brief = (r) => {
 			return url ? `<li><a href="${anant.esc(url)}" target="_blank" rel="noopener noreferrer">${anant.esc(f.file_name || f.file)}</a></li>` : "";
 		}).join("")}</ul>`]);
 	}
+	return `<dl class="anant-summary">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>`;
+};
+
+// What someone asked to collaborate sees before answering: the task, who asks, the share and why.
+anant.dialogs.help_brief = (r) => {
+	const rows = [
+		[__("Task"), anant.ui.task_link(r.task, r.task_subject)],
+		[__("Asked by"), anant.esc(r.from_name || "")],
+		[__("Share of work"), Number(r.share_offered) > 0
+			? __("{0}% of the work moves to you if you accept", [anant.esc(r.share_offered)])
+			: `<span class="text-muted">${__("No share offered")}</span>`],
+	];
+	if (r.reason) rows.push([__("Reason"), `<div class="anant-summary-reason">${anant.esc(r.reason)}</div>`]);
 	return `<dl class="anant-summary">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>`;
 };
 

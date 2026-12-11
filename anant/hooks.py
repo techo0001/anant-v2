@@ -34,6 +34,11 @@ before_uninstall = "anant.install.before_uninstall"
 
 boot_session = "anant.api.home.boot_session"
 
+# Each request and background job is a new action for "one notification per person per record"
+# (see anant.services.activity.notify).
+before_request = ["anant.services.activity.forget_notified"]
+before_job = ["anant.services.activity.forget_notified"]
+
 # Roles and role profiles are created by anant.install.setup() only when missing, so a site's
 # own edits to them survive bench migrate (fixtures would overwrite them).
 

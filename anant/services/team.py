@@ -90,6 +90,31 @@ def sync_shares(task):
 			unshare(task.name, user)
 
 
+def notify_new_members(task, before=None):
+	"""Tell people someone else put on the task users: a new Task Owner, a new Contributor, or a
+	Contributor made the owner. Anant's own flows (hand over, collaboration) tell people themselves
+	and are skipped, and nobody is told about a change they made."""
+	if task.flags.get("anant_internal") or task.get("is_template"):
+		return
+	from anant.services import activity
+	from anant.services.common import pct
+
+	old = {r.user: r.member_role for r in ((before.get("anant_team") if before else None) or []) if r.user}
+	me = frappe.session.user
+	by = frappe.utils.get_fullname(me)
+	for row in task.get("anant_team") or []:
+		if not row.user or row.user == me:
+			continue
+		was = old.get(row.user)
+		if row.member_role == OWNER and was != OWNER:
+			subject = _("{0} made you the Task Owner of {1}").format(by, task.subject)
+		elif was is None:
+			subject = _("{0} added you to {1} as a Contributor ({2}% share)").format(by, task.subject, pct(row.share))
+		else:
+			continue
+		activity.notify(row.user, subject, doc=task)
+
+
 def share_write(task_name: str, user: str):
 	"""Read and write access for a team member (adds to, or upgrades, any existing share)."""
 	if not user:
@@ -136,17 +161,27 @@ def add_member(
 	via: str = "Assigned",
 	take_share_from: str | None = None,
 ):
-	"""Add a person to the team. take_share_from moves that much share from another member."""
+	"""Add a person to the team. take_share_from moves that much share from another member, who is
+	remembered on the new row (share_from) so the share goes back to them if the person leaves."""
 	if is_member(task, user):
 		frappe.throw(_("{0} is already one of the task users.").format(user))
+	gave = None
 	if take_share_from and share:
 		giver = _row(task, take_share_from)
 		if not giver or flt(giver.share) < flt(share):
 			frappe.throw(_("{0} does not have {1}% to give.").format(take_share_from, share))
 		giver.share = flt(giver.share) - flt(share)
+		gave = take_share_from
 	task.append(
 		"anant_team",
-		{"user": user, "member_role": member_role, "share": share, "joined_on": today(), "joined_via": via},
+		{
+			"user": user,
+			"member_role": member_role,
+			"share": share,
+			"joined_on": today(),
+			"joined_via": via,
+			"share_from": gave,
+		},
 	)
 
 
@@ -164,17 +199,70 @@ def close_assignments(task_name: str, user: str):
 		frappe.db.set_value("Task", task_name, "_assign", json.dumps(assigned), update_modified=False)
 
 
-def remove_member(task, user: str, give_share_to: str | None = None):
+def share_receiver(task, user: str) -> str | None:
+	"""Who gets a leaving member's share: the person who gave it to them, while that person is still
+	on the task, otherwise the Task Owner."""
+	row = _row(task, user)
+	giver = row.get("share_from") if row else None
+	if giver and giver != user and _row(task, giver):
+		return giver
+	return task_owner(task)
+
+
+def remove_member(task, user: str, give_share_to: str | None = None) -> str | None:
+	"""Take a Contributor off the team. Their share goes to give_share_to, or back to whoever gave
+	it to them (see share_receiver). Returns the user who got the share."""
 	row = _row(task, user)
 	if not row:
-		return
+		return None
 	if row.member_role == OWNER:
 		frappe.throw(_("The owner cannot leave the task until someone else owns it."))
 	close_assignments(task.name, user)
-	receiver = _row(task, give_share_to) if give_share_to else _row(task, task_owner(task))
+	receiver = _row(task, give_share_to or share_receiver(task, user))
 	if receiver:
 		receiver.share = flt(receiver.share) + flt(row.share)
 	task.remove(row)
+	_pass_on_share_from(task, user, receiver.user if receiver else task_owner(task))
+	return receiver.user if receiver else None
+
+
+def backfill_share_from() -> int:
+	"""Fill share_from on collaborators who joined before it was kept, from the collaboration
+	requests they accepted. Only empty rows, and givers still on the task, are filled. Returns how
+	many rows were filled (run by a patch and after the v1 import)."""
+	accepted = frappe.get_all(
+		"Anant Collaboration Request",
+		filters={"status": "Accepted", "share_offered": [">", 0], "share_giver": ["is", "set"]},
+		fields=["task", "ask_user", "share_giver"],
+		order_by="creation desc",  # the latest request for a person wins
+	)
+	filled, seen = 0, set()
+	for req in accepted:
+		key = (req.task, req.ask_user)
+		if key in seen or req.share_giver == req.ask_user:
+			continue
+		seen.add(key)
+		members = {
+			m.user: m
+			for m in frappe.get_all(
+				"Anant Task Member",
+				filters={"parenttype": "Task", "parent": req.task},
+				fields=["name", "user", "share_from"],
+			)
+		}
+		row = members.get(req.ask_user)
+		if row is None or row.share_from or req.share_giver not in members:
+			continue
+		frappe.db.set_value("Anant Task Member", row.name, "share_from", req.share_giver, update_modified=False)
+		filled += 1
+	return filled
+
+
+def _pass_on_share_from(task, gone: str, to: str | None):
+	"""Shares that `gone` gave out now count as given by `to`, who took over their share."""
+	for r in task.get("anant_team") or []:
+		if r.get("share_from") == gone:
+			r.share_from = to if to != r.user else None
 
 
 def transfer_owner(task, from_user: str, to_user: str, via: str = "Hand over"):
@@ -191,7 +279,9 @@ def transfer_owner(task, from_user: str, to_user: str, via: str = "Hand over"):
 		new = _row(task, to_user)
 	new.share = flt(new.share) + flt(old.share)
 	new.member_role = OWNER
+	new.share_from = None  # the owner's share is theirs, not given by anyone
 	task.remove(old)
+	_pass_on_share_from(task, from_user, to_user)
 	close_assignments(task.name, from_user)
 
 

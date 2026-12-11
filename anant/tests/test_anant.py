@@ -2858,3 +2858,192 @@ class TestSetupScreen(AnantTestCase):
 		finally:
 			if frappe.db.exists("Workflow", name):
 				frappe.delete_doc("Workflow", name, force=True)
+
+
+def _notes(user, doc_name):
+	"""Bell notifications a user got about one record."""
+	return frappe.get_all(
+		"Notification Log",
+		filters={"for_user": user, "document_name": doc_name},
+		fields=["subject", "link", "document_type"],
+		order_by="creation asc",
+	)
+
+
+class TestShareGoesBack(AnantTestCase):
+	"""A collaborator who leaves gives their share back to the person who gave it to them."""
+
+	def _join(self, by, who, share, task):
+		frappe.set_user(u(by))
+		req = requests.ask_for_help(task.name, u(who), "Need a hand", share)
+		frappe.set_user(u(who))
+		requests.respond_help(req.name, True)
+		frappe.set_user("Administrator")
+		task.reload()
+		return req
+
+	def _leave(self, who, task):
+		frappe.set_user(u(who))
+		ho = requests.start_handover(task.name, "Leave this task", "Leaving", None, _exit_list())
+		if ho.status == "Waiting for approval":
+			frappe.set_user(u("pm"))
+			requests.decide_handover(ho.name, True)
+		frappe.set_user("Administrator")
+		task.reload()
+		return ho
+
+	def test_share_goes_back_to_the_giver(self):
+		# the testing_task18 chain: owner -> helper 10%, helper -> so 5%, then so leaves
+		task = self.make_task()
+		self._join("owner", "helper", 10, task)
+		self._join("helper", "so", 5, task)
+		row = next(r for r in task.anant_team if r.user == u("so"))
+		self.assertEqual(row.share_from, u("helper"))
+		self.assertEqual({r.user: r.share for r in task.anant_team}, {u("owner"): 90, u("helper"): 5, u("so"): 5})
+		self._leave("so", task)
+		self.assertEqual({r.user: r.share for r in task.anant_team}, {u("owner"): 90, u("helper"): 10})
+		summary = frappe.get_all(
+			"Anant Activity", filters={"task": task.name, "activity_type": "Leave task"}, pluck="summary", order_by="creation desc"
+		)[0]
+		self.assertIn("went back to", summary)
+
+	def test_share_goes_to_whoever_took_over_from_a_giver_who_left(self):
+		task = self.make_task()
+		self._join("owner", "helper", 10, task)
+		self._join("helper", "so", 5, task)
+		self._leave("helper", task)  # helper's 5% goes back to the owner, who now stands behind so's share
+		self.assertEqual(next(r for r in task.anant_team if r.user == u("so")).share_from, u("owner"))
+		self._leave("so", task)
+		self.assertEqual({r.user: r.share for r in task.anant_team}, {u("owner"): 100})
+
+	def test_a_replacement_stands_behind_the_shares_the_leaver_gave(self):
+		task = self.make_task()
+		self._join("owner", "helper", 10, task)
+		self._join("helper", "so", 5, task)
+		frappe.set_user(u("pm"))
+		ho = requests.start_handover(task.name, "Hand over", "Moving site", to_user=u("qi"), from_user=u("helper"))
+		frappe.set_user(u("qi"))
+		requests.respond_handover(ho.name, True)
+		frappe.set_user("Administrator")
+		task.reload()
+		rows = {r.user: r for r in task.anant_team}
+		self.assertNotIn(u("helper"), rows)
+		self.assertEqual((rows[u("qi")].share, rows[u("qi")].share_from), (5, u("owner")))
+		self.assertEqual(rows[u("so")].share_from, u("qi"))
+
+	def test_backfill_fills_givers_from_accepted_requests(self):
+		from anant.services.team import backfill_share_from
+
+		task = self.make_task()
+		self._join("owner", "helper", 20, task)
+		row = next(r for r in task.anant_team if r.user == u("helper"))
+		frappe.db.set_value("Anant Task Member", row.name, "share_from", None)
+		self.assertGreaterEqual(backfill_share_from(), 1)
+		self.assertEqual(frappe.db.get_value("Anant Task Member", row.name, "share_from"), u("owner"))
+
+
+class TestRequestNotifications(AnantTestCase):
+	def test_people_put_on_a_task_are_told(self):
+		task = self.make_task()  # made by Administrator
+		self.assertTrue(any("Task Owner" in n.subject for n in _notes(u("owner"), task.name)))
+		frappe.set_user(u("pm"))
+		task.reload()
+		task.append("anant_team", {"user": u("helper"), "member_role": "Contributor", "share": 0})
+		task.save()
+		frappe.set_user("Administrator")
+		self.assertTrue(any("Contributor" in n.subject for n in _notes(u("helper"), task.name)))
+
+	def test_making_your_own_task_tells_nobody(self):
+		frappe.set_user(u("pm"))
+		task = frappe.get_doc(
+			{
+				"doctype": "Task",
+				"subject": f"Own {frappe.generate_hash(length=5)}",
+				"anant_team": [{"user": u("pm"), "member_role": "Owner", "share": 100}],
+			}
+		).insert()
+		frappe.set_user("Administrator")
+		self.assertFalse(_notes(u("pm"), task.name))
+
+	def test_one_notification_per_person_per_record(self):
+		from anant.services import activity
+
+		task = self.make_task()
+		before = len(_notes(u("helper"), task.name))
+		activity.notify(u("helper"), "First", doc=task)
+		activity.notify([u("helper"), u("so")], "Second", doc=task)
+		self.assertEqual(len(_notes(u("helper"), task.name)), before + 1)
+		self.assertEqual(len(_notes(u("so"), task.name)), 1)
+
+	def test_collaboration_notification_opens_the_answer(self):
+		task = self.make_task()
+		frappe.set_user(u("owner"))
+		req = requests.ask_for_help(task.name, u("helper"), "Need a hand", 10)
+		frappe.set_user("Administrator")
+		link = _notes(u("helper"), req.name)[-1].link
+		self.assertTrue(link.startswith("/app/anant-my-work?answer=Anant%20Collaboration%20Request&name="))
+
+	def test_leave_request_notification_opens_approvals(self):
+		task = self.make_task(helpers=["helper"])
+		frappe.set_user(u("helper"))
+		ho = requests.start_handover(task.name, "Leave this task", "Leaving", None, _exit_list())
+		frappe.set_user("Administrator")
+		self.assertEqual(ho.status, "Waiting for approval")
+		self.assertEqual(_notes(u("pm"), ho.name)[-1].link, f"/app/anant-approvals?open={ho.name}")
+
+	def test_task_owner_hears_about_a_managers_offer_and_the_answer(self):
+		from anant.services import activity
+
+		task = self.make_task()
+		frappe.set_user(u("pm"))
+		req = requests.ask_for_help(task.name, u("helper"), "Short of hands", 40)
+		self.assertTrue(any("offering 40" in n.subject for n in _notes(u("owner"), req.name)))
+		activity.forget_notified()  # the answer comes in a later request
+		frappe.set_user(u("helper"))
+		requests.respond_help(req.name, False, "Busy this week")
+		frappe.set_user("Administrator")
+		self.assertTrue(any("declined your" in n.subject for n in _notes(u("pm"), req.name)))
+		self.assertTrue(any("stays with you" in n.subject for n in _notes(u("owner"), req.name)))
+		# other project managers are told whose request it was, not "your request"
+		self.assertTrue(all("your collaboration request" not in n.subject for n in _notes(u("pm2"), req.name)))
+
+
+class TestAdministratorsDecide(AnantTestCase):
+	"""System Managers and Anant administrators approve requests and decide reviews by default, and
+	the Administrator login is told about requests waiting for approval."""
+
+	EMAIL = "anant.sysmgr@example.com"
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		from anant.patches.v2_0 import admins_decide
+
+		admins_decide.execute()
+		if not frappe.db.exists("User", cls.EMAIL):
+			user = frappe.get_doc(
+				{"doctype": "User", "email": cls.EMAIL, "first_name": "Sysmgr", "send_welcome_email": 0, "user_type": "System User"}
+			).insert()
+			user.add_roles("System Manager", "Projects User", "Employee")
+		clear_cache()
+
+	def test_system_manager_holds_decide_and_opens_the_team_board(self):
+		from anant.api.home import team_board
+
+		self.assertTrue(has_duty(DUTY_DECIDE, self.EMAIL))
+		frappe.set_user(self.EMAIL)
+		self.assertIn("by_state", team_board())
+
+	def test_system_manager_sees_a_leave_request_on_approvals(self):
+		task = self.make_task(helpers=["helper"])
+		frappe.set_user(u("helper"))
+		ho = requests.start_handover(task.name, "Leave this task", "Leaving", None, _exit_list())
+		frappe.set_user(self.EMAIL)
+		self.assertIn(ho.name, [r["name"] for r in requests.approvals_for()])
+
+	def test_administrator_is_told_about_requests_to_approve(self):
+		task = self.make_task(helpers=["helper"])
+		frappe.set_user(u("helper"))
+		ho = requests.start_handover(task.name, "Leave this task", "Leaving", None, _exit_list())
+		frappe.set_user("Administrator")
+		self.assertTrue(_notes("Administrator", ho.name))

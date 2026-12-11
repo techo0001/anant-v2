@@ -4,13 +4,15 @@ Each request is its own record, so ERPNext permissions, the activity log and not
 on them like any other document. Approvals are listed together on the Approvals screen.
 """
 
+from urllib.parse import quote
+
 import frappe
 from frappe import _
 from frappe.utils import cint, date_diff, flt, get_datetime, getdate, now_datetime
 
 from anant.constants import DUTY_DECIDE, DUTY_HANDOVER, DUTY_SETUP, DUTY_WORK
 from anant.services import activity
-from anant.services.common import deciders_for, full_name, get_task
+from anant.services.common import approvers_for, deciders_for, full_name, get_task, pct
 from anant.services.duties import (
 	acting_for,
 	check_delegation,
@@ -33,6 +35,18 @@ from anant.services.team import (
 )
 
 # ================================================================ deadline extensions
+
+
+def answer_link(doc) -> str:
+	"""Where a notification asking someone to answer a request takes them: My Work, with the
+	answer dialog for that request open (its record is read-only in Desk)."""
+	return f"/app/anant-my-work?answer={quote(doc.doctype)}&name={quote(doc.name)}"
+
+
+def approval_link(doc) -> str:
+	"""Where a notification asking a manager to decide takes them: Approvals, with that request
+	open."""
+	return f"/app/anant-approvals?open={quote(doc.name)}"
 
 
 def request_extension(task_name: str, new_end_date: str, reason: str, evidence: str | None = None):
@@ -88,10 +102,11 @@ def request_extension(task_name: str, new_end_date: str, reason: str, evidence: 
 		reference=ext,
 	)
 	activity.notify(
-		step_approvers(ext, task),
+		step_approvers(ext, task) + ["Administrator"],
 		_("{0} asks for more time on {1}").format(full_name(frappe.session.user), task.subject),
 		doc=ext,
 		message=reason,
+		link=approval_link(ext),
 	)
 	return ext
 
@@ -195,9 +210,10 @@ def decide_extension(name: str, approve: bool, notes: str | None = None):
 		)
 	else:
 		activity.notify(
-			step_approvers(ext, task),
+			step_approvers(ext, task) + ["Administrator"],
 			_("{0} asks for more time on {1}").format(full_name(ext.requested_by), task.subject),
 			doc=ext,
+			link=approval_link(ext),
 		)
 	return ext
 
@@ -277,10 +293,11 @@ def start_handover(
 	activity.log(task, "Leave task", _("{0} started: {1}").format(_(handover_type), reason), reference=ho)
 	if ho.status == "Waiting for approval":
 		activity.notify(
-			deciders_for(task, [me]),
+			approvers_for(task, [me]),
 			_("{0} wants to leave {1}").format(full_name(me), task.subject),
 			doc=ho,
 			message=reason,
+			link=approval_link(ho),
 		)
 	else:
 		_apply_handover(ho, task)
@@ -369,6 +386,7 @@ def _manager_handover(task, reason, to_user, from_user, instructions=None, files
 			_("{0} wants you to take over {1}").format(full_name(me), task.subject),
 			doc=ho,
 			message=reason,
+			link=answer_link(ho),
 		)
 		activity.notify(
 			from_user,
@@ -416,9 +434,10 @@ def respond_handover(name: str, accept: bool, notes: str | None = None):
 		_apply_handover(ho, task)
 	else:
 		activity.notify(
-			deciders_for(task, [ho.from_user, ho.to_user]),
+			approvers_for(task, [ho.from_user, ho.to_user]),
 			_("Hand over of {0} needs your approval").format(task.subject),
 			doc=ho,
+			link=approval_link(ho),
 		)
 	return ho
 
@@ -471,28 +490,41 @@ def decide_handover(name: str, approve: bool, notes: str | None = None, to_user:
 
 
 def _apply_handover(ho, task):
+	share, receiver = 0, None
 	if task_owner(task) == ho.from_user:
 		transfer_owner(task, ho.from_user, ho.to_user, via="Hand over")
 	else:
 		row = next((r for r in task.anant_team if r.user == ho.from_user), None)
 		share = flt(row.share) if row else 0
+		gave = row.get("share_from") if row else None
 		if ho.to_user and not is_member(task, ho.to_user):
-			# the leaver's share passes through the owner to the person taking their place
+			# the person taking their place gets the leaver's share, and gives it back to the same
+			# person the leaver would have, if they leave in turn
 			owner = task_owner(task)
+			handed_out = [r for r in task.anant_team if r.get("share_from") == ho.from_user]
 			remove_member(task, ho.from_user, give_share_to=owner)
 			add_member(
 				task, ho.to_user, share=share, via="Hand over", take_share_from=owner if share else None
 			)
+			new_row = next((r for r in task.anant_team if r.user == ho.to_user), None)
+			if new_row is not None:
+				new_row.share_from = gave if gave and is_member(task, gave) else None
+			for r in handed_out:  # shares the leaver gave out now count as given by their replacement
+				r.share_from = ho.to_user
 		else:
-			remove_member(task, ho.from_user, give_share_to=ho.to_user)
+			# leaving: the share goes back to whoever gave it (or to the person named)
+			receiver = remove_member(task, ho.from_user, give_share_to=ho.to_user)
 	task.flags.anant_internal = True
 	task.save(ignore_permissions=True)
 	kind = "Hand over" if ho.handover_type == "Hand over" else "Leave task"
-	summary = (
-		_("{0} handed the task to {1}").format(full_name(ho.from_user), full_name(ho.to_user))
-		if ho.to_user
-		else _("{0} left the task").format(full_name(ho.from_user))
-	)
+	if ho.to_user:
+		summary = _("{0} handed the task to {1}").format(full_name(ho.from_user), full_name(ho.to_user))
+	elif share and receiver:
+		summary = _("{0} left the task. Their {1}% share went back to {2}.").format(
+			full_name(ho.from_user), pct(share), full_name(receiver)
+		)
+	else:
+		summary = _("{0} left the task").format(full_name(ho.from_user))
 	activity.log(task, kind, summary, reference=ho)
 	activity.log(task, "Team change", summary, reference=ho)
 	activity.notify(team_users(task) + [ho.from_user], summary, doc=task)
@@ -595,17 +627,29 @@ def ask_for_help(
 	activity.log(task, "Collaboration", _("Asked {0} to collaborate").format(full_name(ask_user)), reference=req)
 	if needs_approval:
 		activity.notify(
-			deciders_for(task, [me]),
+			approvers_for(task, [me]),
 			_("{0} wants {1} to collaborate on {2}. {1} cannot see the project yet, so this needs your approval.").format(
 				full_name(me), full_name(ask_user), task.subject
 			),
 			doc=req,
 			message=reason,
+			link=approval_link(req),
 		)
 	else:
 		activity.notify(
 			ask_user,
 			_("{0} asks you to collaborate on {1}").format(full_name(me), task.subject),
+			doc=req,
+			message=reason,
+			link=answer_link(req),
+		)
+	if share_offered and giver and giver != me:
+		# a manager offered the Task Owner's share: the owner hears it from Anant, not later
+		activity.notify(
+			giver,
+			_("{0} asked {1} to collaborate on {2}, offering {3}% of your share").format(
+				full_name(me), full_name(ask_user), task.subject, pct(share_offered)
+			),
 			doc=req,
 			message=reason,
 		)
@@ -675,15 +719,28 @@ def decide_help(name: str, approve: bool, notes: str | None = None):
 			_("{0} asks you to collaborate on {1}").format(full_name(req.requested_by), task.subject),
 			doc=req,
 			message=req.reason,
+			link=answer_link(req),
 		)
 	else:
 		activity.log(task, "Collaboration", _("Collaboration with {0} not approved").format(full_name(req.ask_user)), reference=req)
 	activity.notify(
 		req.requested_by,
-		_("Your collaboration request on {0} was {1}").format(task.subject, _("approved") if approve else _("not approved")),
+		_("Your collaboration request on {0} was approved").format(task.subject)
+		if approve
+		else _("Your collaboration request on {0} was not approved").format(task.subject),
 		doc=req,
 		message=notes,
 	)
+	giver = req.get("share_giver")
+	if not approve and giver and flt(req.share_offered) and giver != req.requested_by:
+		activity.notify(
+			giver,
+			_("A collaboration request on {0} was not approved. Your {1}% share stays with you.").format(
+				task.subject, pct(req.share_offered)
+			),
+			doc=req,
+			message=notes,
+		)
 	return req
 
 
@@ -728,15 +785,44 @@ def respond_help(name: str, accept: bool, notes: str | None = None):
 		),
 		reference=req,
 	)
+	_tell_about_answer(req, task, accept, notes)
+	return req
+
+
+def _tell_about_answer(req, task, accept: bool, notes: str | None):
+	"""After the invitee answers: the person who asked, the person whose share was offered (when that
+	is someone else, such as the Task Owner for a manager's request), then the project managers.
+	Each gets one notification, worded for them."""
+	who, subject = full_name(req.ask_user), task.subject
+	share = flt(req.share_offered)
 	activity.notify(
-		[req.requested_by] + deciders_for(task),
-		_("{0} {1} your collaboration request on {2}").format(
-			full_name(req.ask_user), _("accepted") if accept else _("declined"), task.subject
-		),
+		req.requested_by,
+		_("{0} accepted your collaboration request on {1}").format(who, subject)
+		if accept
+		else _("{0} declined your collaboration request on {1}").format(who, subject),
 		doc=req,
 		message=notes,
 	)
-	return req
+	giver = req.get("share_giver")
+	told = [req.requested_by]
+	if giver and share and giver != req.requested_by:
+		activity.notify(
+			giver,
+			_("{0} joined {1} with {2}% of your share").format(who, subject, pct(share))
+			if accept
+			else _("{0} declined to join {1}. Your {2}% share stays with you.").format(who, subject, pct(share)),
+			doc=req,
+			message=notes,
+		)
+		told.append(giver)
+	activity.notify(
+		deciders_for(task, told),
+		_("{0} accepted {1}'s collaboration request on {2}").format(who, full_name(req.requested_by), subject)
+		if accept
+		else _("{0} declined {1}'s collaboration request on {2}").format(who, full_name(req.requested_by), subject),
+		doc=req,
+		message=notes,
+	)
 
 
 def pending_for(user: str | None = None) -> list[dict]:

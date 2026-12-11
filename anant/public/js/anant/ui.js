@@ -533,6 +533,40 @@ anant.go_home = () => {
 
 // Register an Anant desk page. build(page) draws the screen and returns a render function,
 // which runs on load and again each time the person comes back to the page.
+// Anant's request records are read-only in Desk: answering and deciding happen on Anant's screens.
+// Someone who opens one here (from a list, an email or an older notification) gets a button to the
+// place to act on it. Called from each request doctype's form script.
+anant.ui.request_buttons = (frm, waiting_on_me) => {
+	if (frm.doc.task) {
+		frm.add_custom_button(__("Open task"), () => frappe.set_route("Form", "Task", frm.doc.task));
+	}
+	const name = encodeURIComponent(frm.doc.name);
+	if (waiting_on_me) {
+		frm.set_intro(__("This request is waiting for your answer."), "blue");
+		frm.add_custom_button(__("Answer"), () =>
+			frappe.router.push_state(`/app/anant-my-work?answer=${encodeURIComponent(frm.doctype)}&name=${name}`)
+		).addClass("btn-primary");
+	} else if (frm.doc.status === "Waiting for approval") {
+		frm.set_intro(__("This request is waiting for a manager's decision on the Approvals screen."), "orange");
+		frm.add_custom_button(__("Open in Approvals"), () => frappe.router.push_state(`/app/anant-approvals?open=${name}`));
+	}
+};
+
+// A notification can link to a page with what to open (for example ?answer=…&name=…). Read those
+// once and take them off the address, so a refresh or coming back does not open the dialog again.
+anant.ui.take_params = (...keys) => {
+	const params = frappe.utils.get_query_params();
+	const out = {};
+	keys.forEach((k) => { if (params[k]) out[k] = params[k]; });
+	if (Object.keys(out).length) {
+		const url = new URL(window.location.href);
+		keys.forEach((k) => url.searchParams.delete(k));
+		window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
+		if (frappe.route_options) keys.forEach((k) => delete frappe.route_options[k]);
+	}
+	return out;
+};
+
 anant.ui.register = (name, title, build) => {
 	frappe.pages[name].on_page_load = function (wrapper) {
 		let render = () => {};

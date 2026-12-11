@@ -320,8 +320,10 @@ class Importer:
 			frappe.flags.in_import = False
 		if not self.dry_run:
 			from anant.services import backfill
+			from anant.services.team import backfill_share_from
 
 			self.report["stages_and_teams"] = backfill.run()
+			self.report["share_givers"] = backfill_share_from()
 		self.report["finished"] = str(now_datetime())
 		return self.report
 
