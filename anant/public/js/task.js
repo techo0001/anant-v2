@@ -78,7 +78,8 @@ anant.task_form.track = (frm, p) => {
 		<div class="anant-form-bar"><div>${anant.ui.state_pill(p.display_state || p.stage, p.states)}
 		${anant.ui.level_badge(p.review_level)} ${anant.ui.rework_badge(p.rework_count)} ${anant.ui.blocked_badge(p.blocked_by)}</div>
 		<button class="btn btn-xs btn-default" data-anant-drawer>${__("Quick view")}</button></div>
-		${p.states ? anant.ui.track(p.display_state, p.states) : anant.ui.track(p.stage)}${remarks}</div>`;
+		${p.states ? anant.ui.track(p.display_state, p.states) : anant.ui.track(p.stage)}${remarks}
+		${(p.waits_for || []).length || (p.needed_by || []).length ? `<div class="anant-form-deps">${anant.ui.dependency_list(p)}</div>` : ""}</div>`;
 	frm.dashboard.clear_headline && frm.dashboard.clear_headline();
 	if (frm.__anant_section) frm.__anant_section.remove();
 	frm.__anant_section = $(html).prependTo(frm.layout.wrapper);

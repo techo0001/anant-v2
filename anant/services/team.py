@@ -34,6 +34,20 @@ def is_member(task, user: str | None = None) -> bool:
 	return user in team_users(task)
 
 
+def fill_from_owner_field(task):
+	"""A new task made from the quick-entry pop-up names its owner in the Task Owner field: that
+	person becomes the Owner row of the Users tab, with the whole share. The field is only an input,
+	so it is cleared either way."""
+	owner = task.get("anant_task_owner")
+	if owner and not task.get("anant_team"):
+		task.append(
+			"anant_team",
+			{"user": owner, "member_role": OWNER, "share": 100, "joined_on": today(), "joined_via": "Assigned"},
+		)
+	if task.meta.has_field("anant_task_owner"):
+		task.anant_task_owner = None
+
+
 def fill_from_assignments(task):
 	"""A new task with no team gets one from its Assigned To list: first person owns it."""
 	if task.get("anant_team"):

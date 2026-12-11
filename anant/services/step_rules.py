@@ -4,7 +4,10 @@ ERPNext workflows give a step to a role. On many sites every employee has the sa
 role alone would let anyone cancel or move anyone's task. Anant narrows that down:
 
 - Cancelling a task: a project manager (the "Decide on reviews" duty) or the task's own Task Owner.
-- A project manager may take every step the workflow gives their role.
+- A project manager who is one of the task users may take every step the workflow gives their role.
+  One who is not does not do the task's work (start, submit, resubmit, complete): they review,
+  approve and cancel, and may move the task on once its work is out of its users' hands (after
+  checks, or reopening a done task).
 - People on the task (task users) take the working steps: start, submit for review, resubmit,
   and complete once the task is approved (from a state reached only through review, such as
   "Approved"). They do not take review steps on their own task, and
@@ -18,10 +21,20 @@ The same rules hide the steps on every screen and block the step on save.
 import frappe
 from frappe import _
 
-from anant.constants import DUTY_DECIDE, STAGE_CANCELLED, STAGE_DONE, STAGE_IN_PROGRESS, STAGE_NOT_STARTED
+from anant.constants import (
+	DUTY_DECIDE,
+	STAGE_CANCELLED,
+	STAGE_CHANGES,
+	STAGE_DONE,
+	STAGE_IN_PROGRESS,
+	STAGE_NOT_STARTED,
+)
 from anant.services import workflows
 from anant.services.duties import has_duty
 from anant.services.settings import feature_on
+
+# Stages in which the task's work is being done: only its own users take steps out of them.
+WORKING_STAGES = (STAGE_NOT_STARTED, STAGE_IN_PROGRESS, STAGE_CHANGES)
 
 
 def reviewer_only_states(workflow: str | None, wf_map) -> set[str]:
@@ -106,14 +119,17 @@ class Rules:
 		in_review = bool(row and row.open_review) if row is not None else stage == "In review"
 		if in_review and member:
 			return False  # nobody reviews their own task, a project manager included
-		if decider:
-			return True
 		if in_review:
 			return True
 		if state and state in reviewer_only:
 			return not member
 		if not member:
-			return False
+			# the task's work (start, submit, resubmit, complete) is for its own users: a project
+			# manager who is not one of them acts through reviews, approvals and cancelling, and may
+			# still move a task on once its work is out of their hands (after checks, reopening)
+			return decider and stage not in WORKING_STAGES
+		if decider:
+			return True
 		if to_stage == STAGE_DONE and stage != STAGE_DONE and self.reviews_on and state not in gated:
 			return False  # done only after the review approves it (an "Approved" state counts)
 		return True
@@ -137,15 +153,24 @@ def check_move(doc, before, old_stage: str | None, new_stage: str):
 	user = frappe.session.user
 	rules = Rules(user)
 	old_state = workflows.task_state(before)
+	member = is_member(before, user)
 	if rules.allows(
 		company=doc.get("company"),
 		state=old_state,
 		stage=old_stage or STAGE_NOT_STARTED,
 		to_stage=new_stage,
-		member=is_member(before, user),
+		member=member,
 		owner=task_owner(before) == user,
 	):
 		return
+	if not member and new_stage != STAGE_CANCELLED and rules.decides_for(doc.get("company")):
+		frappe.throw(
+			_(
+				"Only the task's own users start, submit and complete its work. Add yourself to the task users, or ask the Task Owner."
+			),
+			frappe.PermissionError,
+			title=_("Not allowed"),
+		)
 	if new_stage == STAGE_CANCELLED:
 		frappe.throw(
 			_("Only a project manager or the task's Task Owner can cancel this task."),

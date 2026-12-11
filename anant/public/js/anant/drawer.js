@@ -84,6 +84,8 @@ anant.drawer.render = (d, $root, changed) => {
 			<dt>${__("Due")}</dt><dd class="${overdue ? "anant-late" : ""}">${anant.esc(anant.ui.date(d.exp_end_date))}${overdue ? " · " + __("Late") : ""}</dd>
 			<dt>${__("Rework count")}</dt><dd>${cint(d.rework_count)}</dd>
 		</dl>
+		${(d.waits_for || []).length || (d.needed_by || []).length
+			? `<h4 class="anant-drawer-h">${__("Dependencies")}</h4>${anant.ui.dependency_list(d)}` : ""}
 		${(d.attachments || []).length ? `<h4 class="anant-drawer-h">${__("Attachments")}</h4><ul class="anant-plain-list">${d.attachments
 			.map((a) => {
 				const url = anant.ui.safe_url(a.file_url);
