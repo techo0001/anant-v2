@@ -1,5 +1,6 @@
 [pre_model_sync]
 # Patches added in this folder will be executed before doctypes are migrated
+anant.patches.v2_0.rename_checks_to_inspections
 
 [post_model_sync]
 # Patches added in this folder will be executed after doctypes are migrated
@@ -14,3 +15,4 @@ anant.patches.v2_0.assign_and_handover_duties
 anant.patches.v2_0.native_workflow_states
 anant.patches.v2_0.share_from_collaboration
 anant.patches.v2_0.admins_decide
+anant.patches.v2_0.inspection_values

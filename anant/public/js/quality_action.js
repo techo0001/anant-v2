@@ -7,7 +7,7 @@ frappe.ui.form.on("Quality Action", {
 			frm.add_custom_button(__("Mark fixes done"), () => { anant.dialogs.fixes(frm.doc.name).then(() => frm.reload_doc()); });
 		}
 		if (frm.doc.anant_check_doctype && frm.doc.anant_check) {
-			frm.add_custom_button(__("Open check"), () =>
+			frm.add_custom_button(__("Open inspection"), () =>
 				frappe.set_route("Form", frm.doc.anant_check_doctype, frm.doc.anant_check)
 			);
 		}

@@ -704,7 +704,7 @@ def waiting_steps(user: str | None = None, limit: int = 100) -> list[dict]:
 		"Task",
 		filters={field: ["in", states]},
 		fields=["name", "subject", "project", "company", "modified", f"{field} as workflow_state"],
-		order_by="modified asc",
+		order_by="modified desc",
 		limit=limit,
 	)
 	out = []

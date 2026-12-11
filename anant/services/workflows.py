@@ -545,13 +545,13 @@ def suggested_rows(workflow: str) -> list[dict]:
 # them back, so both screens always agree. Name-based guesses (suggested_rows, the reason words)
 # are only used where nothing has been set.
 
-MEANINGS = ("To do", "Working", "Review", "Final decision", "Checks", "Changes needed", "Done", "Cancelled")
+MEANINGS = ("To do", "Working", "Review", "Final decision", "Inspections", "Changes needed", "Done", "Cancelled")
 MEANING_FLAGS = {
 	"To do": {},
 	"Working": {"start_timer": 1},
 	"Review": {"open_review": 1},
 	"Final decision": {"open_review": 1, "final_level": 1},
-	"Checks": {"checks_must_pass": 1},
+	"Inspections": {"checks_must_pass": 1},
 	"Changes needed": {"is_rework": 1},
 	"Done": {"is_closed": 1},
 	"Cancelled": {"is_cancelled": 1},
@@ -584,7 +584,7 @@ def meaning_of(row, final: bool | None = None) -> str:
 	if _flag(row, "open_review"):
 		return "Final decision" if (final if final is not None else _flag(row, "final_level")) else "Review"
 	if _flag(row, "checks_must_pass"):
-		return "Checks"
+		return "Inspections"
 	if _flag(row, "start_timer"):
 		return "Working"
 	stage = row.get("stage") if hasattr(row, "get") else None
@@ -824,7 +824,7 @@ def check_map_flaws(wf_map) -> list[str]:
 		for t in wf.transitions:
 			if t.next_state in done_states and t.state not in gated | done_states:
 				flaws.append(
-					_("'{0}' can go straight to '{1}' without passing a review or check.").format(t.state, t.next_state)
+					_("'{0}' can go straight to '{1}' without passing a review or inspection.").format(t.state, t.next_state)
 				)
 	review_roles = set()
 	for r in wf_map.states:
@@ -1370,7 +1370,7 @@ def transitions_for_many(tasks, user: str | None = None) -> dict[str, list[dict]
 		return out
 	stopped = set(
 		frappe.get_all(
-			"Anant Safety Check",
+			"Anant Safety Inspection",
 			filters={"task": ["in", names], "stop_work": 1, "status": ["not in", list(_closed_checks())]},
 			pluck="task",
 		)

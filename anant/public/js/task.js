@@ -62,8 +62,8 @@ anant.task_form.new_notice = (frm, may_assign = true) => {
 anant.task_form.track = (frm, p) => {
 	const stopped = p.stopped_by
 		? `<div class="anant-banner is-red" role="alert">${__(
-				"Work is stopped by safety check {0}. A safety re-check has to pass before the task can move.",
-				[`<a href="/app/anant-safety-check/${p.stopped_by}">${p.stopped_by}</a>`]
+				"Work is stopped by safety inspection {0}. A safety re-inspection has to pass before the task can move.",
+				[`<a href="/app/anant-safety-inspection/${p.stopped_by}">${p.stopped_by}</a>`]
 		  )}</div>`
 		: "";
 	const remarks = p.feedback
@@ -168,26 +168,26 @@ anant.task_form.panel = (frm, p) => {
 			if (c.status === "Open") btns.push(`<button class="btn btn-xs btn-default" data-act="postpone" data-dt="${anant.esc(c.doctype)}" data-name="${anant.esc(c.name)}">${__("Postpone")}</button>`);
 			btns.push(`<button class="btn btn-xs btn-default" data-act="waive" data-dt="${anant.esc(c.doctype)}" data-name="${anant.esc(c.name)}">${__("Waive")}</button>`);
 		}
-		if (["Passed", "Failed", "Re-checked", "Waived"].includes(c.status))
+		if (["Passed", "Failed", "Re-inspected", "Waived"].includes(c.status))
 			btns.push(`<a class="btn btn-xs btn-default" target="_blank" rel="noopener" href="${anant.ui.certificate_url(c)}">${__("Print PDF")}</a>`);
-		if (c.can_recheck) btns.push(`<button class="btn btn-xs btn-primary" data-act="recheck" data-dt="${anant.esc(c.doctype)}" data-name="${anant.esc(c.name)}">${__("Re-check")}</button>`);
+		if (c.can_recheck) btns.push(`<button class="btn btn-xs btn-primary" data-act="recheck" data-dt="${anant.esc(c.doctype)}" data-name="${anant.esc(c.name)}">${__("Re-inspect")}</button>`);
 		if (c.can_raise_action) btns.push(`<button class="btn btn-xs btn-default" data-act="action" data-dt="${anant.esc(c.doctype)}" data-name="${anant.esc(c.name)}">${__("Raise corrective action")}</button>`);
 		if (c.can_stop) btns.push(`<button class="btn btn-xs btn-danger" data-act="stop" data-name="${anant.esc(c.name)}">${__("Stop work")}</button>`);
 		if (c.quality_action) btns.push(`<button class="btn btn-xs btn-default" data-act="fixes" data-name="${anant.esc(c.quality_action)}">${__("Fixes")}</button>`);
-		const tone = { Passed: "green", Failed: "red", Open: "blue", Planned: "gray", Postponed: "orange", Waived: "gray", "Re-checked": "green" }[c.status] || "gray";
+		const tone = { Passed: "green", Failed: "red", Open: "blue", Planned: "gray", Postponed: "orange", Waived: "gray", "Re-inspected": "green" }[c.status] || "gray";
 		return `<div class="anant-item"><div class="anant-item-main">
-			<div class="anant-item-title"><a href="/app/${frappe.router.slug(c.doctype)}/${encodeURIComponent(c.name)}">${__(c.kind === "Safety" ? "Safety check" : "Quality check")}: ${anant.esc(c.template)}</a>
+			<div class="anant-item-title"><a href="/app/${frappe.router.slug(c.doctype)}/${encodeURIComponent(c.name)}">${__(c.kind === "Safety" ? "Safety inspection" : "Quality inspection")}: ${anant.esc(c.template)}</a>
 			<span class="indicator-pill ${tone}">${__(c.status)}</span>${c.stop_work ? ` <span class="indicator-pill red">${__("Work stopped")}</span>` : ""}</div>
 			<div class="anant-item-meta">${c.inspector ? anant.esc(c.inspector_name) : __("No one assigned yet")}
-			${c.due_date ? " · " + __("Due {0}", [anant.ui.date(c.due_date)]) : ""}${c.recheck_of ? " · " + __("Re-check of {0}", [anant.esc(c.recheck_of)]) : ""}</div>
+			${c.due_date ? " · " + __("Due {0}", [anant.ui.date(c.due_date)]) : ""}${c.recheck_of ? " · " + __("Re-inspection of {0}", [anant.esc(c.recheck_of)]) : ""}</div>
 			</div><div class="anant-item-actions">${btns.join("")}</div></div>`;
 	};
 	const checks_on = p.features.enable_quality_checks || p.features.enable_safety_checks;
 	const add_btn = checks_on && p.templates.length
-		? `<button class="btn btn-xs btn-default" data-act="add">${__("Add check")}</button>` : "";
+		? `<button class="btn btn-xs btn-default" data-act="add">${__("Add inspection")}</button>` : "";
 	const checks_html = checks_on
-		? anant.ui.section(__("Checks for this task"),
-			p.checks.length ? p.checks.map(check_row).join("") : anant.ui.empty(__("No checks planned for this task.")), add_btn)
+		? anant.ui.section(__("Inspections for this task"),
+			p.checks.length ? p.checks.map(check_row).join("") : anant.ui.empty(__("No inspections planned for this task.")), add_btn)
 		: "";
 
 	field.$wrapper.html(`<div class="anant-page">
@@ -226,18 +226,18 @@ anant.task_form.panel = (frm, p) => {
 							{ fieldtype: "Date", fieldname: "due_date", label: __("Due") },
 						],
 						(v) => anant.call("task.assign_check", { doctype: dt, name, ...v }).then(done),
-						__("Who carries out this check?"),
+						__("Who carries out this inspection?"),
 						__("Save")
 					);
 				});
 			case "add":
 				return frappe.prompt(
-					[{ fieldtype: "Select", fieldname: "template", label: __("Check"), reqd: 1,
+					[{ fieldtype: "Select", fieldname: "template", label: __("Inspection"), reqd: 1,
 						options: p.templates
 							.filter((t) => (t.check_type === "Safety" ? p.features.enable_safety_checks : p.features.enable_quality_checks))
 							.map((t) => ({ value: t.name, label: `${__(t.check_type)}: ${t.name}` })) }],
 					(v) => anant.call("task.add_check", { task, template: v.template }).then(done),
-					__("Add a check"),
+					__("Add an inspection"),
 					__("Add")
 				);
 		}

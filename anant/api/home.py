@@ -39,6 +39,7 @@ BASE_TASK_FIELDS = [
 	"priority",
 	"progress",
 	"modified",
+	"creation",
 	"company",
 	"anant_rework_count",
 ]
@@ -101,7 +102,7 @@ def _delegation_info(user):
 		"Anant Delegation",
 		filters={"from_user": user, "active": 1, "to_date": [">=", day]},
 		fields=["name", "to_user", "from_date", "to_date", "company"],
-		order_by="from_date asc",
+		order_by="from_date desc",
 	)
 	for a in away:
 		a.to_name = full_name(a.to_user)
@@ -153,7 +154,7 @@ def _my_tasks(user):
 		"Task",
 		filters={"name": ["in", list(role_of)]},
 		fields=_task_fields(),
-		order_by="exp_end_date asc",
+		order_by="creation desc",  # every Anant list shows the newest first
 		limit=500,
 	)
 	_with_stage(tasks)
@@ -221,16 +222,19 @@ def my_work():
 			"Anant Deadline Extension",
 			filters={"requested_by": user, "status": "Waiting for approval"},
 			fields=["name", "task", "task_subject", "new_end_date", "extra_days", "current_step"],
+			order_by="creation desc",
 		),
 		"handovers": frappe.get_all(
 			"Anant Handover",
 			filters={"from_user": user, "status": ["in", ["Waiting for new owner", "Waiting for approval"]]},
 			fields=["name", "task", "task_subject", "to_user", "status", "handover_type"],
+			order_by="creation desc",
 		),
 		"help": frappe.get_all(
 			"Anant Collaboration Request",
 			filters={"requested_by": user, "status": ["in", ["Waiting for approval", "Waiting for answer"]]},
 			fields=["name", "task", "task_subject", "ask_user", "share_offered", "status"],
+			order_by="creation desc",
 		),
 	}
 	for h in mine["handovers"]:
@@ -290,7 +294,7 @@ def _team_tasks(project=None, person=None, with_actions=False, extra_filters=Non
 		)
 		filters["name"] = ["in", names or [""]]
 	tasks = frappe.get_all(
-		"Task", filters=filters, fields=_task_fields(), order_by="exp_end_date asc", limit=1000
+		"Task", filters=filters, fields=_task_fields(), order_by="creation desc", limit=1000
 	)
 	cancelled = workflows.cancelled_state_names()
 	tasks = [t for t in _with_stage(tasks) if t.anant_stage != "Cancelled" and t.display_state not in cancelled]
@@ -464,27 +468,31 @@ def reports(project: str | None = None, from_date: str | None = None, to_date: s
 		round_hist[top] = round_hist.get(top, 0) + 1
 	checks = {}
 	first_checks = {"total": 0, "passed": 0}
+	first_by_task: dict = {}
 	failing_points: dict = {}
 	check_names: dict = {}
-	for kind, doctype in (("Quality", "Anant Quality Check"), ("Safety", "Anant Safety Check")):
+	for kind, doctype in (("Quality", "Anant Quality Inspection"), ("Safety", "Anant Safety Inspection")):
 		rows = frappe.get_all(
 			doctype,
-			filters={"task": ["in", names], "status": ["in", ["Passed", "Failed", "Re-checked", "Waived", "Postponed"]]},
-			fields=["name", "status", "recheck_of"],
+			filters={"task": ["in", names], "status": ["in", ["Passed", "Failed", "Re-inspected", "Waived", "Postponed"]]},
+			fields=["name", "task", "status", "recheck_of"],
 		)
 		counts = {}
 		for r in rows:
 			counts[r.status] = counts.get(r.status, 0) + 1
-			if not r.recheck_of and r.status in ("Passed", "Failed", "Re-checked"):
+			if not r.recheck_of and r.status in ("Passed", "Failed", "Re-inspected"):
 				first_checks["total"] += 1
 				first_checks["passed"] += 1 if r.status == "Passed" else 0
+				mine = first_by_task.setdefault(r.task, [0, 0])  # [first inspections, passed]
+				mine[0] += 1
+				mine[1] += 1 if r.status == "Passed" else 0
 		checks[kind] = counts
 		check_names[doctype] = [r.name for r in rows]
 	for doctype, parents in check_names.items():
 		if not parents:
 			continue
 		for r in frappe.get_all(
-			"Anant Check Reading",
+			"Anant Inspection Reading",
 			filters={"parenttype": doctype, "parent": ["in", parents], "result": "Fail"},
 			fields=["check_point"],
 		):
@@ -518,9 +526,32 @@ def reports(project: str | None = None, from_date: str | None = None, to_date: s
 		if not int(t.anant_rework_count or 0)
 		and not any(r.decision == "Sent back" for r in by_task_rounds.get(t.name, []))
 	]
-	delays = sorted([t for t in tasks if t.overdue], key=lambda t: str(t.exp_end_date))[:50]
+	delays = sorted([t for t in tasks if t.overdue], key=lambda t: str(t.get("creation") or ""), reverse=True)[:50]
 	for t in delays:
 		t.days_late = (getdate(today()) - getdate(t.exp_end_date)).days
+	# one row per task, tagged with what each number card counts, so clicking a card lists them
+	done_states = {m["name"] for m in states if m["is_closed"] and not m["is_cancelled"]}
+	reviewed_names, first_pass_names = {t.name for t in reviewed}, {t.name for t in first_pass}
+	task_rows = []
+	for t in sorted(tasks, key=lambda t: str(t.get("creation") or ""), reverse=True):
+		first = first_by_task.get(t.name)
+		task_rows.append(
+			{
+				"name": t.name,
+				"subject": t.subject,
+				"project": t.project,
+				"owner_name": t.get("owner_name"),
+				"display_state": t.display_state,
+				"anant_stage": t.anant_stage,
+				"done": t.display_state in done_states if done_states else t.anant_stage == "Done",
+				"late": bool(t.overdue),
+				"days_late": (getdate(today()) - getdate(t.exp_end_date)).days if t.overdue else 0,
+				"reviewed": t.name in reviewed_names,
+				"first_pass": t.name in first_pass_names,
+				"first_inspections": first[0] if first else 0,
+				"first_inspections_passed": first[1] if first else 0,
+			}
+		)
 	return {
 		"states": states,
 		"state_counts": state_counts,
@@ -530,6 +561,7 @@ def reports(project: str | None = None, from_date: str | None = None, to_date: s
 		"checks": checks,
 		"by_project": sorted(by_project.values(), key=lambda p: -p["open"]),
 		"delays": delays,
+		"task_rows": task_rows,
 		"total": len(tasks),
 		"first_pass": {
 			"reviewed": len(reviewed),

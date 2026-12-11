@@ -83,14 +83,14 @@ TASK_FIELDS = [
 	},
 	{
 		"fieldname": "anant_checks_required",
-		"label": "Checks must pass before this task is done",
+		"label": "Inspections must pass before this task is done",
 		"fieldtype": "Check",
 		"insert_after": "anant_team_cb",
 		"no_copy": 1,
 	},
 	{
 		"fieldname": "anant_reviews_tab",
-		"label": "Reviews and checks",
+		"label": "Reviews and inspections",
 		"fieldtype": "Tab Break",
 		"insert_after": "anant_checks_required",
 	},
@@ -160,16 +160,16 @@ QUALITY_ACTION_FIELDS = [
 	},
 	{
 		"fieldname": "anant_check_doctype",
-		"label": "Check type",
+		"label": "Inspection type",
 		"fieldtype": "Link",
 		"options": "DocType",
 		"insert_after": "anant_task",
 		"read_only": 1,
-		"link_filters": '[["DocType","name","in",["Anant Quality Check","Anant Safety Check"]]]',
+		"link_filters": '[["DocType","name","in",["Anant Quality Inspection","Anant Safety Inspection"]]]',
 	},
 	{
 		"fieldname": "anant_check",
-		"label": "Check",
+		"label": "Inspection",
 		"fieldtype": "Dynamic Link",
 		"options": "anant_check_doctype",
 		"insert_after": "anant_check_doctype",
@@ -194,10 +194,10 @@ WORKFLOW_STATE_FIELDS = [
 		"fieldname": "anant_meaning",
 		"label": "Meaning in Anant",
 		"fieldtype": "Select",
-		"options": "\nTo do\nWorking\nReview\nFinal decision\nChecks\nChanges needed\nDone\nCancelled",
+		"options": "\nTo do\nWorking\nReview\nFinal decision\nInspections\nChanges needed\nDone\nCancelled",
 		"insert_after": "allow_edit",
 		"description": "What this state means to Anant. Review opens a review round (Final decision ends it), "
-		"Checks opens planned checks that must pass, Done and Cancelled close the task.",
+		"Inspections opens planned inspections that must pass, Done and Cancelled close the task.",
 	},
 	{
 		"fieldname": "anant_level_label",
@@ -248,7 +248,7 @@ QUALITY_ACTION_ROLES = (ROLE_QUALITY, ROLE_SAFETY, ROLE_QUALITY_MGR, ROLE_SAFETY
 
 # "Safety Manager" is not an ERPNext role, so it cannot be in the doctype files. When a site has
 # it, it gets the same rights as Anant Safety Manager through Custom DocPerm rows.
-SITE_ROLE_PERMS = {ERP_SAFETY_MGR: ("Anant Safety Check", "Anant Check Template")}
+SITE_ROLE_PERMS = {ERP_SAFETY_MGR: ("Anant Safety Inspection", "Anant Inspection Template")}
 FULL_PTYPES = ("read", "write", "create", "report", "print")
 READ_PTYPES = ("read", "report", "print")
 
@@ -256,8 +256,8 @@ READ_PTYPES = ("read", "report", "print")
 # them in Desk, but nobody except administrators may create or edit them there or through the
 # REST API, so statuses and approvals cannot be set by hand.
 SERVICE_DOCTYPES = (
-	"Anant Quality Check",
-	"Anant Safety Check",
+	"Anant Quality Inspection",
+	"Anant Safety Inspection",
 	"Anant Deadline Extension",
 	"Anant Handover",
 	"Anant Collaboration Request",
@@ -288,7 +288,7 @@ WORKFLOW_STATES = {
 	"To Do": "",
 	"Working": "Primary",
 	"Submitted for Review": "Info",
-	"Checks Pending": "Warning",
+	"Inspection Pending": "Warning",
 	"Changes Needed": "Warning",
 	"Completed": "Success",
 	"Cancelled": "Inverse",
@@ -299,7 +299,7 @@ WORKFLOW_ACTIONS = [
 	"Approve",
 	"Send Back",
 	"Resubmit",
-	"Send for Checks",
+	"Send for Inspection",
 	"Mark Complete",
 	"Cancel Task",
 ]
@@ -516,7 +516,7 @@ def lock_service_doctypes():
 				frappe.db.set_value(
 					"Custom DocPerm", r.name, {"write": 0, "create": 0, "delete": 0, "if_owner": 0}, update_modified=False
 				)
-		if doctype in ("Anant Quality Check", "Anant Safety Check"):
+		if doctype in ("Anant Quality Inspection", "Anant Safety Inspection"):
 			have = {(r.role, r.permlevel) for r in rows}
 			for r in rows:
 				if r.permlevel == 0 and r.role not in INSPECTOR_HIDDEN_FROM and (r.role, 1) not in have:
@@ -686,14 +686,14 @@ def workflow_templates() -> dict:
 		("To Do", "Cancel Task", "Cancelled", pm),
 		("Working", "Cancel Task", "Cancelled", pm),
 	]
-	states_checks = states_review[:3] + [("Checks Pending", "Pending Review")] + states_review[3:]
+	states_checks = states_review[:3] + [("Inspection Pending", "Pending Review")] + states_review[3:]
 	t_checks = [
 		("To Do", "Start", "Working", tm),
 		("Working", "Submit for Review", "Submitted for Review", tm),
-		("Submitted for Review", "Send for Checks", "Checks Pending", pm),
+		("Submitted for Review", "Send for Inspection", "Inspection Pending", pm),
 		("Submitted for Review", "Send Back", "Changes Needed", pm),
-		("Checks Pending", "Mark Complete", "Completed", pm),
-		("Checks Pending", "Send Back", "Changes Needed", pm),
+		("Inspection Pending", "Mark Complete", "Completed", pm),
+		("Inspection Pending", "Send Back", "Changes Needed", pm),
 		("Changes Needed", "Resubmit", "Submitted for Review", tm),
 		("To Do", "Cancel Task", "Cancelled", pm),
 		("Working", "Cancel Task", "Cancelled", pm),
@@ -706,7 +706,7 @@ def workflow_templates() -> dict:
 	return {
 		"Anant Simple": {"states": states_simple, "transitions": with_erp_roles(t_simple)},
 		"Anant With Review": {"states": states_review, "transitions": with_erp_roles(t_review)},
-		"Anant With Review and Checks": {"states": states_checks, "transitions": with_erp_roles(t_checks)},
+		"Anant With Review and Inspections": {"states": states_checks, "transitions": with_erp_roles(t_checks)},
 	}
 
 

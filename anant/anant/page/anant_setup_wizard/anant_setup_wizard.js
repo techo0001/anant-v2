@@ -3,7 +3,7 @@
 anant.ui.register("anant-setup-wizard", __("Anant Setup Wizard"), (page) => {
 	const STEPS = [
 		__("Welcome"), __("Companies"), __("Features"), __("Workflow"),
-		__("Roles and duties"), __("People"), __("Checks"), __("Review and finish"),
+		__("Roles and duties"), __("People"), __("Inspections"), __("Review and finish"),
 	];
 	let step = 0;
 	let s = null; // setup state from the server
@@ -78,7 +78,7 @@ anant.ui.register("anant-setup-wizard", __("Anant Setup Wizard"), (page) => {
 
 	const welcome = ($b) => {
 		const ok = s.erpnext_ready;
-		$b.html(`<p>${__("Anant adds task users, reviews, quality and safety checks, deadline extensions, hand overs and collaboration to ERPNext Projects. Tasks stay ERPNext tasks.")}</p>
+		$b.html(`<p>${__("Anant adds task users, reviews, quality and safety inspections, deadline extensions, hand overs and collaboration to ERPNext Projects. Tasks stay ERPNext tasks.")}</p>
 			<p>${__("This wizard takes about five minutes. Every step can be skipped and changed later in Anant Setup. Nothing changes on the site until you press Finish.")}</p>
 			<ul class="list-unstyled">
 				<li>${ok.company ? "✓" : "✗"} ${__("At least one company")}</li>
@@ -145,7 +145,7 @@ anant.ui.register("anant-setup-wizard", __("Anant Setup Wizard"), (page) => {
 
 	const checks = ($b) => {
 		$b.html(`<label class="anant-choice"><input type="checkbox" data-samples ${choice.load_sample_checks ? "checked" : ""}>
-			<span><strong>${__("Load sample check templates")}</strong><br><span class="text-muted">${__("Two quality and two safety templates you can edit or delete.")}</span></span></label>
+			<span><strong>${__("Load sample inspection templates")}</strong><br><span class="text-muted">${__("Two quality and two safety templates you can edit or delete.")}</span></span></label>
 			<label class="anant-choice"><input type="checkbox" data-demo ${choice.sample_data ? "checked" : ""}>
 			<span><strong>${__("Try with sample data")}</strong><br><span class="text-muted">${__("One sample project with a few tasks. Delete it later with one button in Anant Setup.")}</span></span></label>`);
 	};
@@ -159,7 +159,7 @@ anant.ui.register("anant-setup-wizard", __("Anant Setup Wizard"), (page) => {
 			<li>${__("Workflow")}: ${anant.esc(choice.workflow.name || __("none"))}${choice.workflow.activate ? " · " + __("used for all tasks") : ""}</li>
 			<li>${__("Duties")}: ${__("{0} role links", [(choice.duties || []).length])}</li>
 			<li>${__("People")}: ${__("{0} people get a role profile", [people_count])}</li>
-			<li>${__("Sample check templates")}: ${choice.load_sample_checks ? __("yes") : __("no")}</li>
+			<li>${__("Sample inspection templates")}: ${choice.load_sample_checks ? __("yes") : __("no")}</li>
 			<li>${__("Sample data")}: ${choice.sample_data ? __("yes") : __("no")}</li></ul>
 			<div class="anant-problems"></div>`);
 	};

@@ -62,17 +62,18 @@ anant.ui.register("anant-reports", __("Reports"), (page) => {
 				value: p.reworks, value_text: `${p.reworks} · ${__("avg {0} rounds", [p.avg_rounds])}`, tone: "tone-cn" }));
 			const check_cell = (kind) => {
 				const c = d.checks[kind] || {};
-				return `${__(kind)}: ${__("{0} passed, {1} failed, {2} re-checked, {3} waived, {4} postponed",
-					[c.Passed || 0, c.Failed || 0, c["Re-checked"] || 0, c.Waived || 0, c.Postponed || 0])}`;
+				return `${__(kind)}: ${__("{0} passed, {1} failed, {2} re-inspected, {3} waived, {4} postponed",
+					[c.Passed || 0, c.Failed || 0, c["Re-inspected"] || 0, c.Waived || 0, c.Postponed || 0])}`;
 			};
 			page.$body.html(`
 				${anant.ui.cards([
-					{ label: __("Tasks"), value: d.total },
-					{ label: __("Done"), value: states.length ? done_count : d.stage_counts["Done"] || 0 },
-					{ label: __("Late"), value: d.delays.length, tone: d.delays.length ? "late" : "" },
-					{ label: __("First-pass yield (reviews)"), value: pct(fp.percent) },
-					{ label: __("First-pass yield (checks)"), value: pct(fp.checks_percent) },
+					{ key: "tasks", label: __("Tasks"), value: d.total },
+					{ key: "done", label: __("Done"), value: states.length ? done_count : d.stage_counts["Done"] || 0 },
+					{ key: "late", label: __("Late"), value: d.delays.length, tone: d.delays.length ? "late" : "" },
+					{ key: "fpy_review", label: __("First-pass yield (reviews)"), value: pct(fp.percent) },
+					{ key: "fpy_inspection", label: __("First-pass yield (inspections)"), value: pct(fp.checks_percent) },
 				])}
+				<div class="anant-report-details"></div>
 				<div class="anant-grid-2"><div>
 					${anant.ui.section(__("Tasks by state"), stage_bars)}
 					${anant.ui.section(__("Average time in each state"), cycle_rows.length ? bars(cycle_rows)
@@ -84,10 +85,10 @@ anant.ui.register("anant-reports", __("Reports"), (page) => {
 						: anant.ui.empty(__("Nothing is late.")))}
 				</div><div>
 					${anant.ui.section(__("First-pass yield"), `<p class="anant-item-meta">${__(
-						"{0} of {1} reviewed tasks were approved without being sent back. {2} of {3} first checks passed.",
+						"{0} of {1} reviewed tasks were approved without being sent back. {2} of {3} first inspections passed.",
 						[fp.first_pass || 0, fp.reviewed || 0, fp.checks_passed || 0, fp.checks_total || 0])}</p>`)}
 					${anant.ui.section(__("Rework by project"), rework.length ? bars(rework) : anant.ui.empty(__("No rework.")))}
-					${anant.ui.section(__("Top failing check points"), failing.length ? bars(failing) : anant.ui.empty(__("No failed check points.")))}
+					${anant.ui.section(__("Top failing inspection points"), failing.length ? bars(failing) : anant.ui.empty(__("No failed inspection points.")))}
 					${anant.ui.section(__("By project"), d.by_project.length ? `<div class="anant-table-wrap"><table class="table table-sm"><thead><tr><th>${__("Project")}</th>
 						<th class="text-right">${__("Open")}</th><th class="text-right">${__("Done")}</th><th class="text-right">${__("Late")}</th>
 						<th class="text-right">${__("Rework")}</th></tr></thead><tbody>
@@ -95,9 +96,45 @@ anant.ui.register("anant-reports", __("Reports"), (page) => {
 						<td class="text-right ${p.overdue ? "text-danger" : ""}">${p.overdue}</td><td class="text-right">${p.reworks || 0}</td></tr>`).join("")}</tbody></table></div>` : anant.ui.empty(__("No projects yet.")))}
 					${anant.ui.section(__("Review rounds per task"), d.review_rounds.length ? d.review_rounds.map((r) =>
 						`<div class="anant-item-meta">${__("{0} round(s): {1} task(s)", [r.rounds, r.tasks])}</div>`).join("") : anant.ui.empty(__("No reviews yet.")))}
-					${anant.ui.section(__("Check results"), `<div class="anant-item-meta">${check_cell("Quality")}</div><div class="anant-item-meta">${check_cell("Safety")}</div>`)}
+					${anant.ui.section(__("Inspection results"), `<div class="anant-item-meta">${check_cell("Quality")}</div><div class="anant-item-meta">${check_cell("Safety")}</div>`)}
 				</div></div>`);
+			anant.ui.bind_cards(page.$body.find(".anant-number-cards"), (key) => show_details(d, key));
 		});
+
+	// Clicking a number card lists the tasks it counts, under the cards, newest first.
+	const CARDS = {
+		tasks: { title: __("All tasks"), test: () => true },
+		done: { title: __("Done"), test: (t) => t.done },
+		late: { title: __("Late tasks"), test: (t) => t.late },
+		fpy_review: { title: __("Reviewed tasks"), test: (t) => t.reviewed },
+		fpy_inspection: { title: __("Tasks with inspections"), test: (t) => t.first_inspections > 0 },
+	};
+	const detail_note = (key, t) => {
+		if (key === "late") return `<div class="anant-row-due is-late">${__("{0} days late", [t.days_late])}</div>`;
+		if (key === "fpy_review")
+			return t.first_pass
+				? `<span class="indicator-pill green anant-pill">${__("Approved first time")}</span>`
+				: `<span class="indicator-pill orange anant-pill">${__("Sent back")}</span>`;
+		if (key === "fpy_inspection")
+			return `<span class="indicator-pill ${t.first_inspections_passed === t.first_inspections ? "green" : "orange"} anant-pill">${__(
+				"{0} of {1} passed first time", [t.first_inspections_passed, t.first_inspections])}</span>`;
+		return "";
+	};
+	const show_details = (d, key) => {
+		const card = CARDS[key];
+		const $box = page.$body.find(".anant-report-details");
+		if (!card) return $box.empty();
+		const rows = (d.task_rows || []).filter(card.test);
+		const list = rows.length
+			? anant.ui.scroll(`<div class="anant-rows">${rows.map((t) => `<div class="anant-row anant-row-3">
+				<div>${anant.ui.task_link(t.name, t.subject)}<div class="anant-row-sub">${anant.esc(t.project || "")}${t.owner_name ? " · " + anant.esc(t.owner_name) : ""}</div></div>
+				<div>${detail_note(key, t)}</div><div>${anant.ui.state_pill(t.display_state || t.anant_stage, d.states || [])}</div></div>`).join("")}</div>`)
+			: anant.ui.empty(__("No tasks here."));
+		$box.html(anant.ui.section(`${card.title} (${rows.length})`, list,
+			`<button class="btn btn-xs btn-link" data-close-details>${__("Close")}</button>`));
+		$box.find("[data-close-details]").on("click", () => $box.empty());
+		$box[0].scrollIntoView({ behavior: "smooth", block: "start" });
+	};
 
 	// One file with a section per table, from the figures on screen. CSV is built in the browser;
 	// Excel and PDF are made on the server from the same rows.
@@ -110,12 +147,12 @@ anant.ui.register("anant-reports", __("Reports"), (page) => {
 		const fp = d.first_pass || {};
 		rows.push([], [__("First-pass yield"), __("Count"), __("Of"), __("Percent")]);
 		rows.push([__("Reviews"), fp.first_pass || 0, fp.reviewed || 0, fp.percent ?? ""]);
-		rows.push([__("Checks"), fp.checks_passed || 0, fp.checks_total || 0, fp.checks_percent ?? ""]);
+		rows.push([__("Inspections"), fp.checks_passed || 0, fp.checks_total || 0, fp.checks_percent ?? ""]);
 		rows.push([], [__("State"), __("Average hours"), __("Stays counted")]);
 		Object.entries(d.state_cycle_time || {}).forEach(([s, c]) => rows.push([s, c.avg_hours, c.stays]));
 		rows.push([], [__("Project"), __("Open"), __("Done"), __("Late"), __("Rework"), __("Average review rounds")]);
 		d.by_project.forEach((p) => rows.push([p.project, p.open, p.done, p.overdue, p.reworks || 0, p.avg_rounds || 0]));
-		rows.push([], [__("Check point"), __("Failures")]);
+		rows.push([], [__("Inspection point"), __("Failures")]);
 		(d.failing_points || []).forEach((f) => rows.push([f.check_point, f.failures]));
 		rows.push([], [__("Late task"), __("Subject"), __("Project"), __("Owner"), __("Days late"), __("State")]);
 		d.delays.forEach((t) => rows.push([t.name, t.subject, t.project || "", t.owner_name || "", t.days_late, t.display_state || t.anant_stage]));

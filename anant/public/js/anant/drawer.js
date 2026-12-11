@@ -69,7 +69,7 @@ anant.drawer.render = (d, $root, changed) => {
 		  ])}</div>`
 		: "";
 	const stopped = d.stopped_by
-		? `<div class="anant-banner is-red" role="alert">${__("Work is stopped by safety check {0}.", [anant.esc(d.stopped_by)])}</div>`
+		? `<div class="anant-banner is-red" role="alert">${__("Work is stopped by safety inspection {0}.", [anant.esc(d.stopped_by)])}</div>`
 		: "";
 	const remarks = d.amendment_remarks && !d.feedback
 		? `<div class="anant-callout is-amber"><div class="anant-callout-title">${__("Amendment Remarks")}</div>
@@ -111,15 +111,15 @@ anant.drawer.render = (d, $root, changed) => {
 		${r.decision_notes && !(r.steps || []).length ? `<div class="anant-item-meta">${__("{0} decided: {1}", [anant.esc(r.decided_by_name), __(r.decision || "")])}</div><div class="anant-quote">${anant.esc(r.decision_notes)}</div>` : ""}
 		</div></div>`).join("");
 	const checks = (d.checks || []).map((c) => `<div class="anant-item"><div class="anant-item-main">
-		<div class="anant-item-title">${__(c.kind === "Safety" ? "Safety check" : "Quality check")}: ${anant.esc(c.template)}
-		<span class="indicator-pill ${{ Passed: "green", Failed: "red", Open: "blue", Postponed: "orange", Waived: "gray", "Re-checked": "green" }[c.status] || "gray"}">${__(c.status)}</span></div>
+		<div class="anant-item-title">${__(c.kind === "Safety" ? "Safety inspection" : "Quality inspection")}: ${anant.esc(c.template)}
+		<span class="indicator-pill ${{ Passed: "green", Failed: "red", Open: "blue", Postponed: "orange", Waived: "gray", "Re-inspected": "green" }[c.status] || "gray"}">${__(c.status)}</span></div>
 		<div class="anant-item-meta">${anant.esc(c.inspector_name || __("No one assigned yet"))}${c.due_date ? " · " + __("Due {0}", [anant.ui.date(c.due_date)]) : ""}</div></div>
 		<div class="anant-item-actions">${["Open", "Postponed"].includes(c.status) && c.can_record ? `<button class="btn btn-xs btn-primary" data-record="${anant.esc(c.name)}" data-dt="${anant.esc(c.doctype)}">${__("Record")}</button>` : ""}
-		${c.can_recheck ? `<button class="btn btn-xs btn-primary" data-check-act="recheck" data-name="${anant.esc(c.name)}" data-dt="${anant.esc(c.doctype)}">${__("Re-check")}</button>` : ""}
+		${c.can_recheck ? `<button class="btn btn-xs btn-primary" data-check-act="recheck" data-name="${anant.esc(c.name)}" data-dt="${anant.esc(c.doctype)}">${__("Re-inspect")}</button>` : ""}
 		${c.can_raise_action ? `<button class="btn btn-xs btn-default" data-check-act="action" data-name="${anant.esc(c.name)}" data-dt="${anant.esc(c.doctype)}">${__("Raise corrective action")}</button>` : ""}
 		${c.quality_action ? `<button class="btn btn-xs btn-default" data-check-act="fixes" data-name="${anant.esc(c.quality_action)}">${__("Fixes")}</button>` : ""}
 		${c.can_stop ? `<button class="btn btn-xs btn-danger" data-check-act="stop" data-name="${anant.esc(c.name)}">${__("Stop work")}</button>` : ""}
-		${["Passed", "Failed", "Re-checked", "Waived"].includes(c.status) ? `<a class="btn btn-xs btn-default" target="_blank" rel="noopener"
+		${["Passed", "Failed", "Re-inspected", "Waived"].includes(c.status) ? `<a class="btn btn-xs btn-default" target="_blank" rel="noopener"
 			href="${anant.ui.certificate_url(c)}">${__("Print PDF")}</a>` : ""}</div></div>`).join("");
 	const activity = (d.activity || []).map((a) => `<div class="anant-activity-row"><span class="anant-item-meta">${anant.ui.ago(a.on)} · ${anant.esc(a.user_name)}</span>
 		<div>${anant.esc(a.summary)}</div></div>`).join("") || `<p class="text-muted">${__("Nothing yet.")}</p>`;
@@ -127,7 +127,7 @@ anant.drawer.render = (d, $root, changed) => {
 	const tabs = [
 		["overview", __("Overview & Comments"), overview],
 		["users", __("Users"), users],
-		["reviews", __("Reviews & Checks"), (reviews || "") + (checks || "") || anant.ui.empty(__("No reviews or checks yet."))],
+		["reviews", __("Reviews & Inspections"), (reviews || "") + (checks || "") || anant.ui.empty(__("No reviews or inspections yet."))],
 		["activity", __("Activity"), activity],
 	];
 

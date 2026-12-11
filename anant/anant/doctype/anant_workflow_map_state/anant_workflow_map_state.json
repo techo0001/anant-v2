@@ -52,7 +52,7 @@
    "fieldtype": "Check",
    "in_list_view": 1,
    "label": "Closed (done)",
-   "description": "Task is finished. Stops overdue counts and requires checks to pass."
+   "description": "Task is finished. Stops overdue counts and requires inspections to pass."
   },
   {
    "columns": 1,
@@ -109,7 +109,7 @@
    "fieldname": "checks_must_pass",
    "fieldtype": "Check",
    "in_list_view": 1,
-   "label": "Checks must pass"
+   "label": "Inspections must pass"
   },
   {
    "columns": 1,
@@ -128,7 +128,7 @@
  "index_web_pages_for_search": 0,
  "istable": 1,
  "links": [],
- "modified": "2026-12-10 18:00:00.000000",
+ "modified": "2026-12-11 15:00:00.000000",
  "modified_by": "Administrator",
  "module": "Anant",
  "name": "Anant Workflow Map State",

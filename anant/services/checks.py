@@ -43,8 +43,8 @@ from anant.services.team import share_read, task_owner, team_users
 
 FEATURE = {"Quality": "enable_quality_checks", "Safety": "enable_safety_checks"}
 DUTY = {"Quality": DUTY_QUALITY, "Safety": DUTY_SAFETY}
-ACTIVITY = {"Quality": "Quality check", "Safety": "Safety check"}
-CLOSED = ("Passed", "Re-checked", "Cancelled", "Waived")
+ACTIVITY = {"Quality": "Quality inspection", "Safety": "Safety inspection"}
+CLOSED = ("Passed", "Re-inspected", "Cancelled", "Waived")
 RECORDABLE = ("Open", "Postponed")
 
 
@@ -78,7 +78,7 @@ def kind_of(doctype: str) -> str:
 	for kind, dt in CHECK_DOCTYPES.items():
 		if dt == doctype:
 			return kind
-	frappe.throw(_("{0} is not an Anant check.").format(doctype))
+	frappe.throw(_("{0} is not an Anant inspection.").format(doctype))
 
 
 def enabled_kinds() -> list[str]:
@@ -102,15 +102,15 @@ def suggested_templates(task) -> list[str]:
 	for applies_to, value in conditions:
 		matched.update(
 			frappe.get_all(
-				"Anant Check Template Rule",
-				filters={"parenttype": "Anant Check Template", "applies_to": applies_to, "value": value},
+				"Anant Inspection Template Rule",
+				filters={"parenttype": "Anant Inspection Template", "applies_to": applies_to, "value": value},
 				pluck="parent",
 			)
 		)
 	if not matched:
 		return []
 	return frappe.get_all(
-		"Anant Check Template",
+		"Anant Inspection Template",
 		filters={"name": ["in", list(matched)], "enabled": 1, "check_type": ["in", kinds]},
 		pluck="name",
 		order_by="check_type asc, name asc",
@@ -126,9 +126,9 @@ def plan_from_rules(task):
 
 
 def plan_check(task, template: str, quiet: bool = False):
-	tpl = frappe.get_cached_doc("Anant Check Template", template)
+	tpl = frappe.get_cached_doc("Anant Inspection Template", template)
 	if not feature_on(FEATURE[tpl.check_type]):
-		frappe.throw(_("{0} checks are switched off.").format(_(tpl.check_type)))
+		frappe.throw(_("{0} inspections are switched off.").format(_(tpl.check_type)))
 	doctype = CHECK_DOCTYPES[tpl.check_type]
 	if frappe.db.exists(
 		doctype, {"task": task.name, "template": template, "status": ["in", ["Planned", "Open"]]}
@@ -144,9 +144,9 @@ def plan_check(task, template: str, quiet: bool = False):
 @clears_acting_for
 def add_planned(task_name: str, template: str):
 	"""Project manager (or the quality / safety manager) adds a check to a task."""
-	kind = frappe.db.get_value("Anant Check Template", template, "check_type")
+	kind = frappe.db.get_value("Anant Inspection Template", template, "check_type")
 	if not kind:
-		frappe.throw(_("Check template {0} was not found.").format(template))
+		frappe.throw(_("Inspection template {0} was not found.").format(template))
 	duties = (DUTY_DECIDE, MANAGE_CHECK_DUTY[kind], DUTY[kind])  # only this kind's own people
 	require_duty(*duties)
 	task = frappe.get_doc("Task", task_name)
@@ -167,7 +167,7 @@ def remove_planned(doctype: str, name: str):
 	require_manage(kind)
 	check, _task = _load(doctype, name, lock=True, duties=(DUTY_DECIDE, MANAGE_CHECK_DUTY[kind]))
 	if check.status != "Planned":
-		frappe.throw(_("Only planned checks can be removed. Cancel an open check instead."))
+		frappe.throw(_("Only planned inspections can be removed. Cancel an open inspection instead."))
 	check.status = "Cancelled"
 	check.save(ignore_permissions=True)
 	return check
@@ -199,7 +199,7 @@ def on_enter_checks_state(task):
 
 
 def copy_points(check):
-	tpl = frappe.get_doc("Anant Check Template", check.template)
+	tpl = frappe.get_doc("Anant Inspection Template", check.template)
 	check.set("readings", [])
 	for item in tpl.items:
 		check.append(
@@ -229,7 +229,7 @@ def open_check(check, inspector: str | None = None):
 	else:
 		activity.notify(
 			deciders_for(task),
-			_("No one is free to carry out {0} on {1}. Pick someone on the check.").format(
+			_("No one is free to carry out {0} on {1}. Pick someone on the inspection.").format(
 				check.template, task.subject
 			),
 			doc=check,
@@ -293,9 +293,9 @@ def reassign(doctype: str, name: str, inspector: str, due_date: str | None = Non
 	require_manage(kind_of(doctype))
 	check, task = _load(doctype, name, lock=True, duties=(DUTY_DECIDE, MANAGE_CHECK_DUTY[kind_of(doctype)]))
 	if check.status not in ("Planned", "Open", "Postponed"):
-		frappe.throw(_("This check is already finished."))
+		frappe.throw(_("This inspection is already finished."))
 	if inspector not in inspector_candidates(check, task):
-		frappe.throw(_("{0} cannot carry out this check.").format(full_name(inspector)))
+		frappe.throw(_("{0} cannot carry out this inspection.").format(full_name(inspector)))
 	old = check.inspector
 	check.inspector = inspector
 	if due_date:
@@ -379,7 +379,7 @@ def _can_record(check):
 	if not can_record(check):
 		kind = kind_of(check.doctype)
 		frappe.throw(
-			_("You need the duty '{0}' to record this check.").format(_(DUTY[kind])), frappe.PermissionError
+			_("You need the duty '{0}' to record this inspection.").format(_(DUTY[kind])), frappe.PermissionError
 		)
 
 
@@ -390,11 +390,11 @@ def save_readings(
 	kind = kind_of(doctype)
 	check, task = _load(doctype, name, lock=True, duties=(DUTY[kind], MANAGE_CHECK_DUTY[kind]))
 	if check.status not in RECORDABLE:
-		frappe.throw(_("Only open checks can be recorded."))
+		frappe.throw(_("Only open inspections can be recorded."))
 	_can_record(check)
 	if check.status == "Postponed":
 		check.status = "Open"
-	not_on_own_task(task, "check")
+	not_on_own_task(task, "inspect")
 	from anant.services.duties import user_can_access_project
 
 	if frappe.session.user != "Administrator" and not user_can_access_project(
@@ -429,7 +429,7 @@ def save_readings(
 def _finish(check, task):
 	missing = [r.check_point for r in check.readings if r.required and not r.result]
 	if missing:
-		frappe.throw(_("Answer every check point that must pass: {0}").format(", ".join(missing)))
+		frappe.throw(_("Answer every inspection point that must pass: {0}").format(", ".join(missing)))
 	failed = [r for r in check.readings if r.result == "Fail" and r.required]
 	check.status = "Failed" if failed else "Passed"
 	check.checked_on = now_datetime()
@@ -440,7 +440,7 @@ def _finish(check, task):
 		_close_chain(check.doctype, check.recheck_of)
 	verb = _("passed") if check.status == "Passed" else _("failed")
 	activity.log(task, ACTIVITY[kind], _("{0} {1}").format(check.template, verb), reference=check)
-	notify_team_and_managers(task, _("{0} check on {1} {2}").format(_(kind), task.subject, verb), check)
+	notify_team_and_managers(task, _("{0} inspection on {1} {2}").format(_(kind), task.subject, verb), check)
 
 
 def _close_chain(doctype, name):
@@ -448,7 +448,7 @@ def _close_chain(doctype, name):
 	seen = set()
 	while name and name not in seen:
 		seen.add(name)
-		frappe.db.set_value(doctype, name, "status", "Re-checked")
+		frappe.db.set_value(doctype, name, "status", "Re-inspected")
 		name = frappe.db.get_value(doctype, name, "recheck_of")
 
 
@@ -467,9 +467,9 @@ def create_recheck(doctype: str, name: str):
 	require_duty(DUTY[kind], DUTY_DECIDE, MANAGE_CHECK_DUTY[kind])
 	check, _task = _load(doctype, name, lock=True, duties=(DUTY[kind], DUTY_DECIDE, MANAGE_CHECK_DUTY[kind]))
 	if check.status != "Failed":
-		frappe.throw(_("Only a failed check can be re-checked."))
+		frappe.throw(_("Only a failed inspection can be re-inspected."))
 	if frappe.db.exists(doctype, {"recheck_of": name, "status": ["in", ["Planned", "Open"]]}):
-		frappe.throw(_("A re-check is already open."))
+		frappe.throw(_("A re-inspection is already open."))
 	new = frappe.get_doc(
 		{
 			"doctype": doctype,
@@ -495,7 +495,7 @@ def raise_corrective_action(doctype: str, name: str):
 	require_duty(DUTY[kind], DUTY_DECIDE, MANAGE_CHECK_DUTY[kind])
 	check, task = _load(doctype, name, lock=True, duties=(DUTY[kind], DUTY_DECIDE, MANAGE_CHECK_DUTY[kind]))
 	if check.status != "Failed":
-		frappe.throw(_("Corrective actions are raised from failed checks."))
+		frappe.throw(_("Corrective actions are raised from failed inspections."))
 	if check.quality_action:
 		return frappe.get_doc("Quality Action", check.quality_action)
 	responsible = task_owner(task)
@@ -559,9 +559,9 @@ def stop_work(name: str, reason: str):
 	require_duty(DUTY_SAFETY, MANAGE_CHECK_DUTY["Safety"])
 	if not (reason or "").strip():
 		frappe.throw(_("Say why work is stopped."))
-	check, task = _load("Anant Safety Check", name, lock=True, duties=(DUTY_SAFETY, MANAGE_CHECK_DUTY["Safety"]))
+	check, task = _load("Anant Safety Inspection", name, lock=True, duties=(DUTY_SAFETY, MANAGE_CHECK_DUTY["Safety"]))
 	if check.status in CLOSED:
-		frappe.throw(_("Stop work from an open or failed safety check."))
+		frappe.throw(_("Stop work from an open or failed safety inspection."))
 	not_on_own_task(task, "stop work on")
 	check.stop_work = 1
 	check.stop_work_reason = reason
@@ -580,12 +580,12 @@ def postpone(doctype: str, name: str, until: str, reason: str):
 	kind = kind_of(doctype)
 	check, task = _load(doctype, name, lock=True, duties=(DUTY[kind], DUTY_DECIDE, MANAGE_CHECK_DUTY[kind]))
 	if check.status not in RECORDABLE:
-		frappe.throw(_("Only an open check can be postponed."))
+		frappe.throw(_("Only an open inspection can be postponed."))
 	if not (can_record(check) or can_manage(kind_of(doctype))):
-		frappe.throw(_("Only the assigned person or the manager can postpone this check."), frappe.PermissionError)
-	not_on_own_task(task, "postpone a check on")
+		frappe.throw(_("Only the assigned person or the manager can postpone this inspection."), frappe.PermissionError)
+	not_on_own_task(task, "postpone an inspection on")
 	if not (reason or "").strip():
-		frappe.throw(_("Say why the check is postponed."))
+		frappe.throw(_("Say why the inspection is postponed."))
 	if not until or getdate(until) <= getdate(today()):
 		frappe.throw(_("Pick a date after today."))
 	check.status = "Postponed"
@@ -597,7 +597,7 @@ def postpone(doctype: str, name: str, until: str, reason: str):
 	activity.log(
 		task, ACTIVITY[kind], _("{0} postponed to {1}: {2}").format(check.template, until, reason), reference=check
 	)
-	activity.notify(deciders_for(task) + [check.inspector], _("Check postponed on {0}").format(task.subject), doc=check, message=reason)
+	activity.notify(deciders_for(task) + [check.inspector], _("Inspection postponed on {0}").format(task.subject), doc=check, message=reason)
 	return check
 
 
@@ -609,15 +609,15 @@ def waive(doctype: str, name: str, reason: str):
 	require_manage(kind)
 	check, task = _load(doctype, name, lock=True, duties=(DUTY_DECIDE, MANAGE_CHECK_DUTY[kind]))
 	if check.status in CLOSED:
-		frappe.throw(_("This check is already closed."))
+		frappe.throw(_("This inspection is already closed."))
 	if cint(check.get("stop_work")):
 		frappe.throw(
-			_("Work on this task is stopped by this check. A safety re-check has to pass; it cannot be waived."),
+			_("Work on this task is stopped by this inspection. A safety re-inspection has to pass; it cannot be waived."),
 			title=_("Work stopped"),
 		)
-	not_on_own_task(task, "waive a check on")
+	not_on_own_task(task, "waive an inspection on")
 	if not (reason or "").strip():
-		frappe.throw(_("Say why the check is waived."))
+		frappe.throw(_("Say why the inspection is waived."))
 	check.status = "Waived"
 	check.waived_by = frappe.session.user
 	check.waived_on = now_datetime()
@@ -627,7 +627,7 @@ def waive(doctype: str, name: str, reason: str):
 	activity.log(task, ACTIVITY[kind], _("{0} waived: {1}").format(check.template, reason), reference=check)
 	activity.notify(
 		team_users(task) + deciders_for(task) + [check.inspector],
-		_("{0} check on {1} waived").format(_(kind), task.subject),
+		_("{0} inspection on {1} waived").format(_(kind), task.subject),
 		doc=check,
 		message=reason,
 	)
@@ -671,7 +671,7 @@ def notify_team_and_managers(task, subject: str, doc, message: str | None = None
 
 
 # Activity lines that name the inspector (or the safety officer who stopped work).
-INSPECTOR_ACTIVITY = ("Quality check", "Safety check", "Stop work")
+INSPECTOR_ACTIVITY = ("Quality inspection", "Safety inspection", "Stop work")
 
 
 def anant_inspector_name(check) -> str:
@@ -692,7 +692,7 @@ def _attach_photo(check, url: str):
 	if not url:
 		return
 	if not url.startswith(("/files/", "/private/files/")):
-		frappe.throw(_("Only uploaded files can be attached as check photos."), frappe.ValidationError)
+		frappe.throw(_("Only uploaded files can be attached as inspection photos."), frappe.ValidationError)
 	if frappe.db.exists("File", {"file_url": url, "attached_to_doctype": check.doctype, "attached_to_name": check.name}):
 		return
 	name = frappe.db.get_value(
@@ -712,7 +712,7 @@ def stopping_check(task_name: str) -> str | None:
 	if not task_name:
 		return None
 	return frappe.db.get_value(
-		"Anant Safety Check",
+		"Anant Safety Inspection",
 		{"task": task_name, "stop_work": 1, "status": ["not in", list(CLOSED)]},
 		"name",
 	)
@@ -730,12 +730,12 @@ def blocking_checks(task_name: str) -> list[str]:
 	if cint(frappe.db.get_value("Task", task_name, "anant_checks_required")):
 		passed = sum(
 			frappe.db.count(
-				CHECK_DOCTYPES[kind], {"task": task_name, "status": ["in", ["Passed", "Re-checked", "Waived"]]}
+				CHECK_DOCTYPES[kind], {"task": task_name, "status": ["in", ["Passed", "Re-inspected", "Waived"]]}
 			)
 			for kind in enabled_kinds()
 		)
 		if not passed:
-			out.append(_("at least one passed (or waived) quality or safety check (none on this task yet)"))
+			out.append(_("at least one passed (or waived) quality or safety inspection (none on this task yet)"))
 	return out
 
 
@@ -747,10 +747,10 @@ def on_check_validate(doc, method=None):
 		)
 		if doc.inspector in team:
 			frappe.throw(
-				_("{0} is one of this task's users and cannot check it.").format(full_name(doc.inspector))
+				_("{0} is one of this task's users and cannot inspect it.").format(full_name(doc.inspector))
 			)
 	if doc.template:
-		tpl_kind = frappe.db.get_value("Anant Check Template", doc.template, "check_type")
+		tpl_kind = frappe.db.get_value("Anant Inspection Template", doc.template, "check_type")
 		if tpl_kind != kind_of(doc.doctype):
 			frappe.throw(_("Template {0} is a {1} template.").format(doc.template, _(tpl_kind)))
 
@@ -785,7 +785,7 @@ def inspector_list(
 	]
 	if kind == "Safety":
 		fields += ["stop_work"]
-	open_checks = _visible_rows(user, doctype, filters=filters, fields=fields, order_by="due_date asc", limit=200)
+	open_checks = _visible_rows(user, doctype, filters=filters, fields=fields, order_by="creation desc", limit=200)
 	own = set(
 		frappe.get_all(
 			"Anant Task Member",
@@ -800,7 +800,7 @@ def inspector_list(
 	recent = _visible_rows(user,
 		doctype,
 		filters={
-			"status": ["in", ["Passed", "Failed", "Re-checked", "Waived"]],
+			"status": ["in", ["Passed", "Failed", "Re-inspected", "Waived"]],
 			**({} if include_all else {"inspector": user}),
 		},
 		fields=fields + ["checked_on", "quality_action"],
@@ -811,7 +811,7 @@ def inspector_list(
 		"Quality Action",
 		filters={"anant_check_doctype": doctype, "status": "Open"},
 		fields=["name", "anant_task", "anant_check", "date"],
-		order_by="date asc",
+		order_by="creation desc",
 		limit=50,
 	)
 	stopped = []
@@ -850,7 +850,7 @@ def inspector_list(
 			doctype,
 			filters={"status": "Planned"},
 			fields=["name", "task", "task_subject", "project", "template", "inspector"],
-			order_by="creation asc",
+			order_by="creation desc",
 			limit=200,
 		)
 		if include_planned
@@ -892,5 +892,5 @@ def open_planned(doctype: str, name: str):
 	require_manage(kind)
 	check, _task = _load(doctype, name, lock=True, duties=(DUTY_DECIDE, MANAGE_CHECK_DUTY[kind]))
 	if check.status != "Planned":
-		frappe.throw(_("Only a planned check can be opened."))
+		frappe.throw(_("Only a planned inspection can be opened."))
 	return open_check(check)

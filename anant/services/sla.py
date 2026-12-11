@@ -129,10 +129,10 @@ def check_breaches():
 				r.task,
 				doc,
 				users,
-				_("{0} check on {1} ({2}) is over its service level").format(
+				_("{0} inspection on {1} ({2}) is over its service level").format(
 					_(kind), r.task_subject, full_name(r.inspector) or _("no one assigned")
 				),
-				log_subject=_("{0} check on {1} is over its service level").format(_(kind), r.task_subject),
+				log_subject=_("{0} inspection on {1} is over its service level").format(_(kind), r.task_subject),
 			)
 	return sent
 

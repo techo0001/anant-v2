@@ -3,7 +3,7 @@ frappe.provide("anant.checks");
 
 anant.checks.screen = (page, kind) => {
 	const safety = kind === "Safety";
-	const doctype = safety ? "Anant Safety Check" : "Anant Quality Check";
+	const doctype = safety ? "Anant Safety Inspection" : "Anant Quality Inspection";
 	// project managers and the quality / safety manager see every open check by default;
 	// inspectors see their own
 	const manager = anant.has_duty("DECIDE") || anant.has_duty(safety ? "MANAGE_SAFETY" : "MANAGE_QUALITY");
@@ -12,18 +12,18 @@ anant.checks.screen = (page, kind) => {
 	const everyone = 1;
 	// a check always belongs to a task: pick the task and one of this kind's templates
 	if (manager)
-		page.set_primary_action(__("New check"), () =>
+		page.set_primary_action(__("New inspection"), () =>
 			anant.get("task.check_templates").then((templates) => {
 				const mine = templates.filter((t) => t.check_type === kind);
-				if (!mine.length) return frappe.msgprint(__("There are no check templates you can add. Add one in Anant Setup."));
+				if (!mine.length) return frappe.msgprint(__("There are no inspection templates you can add. Add one in Anant Setup."));
 				frappe.prompt(
 					[
 						{ fieldtype: "Link", fieldname: "task", label: __("Task"), options: "Task", reqd: 1 },
-						{ fieldtype: "Select", fieldname: "template", label: __("Check"), reqd: 1,
+						{ fieldtype: "Select", fieldname: "template", label: __("Inspection"), reqd: 1,
 							options: mine.map((t) => ({ value: t.name, label: t.name })) },
 					],
 					(v) => anant.call("task.add_check", v).then(render),
-					safety ? __("New safety check") : __("New quality check"),
+					safety ? __("New safety inspection") : __("New quality inspection"),
 					__("Add")
 				);
 			}), "add");
@@ -36,8 +36,8 @@ anant.checks.screen = (page, kind) => {
 			const how = d.templates
 				? ""
 				: `<div class="anant-banner" role="note">
-					<p><b>${safety ? __("No safety check templates yet.") : __("No quality check templates yet.")}</b>
-					${__("Checks are made from templates. Add a template with its check points, then a project manager adds it to a task (Task form, Reviews and checks), or a template rule adds it on its own. The check opens when the task reaches a workflow step that needs checks, and the inspector records it here.")}</p>
+					<p><b>${safety ? __("No safety inspection templates yet.") : __("No quality inspection templates yet.")}</b>
+					${__("Inspections are made from templates. Add a template with its inspection points, then a project manager adds it to a task (Task form, Reviews and inspections), or a template rule adds it on its own. The inspection opens when the task reaches a workflow step that needs inspections, and the inspector records it here.")}</p>
 					<button class="btn btn-default btn-sm" data-act="new-template">${__("Add a template")}</button>
 					${anant.has_duty("SETUP") ? `<button class="btn btn-default btn-sm" data-act="samples">${__("Load sample templates")}</button>` : ""}
 				</div>`;
@@ -51,7 +51,7 @@ anant.checks.screen = (page, kind) => {
 				].concat(manager ? [{ label: __("Planned"), value: d.planned.length }] : []).concat(safety ? [{ label: __("Tasks stopped"), value: d.stopped.length, tone: d.stopped.length ? "late" : "" }] : []))}
 				<div class="anant-grid-2"><div>
 					${anant.ui.section(__("Due today"), anant.ui.scroll(list(due_today, __("Nothing due today."))))}
-					${anant.ui.section(__("Coming up"), anant.ui.scroll(list(later, everyone ? __("No other open checks.") : __("No other checks assigned to you."))))}
+					${anant.ui.section(__("Coming up"), anant.ui.scroll(list(later, everyone ? __("No other open inspections.") : __("No other inspections assigned to you."))))}
 					${anant.ui.section(__("Recent results"), anant.ui.scroll(recent(d.recent)))}
 				</div><div>
 					${manager ? anant.ui.section(__("Planned"), anant.ui.scroll(planned(d.planned))) : ""}
@@ -62,7 +62,7 @@ anant.checks.screen = (page, kind) => {
 				const $b = $(this);
 				const name = $b.data("name");
 				const act = $b.data("act");
-				if (act === "new-template") return frappe.new_doc("Anant Check Template", { check_type: kind });
+				if (act === "new-template") return frappe.new_doc("Anant Inspection Template", { check_type: kind });
 				if (act === "samples")
 					return anant.call("setup.load_sample_templates", {}, $b).then((made) => {
 						frappe.show_alert({ message: __("{0} sample templates added.", [made.length]), indicator: "green" });
@@ -72,7 +72,7 @@ anant.checks.screen = (page, kind) => {
 				if (act === "stop") return anant.dialogs.stop_work(name).then(render);
 				if (act === "open")
 					return anant.call("task.open_check_now", { doctype, name }, $b).then((r) => {
-						frappe.show_alert({ message: __("Check opened. Anyone with the check duty can record it now."), indicator: "green" }, 7);
+						frappe.show_alert({ message: __("Inspection opened. Anyone with the inspection duty can record it now."), indicator: "green" }, 7);
 						render();
 					});
 				if (act === "postpone") return anant.dialogs.postpone_check(doctype, name).then(render);
@@ -88,7 +88,7 @@ anant.checks.screen = (page, kind) => {
 								{ fieldtype: "Date", fieldname: "due_date", label: __("Due") },
 							],
 							(v) => anant.call("task.assign_check", { doctype, name, ...v }).then(render),
-							__("Who carries out this check?"),
+							__("Who carries out this inspection?"),
 							__("Save")
 						);
 					});
@@ -102,7 +102,7 @@ anant.checks.screen = (page, kind) => {
 		rows.length
 			? rows
 					.map((c) => `<div class="anant-item"><div class="anant-item-main">
-					<div class="anant-item-title">${anant.esc(c.template)} ${c.recheck_of ? `<span class="indicator-pill orange">${__("Re-check")}</span>` : ""}
+					<div class="anant-item-title">${anant.esc(c.template)} ${c.recheck_of ? `<span class="indicator-pill orange">${__("Re-inspection")}</span>` : ""}
 					${c.stop_work ? `<span class="indicator-pill red">${__("Work stopped")}</span>` : ""}
 					${c.status === "Postponed" ? `<span class="indicator-pill orange">${c.postponed_until ? __("Postponed to {0}", [anant.ui.date(c.postponed_until)]) : __("Postponed")}</span>` : ""}
 					${anant.ui.age_pill(c)}</div>
@@ -121,12 +121,12 @@ anant.checks.screen = (page, kind) => {
 
 	const planned = (rows) =>
 		rows.length
-			? `<p class="text-muted small">${__("These open by themselves when the task reaches its check step (or is put up for review when no workflow is used). Open one now if it can't wait.")}</p>` +
+			? `<p class="text-muted small">${__("These open by themselves when the task reaches its inspection step (or is put up for review when no workflow is used). Open one now if it can't wait.")}</p>` +
 				rows.map((c) => `<div class="anant-item"><div class="anant-item-main">
 					<div class="anant-item-title">${anant.esc(c.template)}</div>
 					<div class="anant-item-meta">${anant.ui.task_link(c.task, c.task_subject)} · ${anant.esc(c.project || "")}</div></div>
 					<div class="anant-item-actions"><button class="btn btn-xs btn-default" data-act="open" data-name="${anant.esc(c.name)}">${__("Open now")}</button></div></div>`).join("")
-			: anant.ui.empty(__("No planned checks."));
+			: anant.ui.empty(__("No planned inspections."));
 
 	const recent = (rows) =>
 		rows.length
@@ -138,7 +138,7 @@ anant.checks.screen = (page, kind) => {
 					<div class="anant-item-actions"><a class="btn btn-xs btn-default" target="_blank" rel="noopener"
 						href="${anant.ui.certificate_url({ doctype, name: c.name })}">${__("Print PDF")}</a>${
 						c.status === "Failed" && !c.on_own_task
-							? `${c.recheck_open ? `<span class="text-muted small">${__("Re-check open")}</span>` : `<button class="btn btn-xs btn-default" data-act="recheck" data-name="${anant.esc(c.name)}">${__("Re-check")}</button>`}
+							? `${c.recheck_open ? `<span class="text-muted small">${__("Re-inspection open")}</span>` : `<button class="btn btn-xs btn-default" data-act="recheck" data-name="${anant.esc(c.name)}">${__("Re-inspect")}</button>`}
 							${c.quality_action ? `<a class="btn btn-xs btn-default" href="/app/quality-action/${encodeURIComponent(c.quality_action)}">${__("Corrective action")}</a>`
 								: `<button class="btn btn-xs btn-default" data-act="action" data-name="${anant.esc(c.name)}">${__("Raise corrective action")}</button>`}
 							${safety && !c.stop_work && can_stop ? `<button class="btn btn-xs btn-danger" data-act="stop" data-name="${anant.esc(c.name)}">${__("Stop work")}</button>` : ""}`
@@ -157,7 +157,7 @@ anant.checks.screen = (page, kind) => {
 		if (["Open", "Postponed"].includes(s.status) && (anant.has_duty("SAFETY") || anant.has_duty("MANAGE_SAFETY")))
 			b.push(`<button class="btn btn-xs btn-primary" data-act="record" data-name="${n}">${__("Answer")}</button>`);
 		if (s.status === "Failed" && can_follow && !s.recheck_open)
-			b.push(`<button class="btn btn-xs btn-primary" data-act="recheck" data-name="${n}">${__("Re-check")}</button>`);
+			b.push(`<button class="btn btn-xs btn-primary" data-act="recheck" data-name="${n}">${__("Re-inspect")}</button>`);
 		if (s.status === "Failed" && can_follow)
 			b.push(s.quality_action
 				? `<a class="btn btn-xs btn-default" href="/app/quality-action/${encodeURIComponent(s.quality_action)}">${__("Corrective action")}</a>`
@@ -171,7 +171,7 @@ anant.checks.screen = (page, kind) => {
 					<div class="anant-item-title">${anant.ui.task_link(s.task, s.task_subject)} · ${anant.esc(s.template || "")}
 						<span class="indicator-pill ${s.status === "Failed" ? "red" : "orange"}">${__(s.status || "")}</span></div>
 					<div class="anant-quote">${anant.esc(s.stop_work_reason || "")}</div>
-					<div class="anant-item-meta">${anant.ui.ago(s.stopped_on)}${s.recheck_open ? " · " + __("Re-check open") : ""}</div></div>
+					<div class="anant-item-meta">${anant.ui.ago(s.stopped_on)}${s.recheck_open ? " · " + __("Re-inspection open") : ""}</div></div>
 					<div class="anant-item-actions">${stopped_actions(s)}</div></div>`)
 					.join("")
 			: anant.ui.empty(__("No work is stopped."));

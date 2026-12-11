@@ -93,7 +93,7 @@ def bring_in_tasks():
 
 def _templates():
 	rows = frappe.get_all(
-		"Anant Check Template",
+		"Anant Inspection Template",
 		fields=["name", "check_type", "enabled", "description", "modified"],
 		order_by="check_type asc, name asc",
 	)
@@ -101,13 +101,13 @@ def _templates():
 		return dict(
 			frappe.get_all(
 				child,
-				filters={"parenttype": "Anant Check Template"},
+				filters={"parenttype": "Anant Inspection Template"},
 				fields=["parent", {"COUNT": "*", "as": "n"}],
 				group_by="parent",
 				as_list=True,
 			)
 		)
-	points, rules = counts("Anant Check Template Item"), counts("Anant Check Template Rule")
+	points, rules = counts("Anant Inspection Template Item"), counts("Anant Inspection Template Rule")
 	for r in rows:
 		r.points, r.rules = points.get(r.name, 0), rules.get(r.name, 0)
 	return rows
@@ -117,7 +117,7 @@ def _templates():
 def set_template_enabled(name: str, enabled: int):
 	"""Switch a check template on or off from Anant Setup."""
 	_guard()
-	frappe.db.set_value("Anant Check Template", name, "enabled", 1 if cint(enabled) else 0)
+	frappe.db.set_value("Anant Inspection Template", name, "enabled", 1 if cint(enabled) else 0)
 	return _templates()
 
 
@@ -407,7 +407,7 @@ SAMPLE_TEMPLATES = [
 	{
 		"template_name": "Electrical panel installation",
 		"check_type": "Quality",
-		"description": "Sample quality check for distribution board installation.",
+		"description": "Sample quality inspection for distribution board installation.",
 		"items": [
 			{
 				"check_point": "Panel fixed level and plumb",
@@ -432,7 +432,7 @@ SAMPLE_TEMPLATES = [
 	{
 		"template_name": "Concrete pour readiness",
 		"check_type": "Quality",
-		"description": "Sample quality check before a concrete pour.",
+		"description": "Sample quality inspection before a concrete pour.",
 		"items": [
 			{"check_point": "Cover blocks in place", "answer_type": "Yes or no", "expected_value": "Yes"},
 			{
@@ -452,7 +452,7 @@ SAMPLE_TEMPLATES = [
 	{
 		"template_name": "Work at height",
 		"check_type": "Safety",
-		"description": "Sample safety check for work above 2 m.",
+		"description": "Sample safety inspection for work above 2 m.",
 		"items": [
 			{"check_point": "Harness worn and anchored", "answer_type": "Safe or not safe"},
 			{"check_point": "Scaffold tagged and inspected", "answer_type": "Safe or not safe"},
@@ -463,7 +463,7 @@ SAMPLE_TEMPLATES = [
 	{
 		"template_name": "Live work isolation",
 		"check_type": "Safety",
-		"description": "Sample safety check before electrical work.",
+		"description": "Sample safety inspection before electrical work.",
 		"items": [
 			{"check_point": "Supply isolated and locked out", "answer_type": "Safe or not safe"},
 			{"check_point": "Tested dead at point of work", "answer_type": "Safe or not safe"},
@@ -478,9 +478,9 @@ def load_sample_templates():
 	_guard()
 	made = []
 	for spec in SAMPLE_TEMPLATES:
-		if frappe.db.exists("Anant Check Template", spec["template_name"]):
+		if frappe.db.exists("Anant Inspection Template", spec["template_name"]):
 			continue
-		doc = frappe.get_doc({"doctype": "Anant Check Template", **spec})
+		doc = frappe.get_doc({"doctype": "Anant Inspection Template", **spec})
 		for item in doc.items:
 			if item.required is None:
 				item.required = 1
@@ -547,8 +547,8 @@ def delete_demo():
 	for task in frappe.get_all("Task", filters={"project": project}, pluck="name", order_by="lft desc"):
 		for doctype in (
 			"Anant Review Round",
-			"Anant Quality Check",
-			"Anant Safety Check",
+			"Anant Quality Inspection",
+			"Anant Safety Inspection",
 			"Anant Deadline Extension",
 			"Anant Handover",
 			"Anant Collaboration Request",

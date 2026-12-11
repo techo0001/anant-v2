@@ -4,5 +4,5 @@
 from frappe.model.document import Document
 
 
-class AnantCheckTemplateRule(Document):
+class AnantSafetyInspection(Document):
 	pass

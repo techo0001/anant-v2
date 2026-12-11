@@ -2,7 +2,7 @@
 frappe.provide("anant.setup");
 
 anant.setup.FLAGS = [
-	{ key: "checks_must_pass", label: __("Checks must pass"), help: __("Planned checks open here and must pass before the task is done.") },
+	{ key: "checks_must_pass", label: __("Inspections must pass"), help: __("Planned inspections open here and must pass before the task is done.") },
 	{ key: "is_rework", label: __("Rework / send back"), help: __("Work sent back for changes. Needs Amendment Remarks and counts as rework.") },
 	{ key: "is_closed", label: __("Closed (done)"), help: __("The task is finished. Stops overdue counts.") },
 	{ key: "is_cancelled", label: __("Cancelled"), help: __("Left out of open work and overdue counts.") },

@@ -25,7 +25,7 @@ USERS = {
 	"sm": ("anant.sm@example.com", ["Anant Safety Manager"]),
 	"pm2": ("anant.pm2@example.com", ["Anant Project Manager", "Projects User"]),
 }
-WF = "Anant With Review and Checks"
+WF = "Anant With Review and Inspections"
 
 
 def _exit_list(done=1):
@@ -81,11 +81,11 @@ class AnantTestCase(IntegrationTestCase):
 		assert not problems, problems
 		frappe.clear_cache()
 		for tpl in ("Test panel check", "Test height check"):
-			if not frappe.db.exists("Anant Check Template", tpl):
+			if not frappe.db.exists("Anant Inspection Template", tpl):
 				safety = "height" in tpl
 				frappe.get_doc(
 					{
-						"doctype": "Anant Check Template",
+						"doctype": "Anant Inspection Template",
 						"template_name": tpl,
 						"check_type": "Safety" if safety else "Quality",
 						"items": [
@@ -248,11 +248,11 @@ class TestReviewsAndChecks(AnantTestCase):
 		reviews.decide(rnd.name, "Approved", "")
 		frappe.set_user("Administrator")
 		task.reload()
-		self.assertEqual(task.workflow_state, "Checks Pending")
+		self.assertEqual(task.workflow_state, "Inspection Pending")
 		self.assertEqual(frappe.db.get_value("Anant Review Round", rnd.name, "status"), "Approved")
 
-		qc_name = frappe.db.get_value("Anant Quality Check", {"task": task.name}, "name")
-		qc = frappe.get_doc("Anant Quality Check", qc_name)
+		qc_name = frappe.db.get_value("Anant Quality Inspection", {"task": task.name}, "name")
+		qc = frappe.get_doc("Anant Quality Inspection", qc_name)
 		self.assertEqual(qc.status, "Open")
 		self.assertEqual(qc.inspector, u("qi"))
 		self.assertTrue(frappe.db.exists("ToDo", {"reference_name": qc.name, "allocated_to": u("qi")}))
@@ -270,7 +270,7 @@ class TestReviewsAndChecks(AnantTestCase):
 		re = checks.create_recheck(qc.doctype, qc.name)
 		checks.save_readings(re.doctype, re.name, [{"idx": 1, "reading": "0.4"}], finish=True)
 		frappe.set_user("Administrator")
-		self.assertEqual(frappe.db.get_value("Anant Quality Check", qc.name, "status"), "Re-checked")
+		self.assertEqual(frappe.db.get_value("Anant Quality Inspection", qc.name, "status"), "Re-inspected")
 		task = self.act("pm", task, "Mark Complete")
 		self.assertEqual(task.anant_stage, "Done")
 
@@ -556,11 +556,11 @@ class TestPlannedChecks(AnantTestCase):
 		frappe.set_user(u("pm"))
 		data = checks_service.inspector_list("Quality", include_planned=True)
 		self.assertIn(check.name, [c.name for c in data["planned"]])
-		opened = checks_service.open_planned("Anant Quality Check", check.name)
+		opened = checks_service.open_planned("Anant Quality Inspection", check.name)
 		self.assertEqual(opened.status, "Open")
 		frappe.set_user("Administrator")
 		frappe.db.set_value(
-			"Anant Quality Check", check.name, "status", "Cancelled"
+			"Anant Quality Inspection", check.name, "status", "Cancelled"
 		)  # keep inspector load even
 
 
@@ -573,9 +573,9 @@ class TestPlannedChecksNoWorkflow(TestNoWorkflow):
 		task = frappe.get_doc("Task", task.name)
 		task.status = "Pending Review"
 		task.save()
-		self.assertEqual(frappe.db.get_value("Anant Quality Check", check.name, "status"), "Open")
+		self.assertEqual(frappe.db.get_value("Anant Quality Inspection", check.name, "status"), "Open")
 		frappe.db.set_value(
-			"Anant Quality Check", check.name, "status", "Cancelled"
+			"Anant Quality Inspection", check.name, "status", "Cancelled"
 		)  # keep inspector load even
 
 
@@ -801,12 +801,12 @@ class TestAssuranceManagers(AnantTestCase):
 		self.assertTrue(has_duty(DUTY_MANAGE_QUALITY, u("qm")))
 		self.assertFalse(has_duty(DUTY_MANAGE_SAFETY, u("qm")))
 		self.assertTrue(has_duty(DUTY_MANAGE_SAFETY, u("sm")))
-		for doctype in ("Anant Check Template", "Quality Action"):
+		for doctype in ("Anant Inspection Template", "Quality Action"):
 			self.assertTrue(frappe.has_permission(doctype, "write", user=u("qm")), doctype)
 		# checks themselves change only through Anant's screens, never by hand
-		self.assertTrue(frappe.has_permission("Anant Quality Check", "read", user=u("qm")))
-		self.assertFalse(frappe.has_permission("Anant Quality Check", "write", user=u("qm")))
-		self.assertFalse(frappe.has_permission("Anant Safety Check", "write", user=u("sm")))
+		self.assertTrue(frappe.has_permission("Anant Quality Inspection", "read", user=u("qm")))
+		self.assertFalse(frappe.has_permission("Anant Quality Inspection", "write", user=u("qm")))
+		self.assertFalse(frappe.has_permission("Anant Safety Inspection", "write", user=u("sm")))
 		self.assertTrue(frappe.has_permission("Quality Action", "create", user=u("sm")))
 
 	def test_quality_manager_runs_checks(self):
@@ -1768,8 +1768,8 @@ class TestAuditPermissions(AnantTestCase):
 			(u("owner"), "Anant Deadline Extension"),
 			(u("owner"), "Anant Handover"),
 			(u("owner"), "Anant Collaboration Request"),
-			(u("qi"), "Anant Quality Check"),
-			(u("so"), "Anant Safety Check"),
+			(u("qi"), "Anant Quality Inspection"),
+			(u("so"), "Anant Safety Inspection"),
 			(u("pm"), "Anant Review Round"),
 		):
 			frappe.set_user(user)
@@ -1779,10 +1779,10 @@ class TestAuditPermissions(AnantTestCase):
 
 	def test_team_cannot_read_who_checked(self):
 		frappe.set_user(u("owner"))
-		meta = frappe.get_meta("Anant Quality Check")
+		meta = frappe.get_meta("Anant Quality Inspection")
 		self.assertNotIn(1, meta.get_permlevel_access("read"))
 		frappe.set_user(u("qi"))
-		self.assertIn(1, frappe.get_meta("Anant Quality Check").get_permlevel_access("read"))
+		self.assertIn(1, frappe.get_meta("Anant Quality Inspection").get_permlevel_access("read"))
 		frappe.set_user("Administrator")
 
 	def test_certificate_hides_the_inspector_under_blind_audit(self):
@@ -2112,9 +2112,8 @@ class TestCustomWorkflows(AnantTestCase):
 		# the director uses ERPNext's own workflow button, not Anant's screens (which needs Task write)
 		from frappe.model.workflow import apply_workflow
 
-		from anant.services.team import share_write
-
 		from anant.services.activity import forget_notified
+		from anant.services.team import share_write
 
 		frappe.set_user("Administrator")
 		share_write(task.name, "anant.director@example.com")
@@ -2166,7 +2165,7 @@ class TestSafetyFollowUp(AnantTestCase):
 			frappe.set_user(u("sm"))
 			check = checks.add_planned(task.name, "Test height check")
 			self.assertEqual(frappe.db.get_value(check.doctype, check.name, "status"), "Open")
-			self.assertTrue(frappe.db.get_all("Anant Check Reading", filters={"parent": check.name}))
+			self.assertTrue(frappe.db.get_all("Anant Inspection Reading", filters={"parent": check.name}))
 		finally:
 			frappe.set_user("Administrator")
 			workflows.save_map(WF, workflows.suggested_rows(WF), None, activate=True)
@@ -2305,7 +2304,7 @@ class TestAuditFollowUp(AnantTestCase):
 		cls, text = stop_line("Failed")
 		self.assertIn("anant-cert-fail", cls)
 		self.assertNotIn("lifted", text)
-		for status in ("Passed", "Re-checked"):
+		for status in ("Passed", "Re-inspected"):
 			cls, text = stop_line(status)
 			self.assertNotIn("anant-cert-fail", cls)
 			self.assertIn("lifted", text)
@@ -2789,14 +2788,14 @@ class TestMeaningsOnWorkflow(AnantTestCase):
 		self.assertEqual(self._state(wf, "Cancelled").anant_meaning, "Cancelled")
 		self.assertEqual(self._state(wf, "Changes Needed").anant_meaning, "Changes needed")
 		self.assertIn(self._state(wf, "Submitted for Review").anant_meaning, ("Review", "Final decision"))
-		self.assertEqual(self._state(wf, "Checks Pending").anant_meaning, "Checks")
+		self.assertEqual(self._state(wf, "Inspection Pending").anant_meaning, "Inspections")
 
 	def test_map_rows_come_from_the_workflow(self):
 		if not workflows.meanings_supported():
 			self.skipTest("custom fields not installed")
 		wf = frappe.get_doc("Workflow", WF)
 		working = self._state(wf, "Working")
-		frappe.db.set_value("Workflow Document State", working.name, "anant_meaning", "Checks")
+		frappe.db.set_value("Workflow Document State", working.name, "anant_meaning", "Inspections")
 		frappe.clear_document_cache("Workflow", WF)
 		rows = {r["workflow_state"]: r for r in workflows.workflow_rows(WF)}
 		self.assertEqual(rows["Working"]["checks_must_pass"], 1)
@@ -2867,7 +2866,7 @@ class TestSetupScreen(AnantTestCase):
 	def test_states_follow_the_flow_with_their_meanings(self):
 		meta = {m["name"]: m for m in workflows.states_meta(None, WF)}
 		self.assertEqual(meta["To Do"]["flow_index"], 0)
-		self.assertLess(meta["Checks Pending"]["flow_index"], meta["Completed"]["flow_index"])
+		self.assertLess(meta["Inspection Pending"]["flow_index"], meta["Completed"]["flow_index"])
 		self.assertTrue(all(m["reachable"] for m in meta.values()))
 		self.assertEqual(meta["Completed"]["meaning"], "Done")
 		self.assertEqual(meta["Cancelled"]["meaning"], "Cancelled")
@@ -3145,3 +3144,61 @@ class TestPr2PermissionsAndTaskForm(AnantTestCase):
 		rows = {t.name: t for group in my_work()["by_state"].values() for t in group}
 		self.assertEqual([d["task"] for d in rows[first.name].needed_by], [second.name])
 		self.assertEqual([d["task"] for d in rows[second.name].blocked_by], [first.name])
+
+
+class TestPr3ListsReportsWording(AnantTestCase):
+	def test_inspection_names(self):
+		from anant.constants import CHECK_DOCTYPES, DUTY_MANAGE_QUALITY, DUTY_QUALITY
+
+		self.assertEqual(CHECK_DOCTYPES, {"Quality": "Anant Quality Inspection", "Safety": "Anant Safety Inspection"})
+		self.assertEqual((DUTY_QUALITY, DUTY_MANAGE_QUALITY), ("Carry out quality inspections", "Manage quality inspections"))
+		self.assertIn("Inspections", workflows.MEANINGS)
+		self.assertNotIn("Checks", workflows.MEANINGS)
+		for old in ("Anant Quality Check", "Anant Safety Check", "Anant Check Template"):
+			self.assertFalse(frappe.db.exists("DocType", old))
+		self.assertTrue(frappe.db.exists("Workflow", WF))
+		self.assertIn("Inspection Pending", [s.state for s in frappe.get_doc("Workflow", WF).states])
+
+	def test_task_lists_are_newest_first(self):
+		from anant.api.home import my_work
+
+		older = self.make_task()
+		newer = self.make_task()
+		frappe.db.set_value("Task", older.name, "creation", frappe.utils.add_days(frappe.utils.now_datetime(), -2))
+		frappe.set_user(u("owner"))
+		rows = [t.name for group in my_work()["by_state"].values() for t in group]
+		self.assertLess(rows.index(newer.name), rows.index(older.name))
+
+	def test_approvals_are_newest_first(self):
+		first = self.make_task(helpers=["helper"])
+		second = self.make_task(helpers=["helper"])
+		frappe.set_user(u("helper"))
+		a = requests.start_handover(first.name, "Leave this task", "Leaving", None, _exit_list())
+		b = requests.start_handover(second.name, "Leave this task", "Leaving", None, _exit_list())
+		frappe.db.set_value("Anant Handover", a.name, "creation", frappe.utils.add_days(frappe.utils.now_datetime(), -1))
+		frappe.set_user(u("pm"))
+		names = [r["name"] for r in requests.approvals_for()]
+		self.assertLess(names.index(b.name), names.index(a.name))
+
+	def test_report_rows_carry_what_the_cards_count(self):
+		from anant.api.home import reports
+
+		task = self.make_task()
+		frappe.db.set_value("Task", task.name, "exp_end_date", frappe.utils.add_days(frappe.utils.today(), -3))
+		frappe.set_user(u("pm"))
+		row = next(r for r in reports()["task_rows"] if r["name"] == task.name)
+		self.assertTrue(row["late"])
+		self.assertEqual(row["days_late"], 3)
+		self.assertFalse(row["done"])
+		self.assertIn("first_inspections", row)
+
+	def test_settings_and_help_pages_follow_duties(self):
+		from anant.install import sync_page_roles
+		from anant.services.duties import get_duty_roles
+
+		sync_page_roles()
+		roles = lambda page: set(frappe.get_all("Has Role", filters={"parenttype": "Page", "parent": page}, pluck="role"))  # noqa: E731
+		duty_roles = get_duty_roles()
+		self.assertEqual(roles("anant-settings"), {r for r in duty_roles["Manage Anant setup"] if frappe.db.exists("Role", r)})
+		self.assertIn("Anant Team Member", roles("anant-help"))
+		self.assertNotIn("Anant Team Member", roles("anant-settings"))

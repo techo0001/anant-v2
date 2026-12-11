@@ -24,7 +24,7 @@
    "fieldname": "check_point",
    "fieldtype": "Data",
    "in_list_view": 1,
-   "label": "Check point",
+   "label": "Inspection point",
    "read_only": 1
   },
   {
@@ -105,10 +105,10 @@
  "index_web_pages_for_search": 0,
  "istable": 1,
  "links": [],
- "modified": "2026-12-08 09:00:00.000000",
+ "modified": "2026-12-11 15:00:00.000000",
  "modified_by": "Administrator",
  "module": "Anant",
- "name": "Anant Check Reading",
+ "name": "Anant Inspection Reading",
  "owner": "Administrator",
  "row_format": "Dynamic",
  "sort_field": "modified",

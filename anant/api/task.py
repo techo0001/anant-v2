@@ -95,7 +95,7 @@ def panel(task: str):
 				"quality_action",
 			]
 			+ (["stop_work"] if kind == "Safety" else []),
-			order_by="creation asc",
+			order_by="creation desc",
 		):
 			c.kind = kind
 			c.doctype = doctype
@@ -200,7 +200,7 @@ def panel(task: str):
 			)
 		},
 		"templates": frappe.get_all(
-			"Anant Check Template",
+			"Anant Inspection Template",
 			filters={"enabled": 1, "check_type": ["in", [k for k, ok in manage.items() if ok] or [""]]},
 			fields=["name", "check_type"],
 			order_by="name asc",
@@ -324,7 +324,7 @@ def _check_doctype(kind_or_doctype: str) -> str:
 		return CHECK_DOCTYPES[kind_or_doctype]
 	if kind_or_doctype in CHECK_DOCTYPES.values():
 		return kind_or_doctype
-	frappe.throw(_("Unknown check type."))
+	frappe.throw(_("Unknown inspection type."))
 
 
 @frappe.whitelist(methods=["GET"])
@@ -332,7 +332,7 @@ def check_list(kind: str, everyone: int = 0):
 	from anant.services.duties import require_duty
 
 	if kind not in CHECK_DOCTYPES:
-		frappe.throw(_("Unknown check type."))
+		frappe.throw(_("Unknown inspection type."))
 	duty = DUTY_QUALITY if kind == "Quality" else DUTY_SAFETY
 	require_duty(duty, DUTY_DECIDE, MANAGE_CHECK_DUTY[kind])
 	manager = checks.can_manage(kind)
@@ -341,9 +341,9 @@ def check_list(kind: str, everyone: int = 0):
 	from anant.services import sla
 
 	sla.annotate(out["open"], "check", "opened_on")
-	out["templates"] = frappe.db.count("Anant Check Template", {"check_type": kind, "enabled": 1})
+	out["templates"] = frappe.db.count("Anant Inspection Template", {"check_type": kind, "enabled": 1})
 	out["can_manage"] = manager
-	out["can_edit_templates"] = bool(frappe.has_permission("Anant Check Template", "create"))
+	out["can_edit_templates"] = bool(frappe.has_permission("Anant Inspection Template", "create"))
 	return out
 
 
@@ -511,7 +511,7 @@ def fix_list(quality_action: str):
 			any(r.responsible == me for r in qa.resolutions)
 			or is_member(task, me)
 			or has_duty(DUTY_DECIDE)
-			or checks.can_manage(checks.kind_of(qa.get("anant_check_doctype") or "Anant Quality Check"))
+			or checks.can_manage(checks.kind_of(qa.get("anant_check_doctype") or "Anant Quality Inspection"))
 			or qa.has_permission("read")
 		)
 		if not allowed:
@@ -809,7 +809,7 @@ def check_templates():
 	if not kinds:
 		return []
 	return frappe.get_all(
-		"Anant Check Template",
+		"Anant Inspection Template",
 		filters={"enabled": 1, "check_type": ["in", kinds]},
 		fields=["name", "check_type"],
 		order_by="name asc",
@@ -831,8 +831,8 @@ def check_certificate(doctype: str, name: str):
 		# everyone else needs to be able to open the task itself (its users, people it is shared with)
 		task.check_permission("read")
 	require_access(task)
-	if check.status not in ("Passed", "Failed", "Re-checked", "Waived"):
-		frappe.throw(_("A certificate is made once the check is finished."))
+	if check.status not in ("Passed", "Failed", "Re-inspected", "Waived"):
+		frappe.throw(_("A certificate is made once the inspection is finished."))
 	fmt = "Anant Safety Certificate" if kind == "Safety" else "Anant Quality Certificate"
 	frappe.flags.ignore_print_permissions = True
 	try:
