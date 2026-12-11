@@ -55,7 +55,13 @@ workflow maps.
   steps whose conditions cannot run on the site, its map is marked "Needs review".
 - **Permissions are ERPNext permissions.** Role Permissions decide what each role may do, User
   Permissions on Company and Project decide which records people see. Task team members get the task
-  shared with them.
+  shared with them. Reviewers, inspectors and invitees outside the team get read access only while
+  they need it: it is taken back when the review ends, the inspection closes or the invitation is
+  declined (recorded in **Anant Task Share**). A share given by hand is never taken back.
+- **Separation of duties.** Nobody reviews, inspects or approves a task, or a request on it, while
+  they are on it or after they leave it, and nobody acts at two review levels of one round, whether
+  from Anant's screens or ERPNext's own workflow buttons.
+- **Deleting a task keeps its activity log**, with a last line saying who deleted it.
 - **Duties, not role names.** Code checks duties (for example "Decide on reviews and approve
   requests"). Anant Settings maps duties to roles, so your own roles (Site Head, Junior Engineer)
   work without code changes. Screens follow duties too. Saving a workflow map only proposes the

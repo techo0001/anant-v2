@@ -60,9 +60,11 @@ doc_events = {
 	},
 	"Anant Quality Inspection": {
 		"validate": "anant.services.checks.on_check_validate",
+		"on_update": "anant.services.checks.on_check_update",
 	},
 	"Anant Safety Inspection": {
 		"validate": "anant.services.checks.on_check_validate",
+		"on_update": "anant.services.checks.on_check_update",
 	},
 }
 
@@ -89,8 +91,8 @@ has_permission = {
 	)
 }
 
-# The activity log never blocks deleting a task (on_trash removes it).
-ignore_links_on_delete = ["Anant Activity"]
+# The activity log never blocks deleting a task, and outlives it (on_trash keeps it).
+ignore_links_on_delete = ["Anant Activity", "Anant Task Share"]
 
 # Performance points (EPS) will plug in later by reading the Anant Activity log.
 

@@ -34,19 +34,27 @@ def approvers_for(task, exclude=()) -> list[str]:
 	"""Who to ask for a decision on a request: the project managers who can see the task, and the
 	Administrator login, which holds every duty and sees every request on Approvals (it is left out
 	of deciders_for, which also picks people to give work to)."""
-	exclude = set(exclude or ())
+	from anant.services.team import involved_users
+
+	# nobody decides on a request on a task they are on, or were on (audit F-18)
+	exclude = set(exclude or ()) | set(involved_users(task))
 	out = deciders_for(task, exclude)
 	if "Administrator" not in exclude and "Administrator" not in out:
 		out.append("Administrator")
 	return out
 
 
-def not_on_own_task(task, action: str):
-	"""Separation of duties: nobody reviews, inspects or approves a task they are on."""
-	from anant.services.team import is_member
+def not_on_own_task(task, action: str, exc=frappe.ValidationError):
+	"""Separation of duties: nobody reviews, inspects or approves a task they are on, or were on."""
+	from anant.services.team import former_members, is_member
 
-	if frappe.session.user != "Administrator" and is_member(task, frappe.session.user):
-		frappe.throw(_("You are one of this task's users, so you cannot {0} it.").format(_(action)))
+	me = frappe.session.user
+	if me == "Administrator":
+		return
+	if is_member(task, me):
+		frappe.throw(_("You are one of this task's users, so you cannot {0} it.").format(_(action)), exc)
+	if me in former_members(task):
+		frappe.throw(_("You were one of this task's users, so you cannot {0} it.").format(_(action)), exc)
 
 
 def full_name(user: str | None) -> str:

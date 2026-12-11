@@ -242,7 +242,9 @@ def open_check(check, inspector: str | None = None):
 
 def inspector_candidates(check, task) -> list[str]:
 	duty = DUTY[kind_of(check.doctype)]
-	return people_with_duty_on(task, duty, exclude=team_users(task))
+	from anant.services.team import involved_users
+
+	return people_with_duty_on(task, duty, exclude=involved_users(task))
 
 
 def pick_inspector(check, task) -> str | None:
@@ -265,7 +267,7 @@ def pick_inspector(check, task) -> str | None:
 def assign(check, user: str):
 	from frappe.desk.form.assign_to import _add
 
-	share_read(check.task, user)
+	share_read(check.task, user, "Inspection", check)
 	if blind_audit_on(frappe.get_cached_doc("Task", check.task)):
 		# blind audit: a personal ToDo writes the inspector into the check's "Assigned To" (and its
 		# timeline), which the task's people can read. The inspector finds the check on the
@@ -313,6 +315,10 @@ def reassign(doctype: str, name: str, inspector: str, due_date: str | None = Non
 	check.save(ignore_permissions=True)
 	if old and old != inspector:
 		from frappe.desk.form.assign_to import remove
+
+		from anant.services.team import release
+
+		release(check.task, "Inspection", check, user=old)
 
 		try:
 			remove(check.doctype, check.name, old, ignore_permissions=True)
@@ -752,12 +758,18 @@ def blocking_checks(task_name: str) -> list[str]:
 def on_check_validate(doc, method=None):
 	"""doc_events validate for both check doctypes."""
 	if doc.inspector and doc.task:
+		from anant.services.team import former_members
+
 		team = frappe.get_all(
 			"Anant Task Member", filters={"parenttype": "Task", "parent": doc.task}, pluck="user"
 		)
 		if doc.inspector in team:
 			frappe.throw(
 				_("{0} is one of this task's users and cannot inspect it.").format(full_name(doc.inspector))
+			)
+		if doc.inspector in former_members(doc.task):
+			frappe.throw(
+				_("{0} was one of this task's users and cannot inspect it.").format(full_name(doc.inspector))
 			)
 	if doc.template:
 		tpl_kind = frappe.db.get_value("Anant Inspection Template", doc.template, "check_type")
@@ -768,6 +780,16 @@ def on_check_validate(doc, method=None):
 		doc.modified_by = "Administrator"
 		for row in doc.get("readings") or []:
 			row.modified_by = "Administrator"
+
+
+def on_check_update(doc, method=None):
+	"""doc_events on_update for both check doctypes: a closed inspection takes back the task share
+	it gave the inspector (audit F-07). A failed one keeps it: the inspector still follows it up
+	(re-inspection, corrective action, stop work) until a re-inspection closes it."""
+	if doc.task and doc.status in ("Passed", "Waived", "Cancelled", "Re-inspected"):
+		from anant.services.team import release
+
+		release(doc.task, "Inspection", doc)
 
 
 def inspector_list(
@@ -882,8 +904,12 @@ def _visible_rows(user: str, doctype: str, **kwargs) -> list:
 	extra = task_field not in fields
 	if extra:
 		fields.append(task_field)
-	rows = frappe.get_all(doctype, fields=fields, **kwargs)
-	if visible_companies(user) is not None or visible_projects(user) is not None:
+	limit = kwargs.pop("limit", None)
+	limited_user = visible_companies(user) is not None or visible_projects(user) is not None
+	# a limited user's rows are filtered first and cut after, so rows they may see are never
+	# pushed out by rows they may not (audit F-17)
+	rows = frappe.get_all(doctype, fields=fields, limit=0 if limited_user else limit, **kwargs)
+	if limited_user:
 		tasks = {r.get(task_field) for r in rows if r.get(task_field)}
 		where = {
 			t.name: (t.project, t.company)
@@ -894,6 +920,8 @@ def _visible_rows(user: str, doctype: str, **kwargs) -> list:
 		rows = [
 			r for r in rows if user_can_access_project(user, *where.get(r.get(task_field), (None, None)))
 		]
+		if limit:
+			rows = rows[:limit]
 	if extra:
 		for r in rows:
 			r.pop(task_field, None)
