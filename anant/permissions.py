@@ -30,8 +30,8 @@ SEE_ALL = (DUTY_DECIDE, DUTY_SETUP, DUTY_REPORTS)
 # For each doctype: the duties that see every record, and the fields that name the people a
 # record belongs to.
 RULES = {
-	"Anant Quality Check": ((DUTY_QUALITY, DUTY_MANAGE_QUALITY), ("inspector",)),
-	"Anant Safety Check": ((DUTY_SAFETY, DUTY_MANAGE_SAFETY), ("inspector", "stopped_by")),
+	"Anant Quality Inspection": ((DUTY_QUALITY, DUTY_MANAGE_QUALITY), ("inspector",)),
+	"Anant Safety Inspection": ((DUTY_SAFETY, DUTY_MANAGE_SAFETY), ("inspector", "stopped_by")),
 	"Anant Review Round": ((DUTY_REVIEW,), ("submitted_by", "reviewer", "decided_by")),
 	"Anant Deadline Extension": ((), ("requested_by",)),
 	"Anant Handover": ((), ("from_user", "to_user", "decided_by")),
@@ -89,11 +89,11 @@ def has_permission(doc, ptype=None, user=None, debug=False) -> bool:
 
 
 def quality_check_query(user=None):
-	return _query("Anant Quality Check", user)
+	return _query("Anant Quality Inspection", user)
 
 
 def safety_check_query(user=None):
-	return _query("Anant Safety Check", user)
+	return _query("Anant Safety Inspection", user)
 
 
 def review_round_query(user=None):

@@ -495,7 +495,7 @@ def queue(user: str | None = None) -> list[dict]:
 			"recommendation",
 			"reviewer_notes",
 		],
-		order_by="submitted_on asc",
+		order_by="submitted_on desc",
 		limit=500,
 	)
 	own_review = user == "Administrator" or has_duty(DUTY_REVIEW, user, own_only=True)

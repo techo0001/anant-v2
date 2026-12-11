@@ -94,7 +94,7 @@ anant.ui.register("anant-team-board", __("Team Board"), (page) => {
 		const $bar = $(`<div class="anant-bulk-bar" role="region" aria-label="${__("Bulk actions")}">
 			<span class="anant-bulk-count">${selected.size === 1 ? __("1 task selected") : __("{0} tasks selected", [selected.size])}</span>
 			<button class="btn btn-sm btn-default" data-bulk="owner">${__("Assign owner")}</button>
-			<button class="btn btn-sm btn-default" data-bulk="check">${__("Add check")}</button>
+			<button class="btn btn-sm btn-default" data-bulk="check">${__("Add inspection")}</button>
 			<button class="btn btn-sm btn-default" data-bulk="move">${__("Move to state")}</button>
 			<button class="btn btn-sm btn-link" data-bulk="clear">${__("Clear")}</button></div>`).appendTo(page.main);
 		$bar.on("click", "[data-bulk]", function () {
@@ -114,12 +114,12 @@ anant.ui.register("anant-team-board", __("Team Board"), (page) => {
 				);
 			if (kind === "check")
 				return anant.get("task.check_templates").then((templates) => {
-					if (!templates.length) return frappe.msgprint(__("There are no check templates you can add. Add one in Anant Setup."));
+					if (!templates.length) return frappe.msgprint(__("There are no inspection templates you can add. Add one in Anant Setup."));
 					frappe.prompt(
-						[{ fieldtype: "Select", fieldname: "template", label: __("Check"), reqd: 1,
+						[{ fieldtype: "Select", fieldname: "template", label: __("Inspection"), reqd: 1,
 							options: templates.map((t) => ({ value: t.name, label: `${__(t.check_type)}: ${t.name}` })) }],
 						(v) => anant.call("task.bulk_add_check", { tasks, template: v.template }).then(bulk_done),
-						__("Add a check to {0} tasks", [tasks.length]), __("Add")
+						__("Add an inspection to {0} tasks", [tasks.length]), __("Add")
 					);
 				});
 			if (kind === "move") {

@@ -71,7 +71,7 @@
    "default": "48",
    "fieldname": "check_sla_hours",
    "fieldtype": "Int",
-   "label": "Checks: hours before over service level"
+   "label": "Inspections: hours before over service level"
   },
   {
    "fieldname": "cb_sla",
@@ -103,7 +103,7 @@
    "default": "0",
    "fieldname": "hide_inspector_from_team",
    "fieldtype": "Check",
-   "label": "Hide who carries out a check from the task's users (blind audit)"
+   "label": "Hide who carries out an inspection from the task's users (blind audit)"
   },
   {
    "description": "The steps a request for more time goes through, in order. Leave empty for one step: the project manager.",
@@ -120,7 +120,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-09 12:00:00.000000",
+ "modified": "2026-12-11 15:00:00.000000",
  "modified_by": "Administrator",
  "module": "Anant",
  "name": "Anant Company Settings",

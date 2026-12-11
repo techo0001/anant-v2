@@ -6,7 +6,7 @@ from frappe import _
 from frappe.model.document import Document
 
 
-class AnantCheckTemplate(Document):
+class AnantInspectionTemplate(Document):
 	def validate(self):
 		for item in self.items:
 			if item.answer_type == "Safe or not safe" and self.check_type != "Safety":

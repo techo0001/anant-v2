@@ -6,11 +6,11 @@ code is gone, and writes the matching v2 records:
 
     v1                                  v2
     Task.custom_anant_task_users        Task.anant_team (task team)
-    Anant Safety Inspection Template    Anant Check Template (Safety)
-    Quality Inspection Template (used)  Anant Check Template (Quality)
+    Anant Safety Inspection Template    Anant Inspection Template (Safety)
+    Quality Inspection Template (used)  Anant Inspection Template (Quality)
     Anant Task Review Round             Anant Review Round
-    Anant Task Quality Inspection       Anant Quality Check
-    Anant Task Safety Inspection        Anant Safety Check (a current Safety Hold stops work)
+    Anant Task Quality Inspection       Anant Quality Inspection
+    Anant Task Safety Inspection        Anant Safety Inspection (a current Safety Hold stops work)
     Anant EPS Timeline Extension        Anant Deadline Extension
     Task Exit Request                   Anant Handover (Leave this task)
     Task Collaboration Request          Anant Collaboration Request
@@ -389,10 +389,10 @@ class Importer:
 
 	def save_template(self, sec, source, source_name, title, check_type, points, description, enabled):
 		name = title
-		existing = frappe.db.get_value("Anant Check Template", name, "check_type")
+		existing = frappe.db.get_value("Anant Inspection Template", name, "check_type")
 		if existing and existing != check_type:
 			name = f"{title} ({check_type})"
-			existing = frappe.db.get_value("Anant Check Template", name, "check_type")
+			existing = frappe.db.get_value("Anant Inspection Template", name, "check_type")
 		if existing:
 			sec["already"] += 1
 			if not self.dry_run:
@@ -401,7 +401,7 @@ class Importer:
 						"doctype": "Anant Import Record",
 						"source_doctype": source,
 						"source_name": source_name,
-						"target_doctype": "Anant Check Template",
+						"target_doctype": "Anant Inspection Template",
 						"target_name": name,
 					}
 				).insert(ignore_permissions=True)
@@ -411,7 +411,7 @@ class Importer:
 			self.note(sec, f"{check_type} template {title} has no check points")
 		doc = frappe.get_doc(
 			{
-				"doctype": "Anant Check Template",
+				"doctype": "Anant Inspection Template",
 				"template_name": name,
 				"check_type": check_type,
 				"enabled": enabled,
@@ -546,7 +546,7 @@ class Importer:
 		is_safety = kind == "safety"
 		sec = self.section(kind, "Safety checks" if is_safety else "Quality checks")
 		source = TABLES[kind]
-		doctype = "Anant Safety Check" if is_safety else "Anant Quality Check"
+		doctype = "Anant Safety Inspection" if is_safety else "Anant Quality Inspection"
 		statuses = SAFETY_STATUS if is_safety else QUALITY_STATUS
 		readings = self.children(f"{kind}_reading")
 		rows = self.rows(kind, "task asc, inspection_round asc, creation asc")
@@ -560,7 +560,7 @@ class Importer:
 				continue
 			status = statuses.get(row.inspection_status, "Open")
 			if status == "Failed" and row.name in superseded:
-				status = "Re-checked"
+				status = "Re-inspected"
 			if row.inspection_status == "Waived Off":
 				self.note(sec, f"{row.name} was waived off in v1, imported as cancelled")
 			doc = frappe.get_doc(
@@ -613,14 +613,14 @@ class Importer:
 				"custom_anant_qc_required",
 				"custom_anant_qc_template",
 				"Quality Inspection Template",
-				"Anant Quality Check",
+				"Anant Quality Inspection",
 			),
 			(
 				"safety",
 				"custom_anant_safety_required",
 				"custom_anant_safety_template",
 				TABLES["safety_template"],
-				"Anant Safety Check",
+				"Anant Safety Inspection",
 			),
 		):
 			if not (meta.has_field(req) and meta.has_field(tpl)):
@@ -892,8 +892,8 @@ def _reading(r, is_safety: bool) -> dict:
 def _activity_type(event: str) -> str:
 	e = (event or "").lower()
 	for words, kind in (
-		(("safety", "hold"), "Safety check"),
-		(("qc", "quality", "inspection"), "Quality check"),
+		(("safety", "hold"), "Safety inspection"),
+		(("qc", "quality", "inspection"), "Quality inspection"),
 		(("review", "amend", "dispatch", "approv"), "Review"),
 		(("extension", "timeline", "deadline"), "Deadline extension"),
 		(("handover", "hand over", "nominat"), "Hand over"),

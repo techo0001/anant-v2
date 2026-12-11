@@ -10,10 +10,10 @@ anant.ui.register("anant-my-work", __("My Work"), (page) => {
 				<p class="anant-sub">${__("Here is what needs you today.")}</p></div>
 				${anant.ui.delegation_banner(d.delegation)}
 				${anant.ui.cards([
-					{ label: __("Open tasks"), value: d.counts.open },
-					{ label: __("Late"), value: d.counts.overdue, tone: d.counts.overdue ? "late" : "" },
-					{ label: __("Due this week"), value: d.counts.due_this_week },
-					{ label: __("In review"), value: d.counts.in_review },
+					{ key: "active", label: __("Active tasks"), value: d.counts.open },
+					{ key: "late", label: __("Late"), value: d.counts.overdue, tone: d.counts.overdue ? "late" : "" },
+					{ key: "week", label: __("Due this week"), value: d.counts.due_this_week },
+					{ key: "review", label: __("In review"), value: d.counts.in_review },
 				])}
 				<div class="anant-grid-2">
 					<div class="anant-col-main">${anant.ui.section(__("My tasks"), '<div class="anant-stage-tabs"></div>')}</div>
@@ -24,10 +24,24 @@ anant.ui.register("anant-my-work", __("My Work"), (page) => {
 						${__("Coming later. This space is kept for points once the scoring design is ready.")}</div>
 					</div>
 				</div>`);
-			anant.ui.stage_tabs(page.$body.find(".anant-stage-tabs"), d.by_state || d.by_stage, (rows) =>
+			const tabs = anant.ui.stage_tabs(page.$body.find(".anant-stage-tabs"), d.by_state || d.by_stage, (rows) =>
 				anant.ui.task_rows(rows, { share: true, actions: true, states: d.by_state ? d.states : null }),
-				{ states: d.by_state ? d.states : null }
+				{ states: d.by_state ? d.states : null, all_active: true }
 			);
+			// each number card shows the tasks it counts, in the All active tab
+			const meta = (t) => (d.states || []).find((m) => m.name === (t.display_state || t.workflow_state));
+			const today = frappe.datetime.get_today();
+			const week = frappe.datetime.add_days(today, 7);
+			const CARD = {
+				active: [null, null],
+				late: [__("Late"), (t) => t.overdue],
+				week: [__("Due this week"), (t) => t.exp_end_date && t.exp_end_date >= today && t.exp_end_date <= week],
+				review: [__("In review"), (t) => { const m = meta(t); return !!(m && (m.open_review || m.checks_must_pass)); }],
+			};
+			anant.ui.bind_cards(page.$body.find(".anant-number-cards"), (key) => {
+				const [label, test] = CARD[key] || [null, null];
+				tabs.show(anant.ui.ALL_ACTIVE, label, test);
+			});
 			anant.ui.bind_task_actions(page.$body, () => render());
 			anant.ui.bind_delegation(page.$body, render);
 			page.$body.find("[data-answer]").on("click", function () {

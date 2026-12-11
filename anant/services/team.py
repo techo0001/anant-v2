@@ -161,7 +161,7 @@ def unshare(task_name: str, user: str):
 
 
 def _has_open_work(task_name: str, user: str) -> bool:
-	for doctype, field in (("Anant Quality Check", "inspector"), ("Anant Safety Check", "inspector")):
+	for doctype, field in (("Anant Quality Inspection", "inspector"), ("Anant Safety Inspection", "inspector")):
 		if frappe.db.exists(doctype, {"task": task_name, field: user, "status": ["in", ["Planned", "Open"]]}):
 			return True
 	return False

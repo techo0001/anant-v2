@@ -1,7 +1,7 @@
 app_name = "anant"
 app_title = "Anant"
 app_publisher = "Techo ERP"
-app_description = "Task teams, reviews, quality and safety checks, deadline extensions, hand overs and collaboration on top of ERPNext Projects"
+app_description = "Task teams, reviews, quality and safety inspections, deadline extensions, hand overs and collaboration on top of ERPNext Projects"
 app_email = "info@techo.net.in"
 app_license = "mit"
 
@@ -58,18 +58,18 @@ doc_events = {
 	"Workflow": {
 		"on_update": "anant.services.workflows.on_workflow_update",
 	},
-	"Anant Quality Check": {
+	"Anant Quality Inspection": {
 		"validate": "anant.services.checks.on_check_validate",
 	},
-	"Anant Safety Check": {
+	"Anant Safety Inspection": {
 		"validate": "anant.services.checks.on_check_validate",
 	},
 }
 
 # Row-level access to Anant's records in Desk and the REST API (see anant/permissions.py).
 permission_query_conditions = {
-	"Anant Quality Check": "anant.permissions.quality_check_query",
-	"Anant Safety Check": "anant.permissions.safety_check_query",
+	"Anant Quality Inspection": "anant.permissions.quality_check_query",
+	"Anant Safety Inspection": "anant.permissions.safety_check_query",
 	"Anant Review Round": "anant.permissions.review_round_query",
 	"Anant Deadline Extension": "anant.permissions.extension_query",
 	"Anant Handover": "anant.permissions.handover_query",
@@ -78,8 +78,8 @@ permission_query_conditions = {
 has_permission = {
 	doctype: "anant.permissions.has_permission"
 	for doctype in (
-		"Anant Quality Check",
-		"Anant Safety Check",
+		"Anant Quality Inspection",
+		"Anant Safety Inspection",
 		"Anant Review Round",
 		"Anant Deadline Extension",
 		"Anant Handover",
