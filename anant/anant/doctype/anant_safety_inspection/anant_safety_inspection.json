@@ -17,6 +17,12 @@
   "due_date",
   "recheck_of",
   "checked_on",
+  "stop_section",
+  "stop_work",
+  "stop_work_reason",
+  "cb_stop",
+  "stopped_by",
+  "stopped_on",
   "readings_section",
   "readings",
   "result_section",
@@ -34,12 +40,12 @@
  ],
  "fields": [
   {
-   "default": "QC-.YYYY.-.#####",
+   "default": "SC-.YYYY.-.#####",
    "fieldname": "naming_series",
    "fieldtype": "Select",
    "hidden": 1,
    "label": "Series",
-   "options": "QC-.YYYY.-.#####",
+   "options": "SC-.YYYY.-.#####",
    "reqd": 1,
    "set_only_once": 1
   },
@@ -81,8 +87,8 @@
    "fieldname": "template",
    "fieldtype": "Link",
    "label": "Template",
-   "link_filters": "[[\"Anant Check Template\", \"check_type\", \"=\", \"Quality\"]]",
-   "options": "Anant Check Template",
+   "link_filters": "[[\"Anant Inspection Template\", \"check_type\", \"=\", \"Safety\"]]",
+   "options": "Anant Inspection Template",
    "reqd": 1
   },
   {
@@ -96,7 +102,7 @@
    "in_list_view": 1,
    "in_standard_filter": 1,
    "label": "Status",
-   "options": "Planned\nOpen\nPassed\nFailed\nRe-checked\nCancelled\nPostponed\nWaived",
+   "options": "Planned\nOpen\nPassed\nFailed\nRe-inspected\nCancelled\nPostponed\nWaived",
    "read_only": 1
   },
   {
@@ -104,7 +110,7 @@
    "fieldtype": "Link",
    "in_list_view": 1,
    "in_standard_filter": 1,
-   "label": "Inspector",
+   "label": "Safety officer",
    "options": "User",
    "permlevel": 1
   },
@@ -117,26 +123,64 @@
   {
    "fieldname": "recheck_of",
    "fieldtype": "Link",
-   "label": "Re-check of",
-   "options": "Anant Quality Check",
+   "label": "Re-inspection of",
+   "options": "Anant Safety Inspection",
    "read_only": 1
   },
   {
    "fieldname": "checked_on",
    "fieldtype": "Datetime",
-   "label": "Checked on",
+   "label": "Inspected on",
+   "read_only": 1
+  },
+  {
+   "fieldname": "stop_section",
+   "fieldtype": "Section Break",
+   "label": "Stop work"
+  },
+  {
+   "fieldname": "stop_work",
+   "fieldtype": "Check",
+   "label": "Work stopped",
+   "read_only": 1
+  },
+  {
+   "depends_on": "stop_work",
+   "fieldname": "stop_work_reason",
+   "fieldtype": "Small Text",
+   "label": "Why work was stopped",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cb_stop",
+   "fieldtype": "Column Break"
+  },
+  {
+   "depends_on": "stop_work",
+   "fieldname": "stopped_by",
+   "fieldtype": "Link",
+   "label": "Stopped by",
+   "options": "User",
+   "read_only": 1,
+   "permlevel": 1
+  },
+  {
+   "depends_on": "stop_work",
+   "fieldname": "stopped_on",
+   "fieldtype": "Datetime",
+   "label": "Stopped on",
    "read_only": 1
   },
   {
    "fieldname": "readings_section",
    "fieldtype": "Section Break",
-   "label": "Readings"
+   "label": "Answers"
   },
   {
    "fieldname": "readings",
    "fieldtype": "Table",
    "label": "Readings",
-   "options": "Anant Check Reading"
+   "options": "Anant Inspection Reading"
   },
   {
    "fieldname": "result_section",
@@ -211,10 +255,10 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-10 10:00:00.000000",
+ "modified": "2026-12-11 15:00:00.000000",
  "modified_by": "Administrator",
  "module": "Anant",
- "name": "Anant Quality Check",
+ "name": "Anant Safety Inspection",
  "owner": "Administrator",
  "permissions": [
   {
@@ -253,7 +297,7 @@
    "print": 1,
    "read": 1,
    "report": 1,
-   "role": "Anant Quality Inspector"
+   "role": "Anant Safety Officer"
   },
   {
    "print": 1,
@@ -274,16 +318,7 @@
    "email": 1,
    "export": 1,
    "permlevel": 0,
-   "role": "Anant Quality Manager"
-  },
-  {
-   "read": 1,
-   "report": 1,
-   "print": 1,
-   "email": 1,
-   "export": 1,
-   "permlevel": 0,
-   "role": "Quality Manager"
+   "role": "Anant Safety Manager"
   },
   {
    "role": "System Manager",
@@ -303,17 +338,12 @@
    "permlevel": 1
   },
   {
-   "role": "Anant Quality Inspector",
+   "role": "Anant Safety Officer",
    "read": 1,
    "permlevel": 1
   },
   {
-   "role": "Anant Quality Manager",
-   "read": 1,
-   "permlevel": 1
-  },
-  {
-   "role": "Quality Manager",
+   "role": "Anant Safety Manager",
    "read": 1,
    "permlevel": 1
   }

@@ -52,17 +52,17 @@
   {
    "fieldname": "items_section",
    "fieldtype": "Section Break",
-   "label": "Check points"
+   "label": "Inspection points"
   },
   {
    "fieldname": "items",
    "fieldtype": "Table",
-   "label": "Check points",
-   "options": "Anant Check Template Item",
+   "label": "Inspection points",
+   "options": "Anant Inspection Template Item",
    "reqd": 1
   },
   {
-   "description": "When a task matches any row, Anant adds this check to it. The project manager can remove it.",
+   "description": "When a task matches any row, Anant adds this inspection to it. The project manager can remove it.",
    "fieldname": "rules_section",
    "fieldtype": "Section Break",
    "label": "Suggest this template for"
@@ -71,15 +71,15 @@
    "fieldname": "rules",
    "fieldtype": "Table",
    "label": "Rules",
-   "options": "Anant Check Template Rule"
+   "options": "Anant Inspection Template Rule"
   }
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-09 10:00:00.000000",
+ "modified": "2026-12-11 15:00:00.000000",
  "modified_by": "Administrator",
  "module": "Anant",
- "name": "Anant Check Template",
+ "name": "Anant Inspection Template",
  "owner": "Administrator",
  "permissions": [
   {

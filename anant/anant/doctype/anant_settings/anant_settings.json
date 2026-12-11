@@ -24,7 +24,9 @@
   "protected_task_fields",
   "duties_tab",
   "duties_help",
-  "duties"
+  "duties",
+  "companies_tab",
+  "company_settings_html"
  ],
  "fields": [
   {
@@ -72,13 +74,13 @@
   {
    "fieldname": "enable_quality_checks",
    "fieldtype": "Check",
-   "label": "Quality checks",
+   "label": "Quality inspections",
    "default": "1"
   },
   {
    "fieldname": "enable_safety_checks",
    "fieldtype": "Check",
-   "label": "Safety checks",
+   "label": "Safety inspections",
    "default": "1"
   },
   {
@@ -146,12 +148,22 @@
    "fieldtype": "Table",
    "label": "Duties",
    "options": "Anant Duty Role"
+  },
+  {
+   "fieldname": "companies_tab",
+   "fieldtype": "Tab Break",
+   "label": "Companies"
+  },
+  {
+   "fieldname": "company_settings_html",
+   "fieldtype": "HTML",
+   "label": "Company settings"
   }
  ],
  "index_web_pages_for_search": 0,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-10 17:30:00.000000",
+ "modified": "2026-12-11 15:05:00.000000",
  "modified_by": "Administrator",
  "module": "Anant",
  "name": "Anant Settings",

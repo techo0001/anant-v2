@@ -29,12 +29,12 @@ ERP_SAFETY_MGR = "Safety Manager"
 DUTY_SETUP = "Manage Anant setup"
 DUTY_DECIDE = "Decide on reviews and approve requests"
 DUTY_REVIEW = "Review submitted work"
-DUTY_QUALITY = "Carry out quality checks"
-DUTY_SAFETY = "Carry out safety checks"
+DUTY_QUALITY = "Carry out quality inspections"
+DUTY_SAFETY = "Carry out safety inspections"
 DUTY_WORK = "Work on tasks"
 DUTY_REPORTS = "View reports"
-DUTY_MANAGE_QUALITY = "Manage quality checks"
-DUTY_MANAGE_SAFETY = "Manage safety checks"
+DUTY_MANAGE_QUALITY = "Manage quality inspections"
+DUTY_MANAGE_SAFETY = "Manage safety inspections"
 DUTY_ASSIGN = "Assign task users"
 DUTY_HANDOVER = "Nominate hand over"
 DUTIES = (
@@ -118,14 +118,14 @@ STAGE_TASK_STATUS = {
 # Feature switches in Anant Settings, with the screen wording.
 FEATURES = {
 	"enable_reviews": "Reviews",
-	"enable_quality_checks": "Quality checks",
-	"enable_safety_checks": "Safety checks",
+	"enable_quality_checks": "Quality inspections",
+	"enable_safety_checks": "Safety inspections",
 	"enable_extensions": "Deadline extensions",
 	"enable_handover": "Hand over and leave a task",
 	"enable_collaboration": "Collaboration",
 }
 
-CHECK_DOCTYPES = {"Quality": "Anant Quality Check", "Safety": "Anant Safety Check"}
+CHECK_DOCTYPES = {"Quality": "Anant Quality Inspection", "Safety": "Anant Safety Inspection"}
 OPEN_CHECK_STATUSES = ("Planned", "Open", "Failed", "Postponed")
 
 # Desk pages and the duties that open them. Page roles are synced from this on install and
@@ -136,11 +136,13 @@ PAGE_DUTIES = {
 	"anant-team-board": (DUTY_DECIDE,),
 	"anant-approvals": (DUTY_DECIDE,),
 	"anant-review-queue": (DUTY_REVIEW, DUTY_DECIDE),
-	"anant-quality-checks": (DUTY_QUALITY, DUTY_MANAGE_QUALITY, DUTY_DECIDE),
-	"anant-safety-checks": (DUTY_SAFETY, DUTY_MANAGE_SAFETY, DUTY_DECIDE),
+	"anant-quality-inspections": (DUTY_QUALITY, DUTY_MANAGE_QUALITY, DUTY_DECIDE),
+	"anant-safety-inspections": (DUTY_SAFETY, DUTY_MANAGE_SAFETY, DUTY_DECIDE),
 	"anant-reports": (DUTY_REPORTS, DUTY_DECIDE, DUTY_MANAGE_QUALITY, DUTY_MANAGE_SAFETY),
 	"anant-setup": (DUTY_SETUP,),
 	"anant-setup-wizard": (DUTY_SETUP,),
+	"anant-settings": (DUTY_SETUP,),
+	"anant-help": DUTIES,
 }
 
 # Home screen for each duty, highest first.
@@ -148,10 +150,10 @@ HOME_BY_DUTY = (
 	(DUTY_SETUP, "anant-setup"),
 	(DUTY_DECIDE, "anant-team-board"),
 	(DUTY_REVIEW, "anant-review-queue"),
-	(DUTY_MANAGE_QUALITY, "anant-quality-checks"),
-	(DUTY_MANAGE_SAFETY, "anant-safety-checks"),
-	(DUTY_QUALITY, "anant-quality-checks"),
-	(DUTY_SAFETY, "anant-safety-checks"),
+	(DUTY_MANAGE_QUALITY, "anant-quality-inspections"),
+	(DUTY_MANAGE_SAFETY, "anant-safety-inspections"),
+	(DUTY_QUALITY, "anant-quality-inspections"),
+	(DUTY_SAFETY, "anant-safety-inspections"),
 	(DUTY_WORK, "anant-my-work"),
 	(DUTY_REPORTS, "anant-reports"),
 )

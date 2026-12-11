@@ -856,6 +856,7 @@ def pending_for(user: str | None = None) -> list[dict]:
 			),
 		)
 		out.append(r)
+	out.sort(key=lambda r: str(r.get("creation") or ""), reverse=True)  # newest first
 	return out
 
 
@@ -988,4 +989,4 @@ def approvals_for(user: str | None = None) -> list[dict]:
 	from anant.services import sla
 
 	sla.annotate(out, "approval", "creation")
-	return sorted(out, key=lambda r: str(r.get("creation")))
+	return sorted(out, key=lambda r: str(r.get("creation")), reverse=True)  # newest first

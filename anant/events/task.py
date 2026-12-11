@@ -241,7 +241,7 @@ def _gate(doc, before, old_stage, new_stage, wf_map):
 	if stopper and new_stage != STAGE_CANCELLED:
 		frappe.throw(
 			_(
-				"Work on this task is stopped by safety check {0}. A safety re-check has to pass first."
+				"Work on this task is stopped by safety inspection {0}. A safety re-inspection has to pass first."
 			).format(stopper),
 			title=_("Work stopped"),
 		)
@@ -249,8 +249,8 @@ def _gate(doc, before, old_stage, new_stage, wf_map):
 		blocking = checks.blocking_checks(doc.name)
 		if blocking:
 			frappe.throw(
-				_("These checks have to pass before the task is done: {0}").format(", ".join(blocking)),
-				title=_("Checks not passed"),
+				_("These inspections have to pass before the task is done: {0}").format(", ".join(blocking)),
+				title=_("Inspections not passed"),
 			)
 	old_row = workflows.state_row(before, wf_map)
 	reviews.validate_stage_move(doc, old_stage, new_stage, old_row)
@@ -442,7 +442,7 @@ def on_update(doc, method=None):
 def on_trash(doc, method=None):
 	"""Remove Anant's own log and unused planned checks so the task can be deleted."""
 	frappe.db.delete("Anant Activity", {"task": doc.name})
-	for doctype in ("Anant Quality Check", "Anant Safety Check"):
+	for doctype in ("Anant Quality Inspection", "Anant Safety Inspection"):
 		for name in frappe.get_all(
 			doctype, filters={"task": doc.name, "status": ["in", ["Planned", "Cancelled"]]}, pluck="name"
 		):

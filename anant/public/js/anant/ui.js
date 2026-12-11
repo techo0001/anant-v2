@@ -16,12 +16,12 @@ anant.DUTY = {
 	SETUP: "Manage Anant setup",
 	DECIDE: "Decide on reviews and approve requests",
 	REVIEW: "Review submitted work",
-	QUALITY: "Carry out quality checks",
-	SAFETY: "Carry out safety checks",
+	QUALITY: "Carry out quality inspections",
+	SAFETY: "Carry out safety inspections",
 	WORK: "Work on tasks",
 	REPORTS: "View reports",
-	MANAGE_QUALITY: "Manage quality checks",
-	MANAGE_SAFETY: "Manage safety checks",
+	MANAGE_QUALITY: "Manage quality inspections",
+	MANAGE_SAFETY: "Manage safety inspections",
 	ASSIGN: "Assign task users",
 	HANDOVER: "Nominate hand over",
 };
@@ -32,10 +32,12 @@ anant.SCREENS = [
 	{ route: "anant-team-board", label: __("Team Board"), icon: "layout-dashboard", duties: ["DECIDE"] },
 	{ route: "anant-approvals", label: __("Approvals"), icon: "inbox", duties: ["DECIDE"] },
 	{ route: "anant-review-queue", label: __("Review Queue"), icon: "clipboard-check", duties: ["REVIEW", "DECIDE"] },
-	{ route: "anant-quality-checks", label: __("Quality checks"), icon: "badge-check", duties: ["QUALITY", "MANAGE_QUALITY", "DECIDE"] },
-	{ route: "anant-safety-checks", label: __("Safety checks"), icon: "shield-check", duties: ["SAFETY", "MANAGE_SAFETY", "DECIDE"] },
+	{ route: "anant-quality-inspections", label: __("Quality inspections"), icon: "badge-check", duties: ["QUALITY", "MANAGE_QUALITY", "DECIDE"] },
+	{ route: "anant-safety-inspections", label: __("Safety inspections"), icon: "shield-check", duties: ["SAFETY", "MANAGE_SAFETY", "DECIDE"] },
 	{ route: "anant-reports", label: __("Reports"), icon: "chart-column", duties: ["REPORTS", "DECIDE", "MANAGE_QUALITY", "MANAGE_SAFETY"] },
 	{ route: "anant-setup", label: __("Anant Setup"), icon: "settings", duties: ["SETUP"] },
+	{ route: "anant-settings", label: __("Settings"), icon: "sliders-horizontal", duties: ["SETUP"] },
+	{ route: "anant-help", label: __("Help"), icon: "circle-question-mark", duties: Object.keys(anant.DUTY) },
 ];
 
 anant.boot = () => frappe.boot.anant || { duties: [], features: {} };
@@ -224,7 +226,7 @@ anant.ui.blocked_badge = (blocked) => {
 
 // Printable certificate for a finished check (standard Print Format, so Print and PDF work as usual).
 anant.ui.certificate_url = (c) => {
-	const dt = c.doctype || (c.kind === "Safety" ? "Anant Safety Check" : "Anant Quality Check");
+	const dt = c.doctype || (c.kind === "Safety" ? "Anant Safety Inspection" : "Anant Quality Inspection");
 	return `/api/method/anant.api.task.check_certificate?doctype=${encodeURIComponent(dt)}&name=${encodeURIComponent(c.name)}`;
 };
 
@@ -238,14 +240,31 @@ anant.ui.loading = (rows = 3) =>
 anant.ui.error = (text) => `<div class="anant-error" role="alert">${frappe.utils.icon("circle-alert", "md")}
 	<span>${anant.esc(text || __("Something went wrong. Try again."))}</span></div>`;
 
+// Number cards. A card with a `key` is a button (data-card="<key>"): the screen decides what
+// clicking it shows, usually the list below filtered to what the card counts.
 anant.ui.cards = (items) =>
 	`<div class="anant-number-cards">${items
 		.map(
-			(i) => `<div class="anant-number-card ${i.tone ? "tone-" + i.tone : ""}">
+			(i) => `<div class="anant-number-card ${i.tone ? "tone-" + i.tone : ""} ${i.key ? "is-clickable" : ""}"
+				${i.key ? `data-card="${anant.esc(i.key)}" role="button" tabindex="0" title="${anant.esc(__("Show these"))}"` : ""}>
 				<div class="anant-number">${frappe.utils.escape_html(String(i.value ?? 0))}</div>
 				<div class="anant-number-label">${anant.esc(i.label)}</div></div>`
 		)
 		.join("")}</div>`;
+
+// Clicks (and Enter or Space) on clickable number cards inside $root.
+anant.ui.bind_cards = ($root, on_card) => {
+	$root.off("click.anant-cards keydown.anant-cards");
+	$root.on("click.anant-cards", "[data-card]", function () {
+		on_card(String($(this).data("card")));
+	});
+	$root.on("keydown.anant-cards", "[data-card]", function (e) {
+		if (e.key === "Enter" || e.key === " ") {
+			e.preventDefault();
+			on_card(String($(this).data("card")));
+		}
+	});
+};
 
 // Only same-site paths and http(s) links become links; anything else (javascript:, data:) is dropped.
 anant.ui.safe_url = (url) => {
@@ -430,10 +449,11 @@ anant.ui.task_rows = (tasks, opts = {}) => {
 anant.ui.MEANING_GROUPS = [
 	{ key: "To do", meanings: ["To do"], css: "color-gray" },
 	{ key: "Working", meanings: ["Working"], css: "color-blue" },
-	{ key: "Review", meanings: ["Review", "Final decision", "Checks"], css: "color-purple" },
+	{ key: "Review", meanings: ["Review", "Final decision", "Inspections"], css: "color-purple" },
 	{ key: "Changes needed", meanings: ["Changes needed"], css: "color-orange" },
 ];
-anant.ui.task_groups = (by_state, states, mode) => {
+anant.ui.ALL_ACTIVE = "__all";
+anant.ui.task_groups = (by_state, states, mode, all_active = false) => {
 	const meta = (name) => anant.ui.state_meta(name, states);
 	const finished = (m) => m && (m.is_closed || m.is_cancelled);
 	const ordered = Object.keys(by_state).sort((a, b) => {
@@ -463,7 +483,12 @@ anant.ui.task_groups = (by_state, states, mode) => {
 		});
 	}
 	groups.push(done);
-	return groups.filter((g) => g.rows.length);
+	if (all_active) {
+		// every task not finished, so the list matches an "active tasks" count
+		const rows = groups.filter((g) => g !== done).flatMap((g) => g.rows);
+		groups.unshift({ key: anant.ui.ALL_ACTIVE, label: __("All active"), css: "color-blue", rows });
+	}
+	return groups.filter((g) => g.rows.length || g.key === anant.ui.ALL_ACTIVE);
 };
 
 // Stage tabs with counts, an optional search box above, and a list that scrolls inside the card.
@@ -480,15 +505,23 @@ anant.ui.stage_tabs = ($el, by_stage, render_list, opts = {}) => {
 	let groups = [];
 	let active = opts.active || null;
 	let query = "";
+	let filter = null; // {label, test}: set by a number card, shown as a chip above the list
 	const build = () => {
 		groups = opts.states
-			? anant.ui.task_groups(by_stage, opts.states, mode)
+			? anant.ui.task_groups(by_stage, opts.states, mode, !!opts.all_active)
 			: anant.STAGES.filter((s) => by_stage[s.key] !== undefined).map((s) => ({ key: s.key, label: __(s.key), css: s.css, rows: by_stage[s.key] || [] }));
 		if (!groups.some((g) => g.key === active)) active = groups.length ? groups[0].key : null;
 	};
 	const group = (key) => groups.find((g) => g.key === key);
-	const rows_for = (key) => ((group(key) || {}).rows || []).filter((r) => anant.ui.matches(r, query));
-	const draw_list = () => $el.find(".anant-tab-panel").html(anant.ui.scroll(render_list(active ? rows_for(active) : []), true));
+	const rows_for = (key) =>
+		((group(key) || {}).rows || []).filter((r) => anant.ui.matches(r, query) && (!filter || filter.test(r)));
+	const draw_list = () => {
+		const chip = filter
+			? `<div class="anant-filter-chip">${__("Showing: {0}", [anant.esc(filter.label)])}
+				<button class="btn btn-xs btn-link" data-clear-filter aria-label="${__("Show all")}">&times;</button></div>`
+			: "";
+		$el.find(".anant-tab-panel").html(chip + anant.ui.scroll(render_list(active ? rows_for(active) : []), true));
+	};
 	const draw_tabs = () =>
 		$el.find(".anant-tabs").html(groups
 			.map(
@@ -530,9 +563,24 @@ anant.ui.stage_tabs = ($el, by_stage, render_list, opts = {}) => {
 		draw_tabs();
 		draw_list();
 	}, 200));
+	$el.on("click.anant-stage-tabs", "[data-clear-filter]", () => {
+		filter = null;
+		draw_tabs();
+		draw_list();
+	});
 	build();
 	draw_tabs();
 	draw_list();
+	// for number cards: open a tab, optionally narrowed to the rows a card counts
+	return {
+		show(key, label = null, test = null) {
+			if (groups.some((g) => g.key === key)) active = key;
+			filter = test ? { label, test } : null;
+			draw_tabs();
+			draw_list();
+			$el[0].scrollIntoView({ behavior: "smooth", block: "start" });
+		},
+	};
 };
 
 // Shared screen loader: shows a skeleton, then the body or an error.

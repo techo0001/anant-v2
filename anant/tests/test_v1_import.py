@@ -257,7 +257,7 @@ class TestV1Import(AnantTestCase):
 		self.assertEqual(team[0].member_role, "Owner")
 		self.assertEqual(team[1].joined_via, "Collaboration")
 
-		self.assertEqual(frappe.db.get_value("Anant Check Template", tpl, "check_type"), "Safety")
+		self.assertEqual(frappe.db.get_value("Anant Inspection Template", tpl, "check_type"), "Safety")
 		rounds = frappe.get_all(
 			"Anant Review Round",
 			filters={"task": task.name},
@@ -270,12 +270,12 @@ class TestV1Import(AnantTestCase):
 		self.assertEqual(rounds[0].submission_notes, "photos")
 
 		checks = frappe.get_all(
-			"Anant Safety Check",
+			"Anant Safety Inspection",
 			filters={"task": task.name},
 			fields=["name", "status", "stop_work", "recheck_of"],
 			order_by="creation",
 		)
-		self.assertEqual([c.status for c in checks], ["Re-checked", "Failed"])
+		self.assertEqual([c.status for c in checks], ["Re-inspected", "Failed"])
 		self.assertEqual(checks[1].stop_work, 1)
 		self.assertEqual(checks[1].recheck_of, checks[0].name)
 		from anant.services.checks import stopping_check

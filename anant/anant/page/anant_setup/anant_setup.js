@@ -6,7 +6,7 @@ anant.ui.register("anant-setup", __("Anant Setup"), (page) => {
 		["workflows", __("Workflows")],
 		["duties", __("Duties and roles")],
 		["features", __("Features")],
-		["checks", __("Check templates")],
+		["checks", __("Inspection templates")],
 		["companies", __("Companies")],
 		["existing", __("Existing tasks")],
 		["data", __("Sample data")],
@@ -61,7 +61,7 @@ anant.ui.register("anant-setup", __("Anant Setup"), (page) => {
 			const levels = st.filter((x) => x.open_review).length;
 			if (levels) parts.push(levels === 1 ? __("1 review level") : __("{0} review levels", [levels]));
 			const checks = st.filter((x) => x.checks_must_pass).length;
-			if (checks) parts.push(checks === 1 ? __("checks at 1 state") : __("checks at {0} states", [checks]));
+			if (checks) parts.push(checks === 1 ? __("inspections at 1 state") : __("inspections at {0} states", [checks]));
 			const unset = w.loaded ? st.filter((x) => !x.meaning).length : 0;
 			if (unset) parts.push(`<span class="text-warning">${__("{0} not set up", [unset])}</span>`);
 			return parts.join(" · ");
@@ -253,7 +253,7 @@ anant.ui.register("anant-setup", __("Anant Setup"), (page) => {
 							<option value="">${__("All companies")}</option>
 							${companies.map((c) => `<option value="${anant.esc(c)}" ${c === company ? "selected" : ""}>${anant.esc(c)}</option>`).join("")}
 						</select></label>
-						<p class="text-muted small">${__("ERPNext runs one task workflow at a time. Company settings give that workflow different review steps and checks for one company; put company conditions on the workflow's steps for different paths.")}</p>`
+						<p class="text-muted small">${__("ERPNext runs one task workflow at a time. Company settings give that workflow different review steps and inspections for one company; put company conditions on the workflow's steps for different paths.")}</p>`
 					: "";
 				$host.html(anant.ui.section(__("Workflow: {0}", [wf]), `${picker}<div class="anant-map"></div>`,
 					`<div class="anant-item-actions"><button class="btn btn-xs btn-default" data-save="0">${__("Save")}</button>
@@ -307,24 +307,24 @@ anant.ui.register("anant-setup", __("Anant Setup"), (page) => {
 		const list = s.templates.filter((t) => !check_filter || t.check_type === check_filter);
 		const type_btn = (v, l) => `<button class="btn btn-xs ${check_filter === v ? "btn-primary" : "btn-default"}" data-type="${v}">${l}</button>`;
 		const rows = list.map((t) => `<div class="anant-item"><div class="anant-item-main">
-			<div class="anant-item-title"><a href="/app/anant-check-template/${encodeURIComponent(t.name)}">${anant.esc(t.name)}</a>
+			<div class="anant-item-title"><a href="/app/anant-inspection-template/${encodeURIComponent(t.name)}">${anant.esc(t.name)}</a>
 			<span class="indicator-pill ${t.check_type === "Safety" ? "orange" : "blue"}">${__(t.check_type)}</span>
 			${t.enabled ? "" : `<span class="indicator-pill gray">${__("Switched off")}</span>`}</div>
-			<div class="anant-item-meta">${__("{0} points to check", [t.points])} · ${t.rules ? __("{0} rules pick it for tasks", [t.rules]) : __("Picked by hand")}
+			<div class="anant-item-meta">${__("{0} points to inspect", [t.points])} · ${t.rules ? __("{0} rules pick it for tasks", [t.rules]) : __("Picked by hand")}
 			${t.description ? " · " + anant.esc(t.description) : ""}</div></div>
 			<div class="anant-item-actions"><button class="btn btn-xs btn-default" data-toggle="${anant.esc(t.name)}" data-on="${t.enabled ? 0 : 1}">${t.enabled ? __("Switch off") : __("Switch on")}</button>
-			<a class="btn btn-xs btn-default" href="/app/anant-check-template/${encodeURIComponent(t.name)}">${__("Edit")}</a></div></div>`).join("");
-		$p.html(anant.ui.section(__("Check templates"),
+			<a class="btn btn-xs btn-default" href="/app/anant-inspection-template/${encodeURIComponent(t.name)}">${__("Edit")}</a></div></div>`).join("");
+		$p.html(anant.ui.section(__("Inspection templates"),
 			`<p class="text-muted">${__("A template is the list of points an inspector goes through. Rules pick templates for tasks by task type, project type or project.")}</p>
 			<div class="anant-item-actions" style="margin-bottom: var(--margin-sm)">${type_btn("", __("All"))}${type_btn("Quality", __("Quality"))}${type_btn("Safety", __("Safety"))}</div>
-			${rows || anant.ui.empty(__("No check templates yet."))}`,
+			${rows || anant.ui.empty(__("No inspection templates yet."))}`,
 			`<div class="anant-item-actions"><button class="btn btn-xs btn-default" data-sample>${__("Load samples")}</button>
 			<button class="btn btn-xs btn-primary" data-new>${__("New template")}</button></div>`));
 		$p.find("[data-type]").on("click", function () {
 			check_filter = $(this).data("type") || "";
 			checks($p, s);
 		});
-		$p.find("[data-new]").on("click", () => frappe.new_doc("Anant Check Template", check_filter ? { check_type: check_filter } : {}));
+		$p.find("[data-new]").on("click", () => frappe.new_doc("Anant Inspection Template", check_filter ? { check_type: check_filter } : {}));
 		$p.find("[data-toggle]").on("click", function () {
 			anant.call("setup.set_template_enabled", { name: $(this).data("toggle"), enabled: $(this).data("on") }, this).then(render);
 		});
@@ -337,7 +337,7 @@ anant.ui.register("anant-setup", __("Anant Setup"), (page) => {
 		const on = new Set(s.company_settings.filter((c) => c.enabled).map((c) => c.company));
 		$p.html(anant.ui.section(__("Companies that use Anant"), s.companies.map((c) => `<div class="anant-item">
 			<label class="anant-item-main"><input type="checkbox" data-c="${anant.esc(c.name)}" ${on.has(c.name) ? "checked" : ""}> ${anant.esc(c.name)}</label>
-			<div class="anant-item-actions"><a class="btn btn-xs btn-default" href="/app/anant-company-settings/${encodeURIComponent(c.name)}">${__("Approval steps")}</a></div></div>`).join("")
+			<div class="anant-item-actions"><a class="btn btn-xs btn-default" href="/app/anant-company-settings/${encodeURIComponent(c.name)}">${__("Settings")}</a></div></div>`).join("")
 			|| anant.ui.empty(__("Create a company in ERPNext first.")),
 			`<button class="btn btn-xs btn-primary" data-save>${__("Save")}</button>`));
 		$p.find("[data-save]").on("click", function () {

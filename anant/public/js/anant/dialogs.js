@@ -175,7 +175,7 @@ anant.dialogs.run_step = (task, step) => {
 
 anant.dialogs.postpone_check = (doctype, name) =>
 	anant.dialogs._run(
-		__("Postpone check"),
+		__("Postpone inspection"),
 		[
 			{ fieldtype: "Date", fieldname: "until", label: __("New date"), reqd: 1 },
 			{ fieldtype: "Small Text", fieldname: "reason", label: __("Why is it postponed?"), reqd: 1 },
@@ -183,17 +183,17 @@ anant.dialogs.postpone_check = (doctype, name) =>
 		__("Postpone"),
 		"task.postpone_check",
 		(v) => ({ doctype, name, ...v }),
-		{ done: __("Check postponed"), intro: __("The check still has to be done before the task is done.") }
+		{ done: __("Inspection postponed"), intro: __("The inspection still has to be done before the task is done.") }
 	);
 
 anant.dialogs.waive_check = (doctype, name) =>
 	anant.dialogs._run(
-		__("Waive check"),
-		[{ fieldtype: "Small Text", fieldname: "reason", label: __("Why is this check not needed?"), reqd: 1 }],
+		__("Waive inspection"),
+		[{ fieldtype: "Small Text", fieldname: "reason", label: __("Why is this inspection not needed?"), reqd: 1 }],
 		__("Waive"),
 		"task.waive_check",
 		(v) => ({ doctype, name, ...v }),
-		{ done: __("Check waived"), intro: __("A waived check no longer stops the task from being done. The reason is kept in the task's activity.") }
+		{ done: __("Inspection waived"), intro: __("A waived inspection no longer stops the task from being done. The reason is kept in the task's activity.") }
 	);
 
 // Out of office: name someone to review, approve and decide in your place.
@@ -531,7 +531,7 @@ anant.dialogs.stop_work = (name) =>
 		"task.stop_work",
 		(v) => ({ name, reason: v.reason }),
 		{ done: __("Work stopped"),
-			intro: __("The task cannot move on until a safety re-check passes. The team and the manager are told.") }
+			intro: __("The task cannot move on until a safety re-inspection passes. The team and the manager are told.") }
 	);
 
 // Record a quality or safety check: one row per check point.
@@ -539,7 +539,7 @@ anant.dialogs.record_check = (doctype, name) =>
 	anant.get("task.check_detail", { doctype, name }).then(
 		(check) =>
 			new Promise((resolve) => {
-				const safety = doctype === "Anant Safety Check";
+				const safety = doctype === "Anant Safety Inspection";
 				const d = new frappe.ui.Dialog({
 					title: anant.esc(`${check.template} · ${check.task_subject || check.task}`),
 					size: "large",
@@ -582,7 +582,7 @@ anant.dialogs.record_check = (doctype, name) =>
 					)
 					.join("");
 				d.fields_dict.rows.$wrapper.html(`<div class="anant-table-wrap"><table class="table table-sm anant-check-table">
-					<thead><tr><th>${__("Check point")}</th><th>${safety ? __("Answer") : __("Reading")}</th>
+					<thead><tr><th>${__("Inspection point")}</th><th>${safety ? __("Answer") : __("Reading")}</th>
 					${safety ? `<th>${__("How serious")}</th>` : ""}<th>${__("Remarks")}</th><th>${__("Photo")}</th><th>${__("Result")}</th></tr></thead>
 					<tbody>${rows}</tbody></table></div>`);
 				const $rows = d.fields_dict.rows.$wrapper;
@@ -637,11 +637,11 @@ anant.dialogs.record_check = (doctype, name) =>
 						.call("task.save_check", { doctype, name, readings: collect(), notes: d.get_value("notes"), finish }, $b)
 						.then((r) => {
 							d.hide();
-							frappe.show_alert({ message: finish ? __("Check {0}", [__(r.status)]) : __("Saved"),
+							frappe.show_alert({ message: finish ? __("Inspection {0}", [__(r.status)]) : __("Saved"),
 								indicator: r.status === "Failed" ? "red" : "green" });
 							resolve(r);
 						});
-				d.set_primary_action(__("Finish check"), () => send(1, d.get_primary_btn()));
+				d.set_primary_action(__("Finish inspection"), () => send(1, d.get_primary_btn()));
 				d.set_secondary_action_label(__("Save for later"));
 				d.set_secondary_action(() => send(0, d.get_secondary_btn()));
 				d.show();
