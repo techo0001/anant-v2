@@ -95,7 +95,8 @@ jobs:
           bench --site test.local install-app anant
           bench --site test.local set-config allow_tests true
           # ERPNext's own test bootstrap: companies and master data the tests need
-          bench --site test.local execute erpnext.tests.utils.BootStrapTestData
+          printf 'from erpnext.tests.utils import BootStrapTestData\nBootStrapTestData()\nfrappe.db.commit()\nprint("bootstrap done")\n\n' | bench --site test.local console | tee /tmp/bootstrap.log
+          grep -q "bootstrap done" /tmp/bootstrap.log
 
       - name: Run the tests
         run: |
