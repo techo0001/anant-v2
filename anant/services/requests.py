@@ -298,7 +298,8 @@ def start_handover(
 
 def _attach_files(ho, files: list | None):
 	"""Files the nominator uploaded for this hand over (private, not attached to anything yet)
-	become the hand over's documents and images."""
+	become the hand over's attachments, its documents and images."""
+	ho.flags.anant_files = []
 	for url in files or []:
 		url = url.get("file_url") if isinstance(url, dict) else url
 		name = frappe.db.get_value(
@@ -308,16 +309,26 @@ def _attach_files(ho, files: list | None):
 			frappe.throw(_("The file {0} was not found. Upload it again.").format(url or ""))
 		if name.attached_to_name:
 			frappe.throw(_("{0} is already attached to another record. Upload it again.").format(name.file_name))
-		ho.append("files", {"file": url, "file_name": name.file_name})
+		ho.flags.anant_files.append(url)
 
 
 def _link_files(ho):
-	for row in ho.files:
+	for url in ho.flags.get("anant_files") or []:
 		frappe.db.set_value(
 			"File",
-			{"file_url": row.file, "owner": ho.owner, "attached_to_name": ["is", "not set"]},
-			{"attached_to_doctype": "Anant Handover", "attached_to_name": ho.name, "attached_to_field": "files"},
+			{"file_url": url, "owner": ho.owner, "attached_to_name": ["is", "not set"]},
+			{"attached_to_doctype": "Anant Handover", "attached_to_name": ho.name},
 		)
+
+
+def handover_files(name: str) -> list:
+	"""A hand over's documents and images: the files attached to it."""
+	return frappe.get_all(
+		"File",
+		filters={"attached_to_doctype": "Anant Handover", "attached_to_name": name, "is_folder": 0},
+		fields=["file_url as file", "file_name"],
+		order_by="creation asc",
+	)
 
 
 @clears_acting_for
@@ -843,12 +854,7 @@ def pending_for(user: str | None = None) -> list[dict]:
 			title=_("Take over {0}").format(r.task_subject),
 			from_name=full_name(r.from_user),
 			nominated_by=full_name(r.decided_by) if r.decided_by else None,
-			files=frappe.get_all(
-				"Anant Handover File",
-				filters={"parenttype": "Anant Handover", "parent": r.name},
-				fields=["file", "file_name"],
-				order_by="idx asc",
-			),
+			files=handover_files(r.name),
 		)
 		out.append(r)
 	out.sort(key=lambda r: str(r.get("creation") or ""), reverse=True)  # newest first

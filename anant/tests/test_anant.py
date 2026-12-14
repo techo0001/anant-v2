@@ -1849,7 +1849,7 @@ class TestAssignAndHandoverDuties(AnantTestCase):
 		frappe.set_user("Administrator")
 		self.assertEqual(len(task.anant_team), 2)
 
-	def test_handover_needs_duty_and_carries_instructions_and_files(self):
+	def test_handover_needs_permission_and_carries_instructions_and_files(self):
 		from anant.services import requests
 
 		task = self.make_task()
@@ -1865,7 +1865,7 @@ class TestAssignAndHandoverDuties(AnantTestCase):
 		)
 		frappe.set_user("Administrator")
 		self.assertEqual(ho.instructions, "Panel B is half wired. Talk to the site head.")
-		self.assertEqual([r.file for r in ho.files], [f.file_url])
+		self.assertEqual([r.file for r in requests.handover_files(ho.name)], [f.file_url])
 		self.assertEqual(frappe.db.get_value("File", f.name, "attached_to_name"), ho.name)
 		frappe.set_user(u("helper"))
 		row = next(r for r in requests.pending_for() if r.name == ho.name)

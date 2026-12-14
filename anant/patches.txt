@@ -23,3 +23,4 @@ anant.patches.v2_0.duties_to_permissions
 anant.patches.v2_0.templates_to_quality_inspection
 anant.patches.v2_0.service_levels_to_sla
 anant.patches.v2_0.extension_approvals_to_workflow
+anant.patches.v2_0.handover_files_as_attachments
