@@ -242,7 +242,148 @@ WORKFLOW_FIELDS = [
 	},
 ]
 
+# Inspection templates are standard Quality Inspection Templates: Anant adds which kind of
+# inspection a template is for, its rules and, on each point, the kind of answer it takes.
+_ANANT_TEMPLATE = "eval:doc.anant_inspection_type"
+_ANANT_PARENT = "eval:parent.anant_inspection_type"
+_ANANT_READING = "eval:(doc.parenttype || '').indexOf('Anant ') === 0"
+TEMPLATE_FIELDS = [
+	{
+		"fieldname": "anant_section",
+		"label": "Anant",
+		"fieldtype": "Section Break",
+		"insert_after": "item_quality_inspection_parameter",
+		"collapsible": 1,
+		"collapsible_depends_on": _ANANT_TEMPLATE,
+	},
+	{
+		"fieldname": "anant_inspection_type",
+		"label": "Anant inspection",
+		"fieldtype": "Select",
+		"options": "\nQuality\nSafety",
+		"insert_after": "anant_section",
+		"description": "Use this template for Anant's quality or safety inspections on tasks.",
+		"in_standard_filter": 1,
+	},
+	{
+		"fieldname": "anant_disabled",
+		"label": "Not used for new inspections",
+		"fieldtype": "Check",
+		"insert_after": "anant_inspection_type",
+		"depends_on": _ANANT_TEMPLATE,
+	},
+	{
+		"fieldname": "anant_description",
+		"label": "Description",
+		"fieldtype": "Small Text",
+		"insert_after": "anant_disabled",
+		"depends_on": _ANANT_TEMPLATE,
+	},
+	{
+		"fieldname": "anant_rules",
+		"label": "Plan on tasks of",
+		"fieldtype": "Table",
+		"options": "Anant Inspection Template Rule",
+		"insert_after": "anant_description",
+		"depends_on": _ANANT_TEMPLATE,
+		"description": "Tasks of these task types, project types or projects get this inspection planned when they are made.",
+	},
+]
+TEMPLATE_POINT_FIELDS = [
+	{
+		"fieldname": "anant_answer_type",
+		"label": "Answer (Anant)",
+		"fieldtype": "Select",
+		"options": "Reading\nYes or no\nSafe or not safe",
+		"default": "Reading",
+		"insert_after": "specification",
+		"in_list_view": 1,
+		"depends_on": _ANANT_PARENT,
+	},
+	{
+		"fieldname": "anant_unit",
+		"label": "Unit (Anant)",
+		"fieldtype": "Data",
+		"insert_after": "max_value",
+		"depends_on": _ANANT_PARENT,
+	},
+	{
+		"fieldname": "anant_required",
+		"label": "Must pass (Anant)",
+		"fieldtype": "Check",
+		"default": "1",
+		"insert_after": "anant_unit",
+		"depends_on": _ANANT_PARENT,
+	},
+]
+READING_FIELDS = [
+	{
+		"fieldname": "anant_answer_type",
+		"label": "Answer",
+		"fieldtype": "Select",
+		"options": "Reading\nYes or no\nSafe or not safe",
+		"insert_after": "specification",
+		"read_only": 1,
+		"depends_on": _ANANT_READING,
+	},
+	{
+		"fieldname": "anant_unit",
+		"label": "Unit",
+		"fieldtype": "Data",
+		"insert_after": "max_value",
+		"read_only": 1,
+		"depends_on": _ANANT_READING,
+	},
+	{
+		"fieldname": "anant_required",
+		"label": "Must pass",
+		"fieldtype": "Check",
+		"insert_after": "anant_unit",
+		"read_only": 1,
+		"depends_on": _ANANT_READING,
+	},
+	{
+		"fieldname": "anant_section",
+		"label": "Inspector's notes",
+		"fieldtype": "Section Break",
+		"insert_after": "reading_10",
+		"depends_on": _ANANT_READING,
+	},
+	{
+		"fieldname": "anant_not_applicable",
+		"label": "Not applicable",
+		"fieldtype": "Check",
+		"insert_after": "anant_section",
+		"depends_on": _ANANT_READING,
+	},
+	{
+		"fieldname": "anant_severity",
+		"label": "How serious",
+		"fieldtype": "Select",
+		"options": "\nLow\nMedium\nHigh\nCritical",
+		"insert_after": "anant_not_applicable",
+		"depends_on": _ANANT_READING,
+	},
+	{
+		"fieldname": "anant_photo",
+		"label": "Photo",
+		"fieldtype": "Attach Image",
+		"insert_after": "anant_severity",
+		"depends_on": _ANANT_READING,
+	},
+	{
+		"fieldname": "anant_remarks",
+		"label": "Remarks",
+		"fieldtype": "Small Text",
+		"insert_after": "anant_photo",
+		"depends_on": _ANANT_READING,
+	},
+]
+
 CUSTOM_FIELDS = {
+	"Quality Inspection Template": TEMPLATE_FIELDS,
+	"Item Quality Inspection Parameter": TEMPLATE_POINT_FIELDS,
+	"Quality Inspection Reading": READING_FIELDS,
 	"Task": TASK_FIELDS,
 	"Quality Action": QUALITY_ACTION_FIELDS,
 	"Project": PROJECT_FIELDS,
@@ -256,7 +397,13 @@ QUALITY_ACTION_ROLES = (ROLE_QUALITY, ROLE_SAFETY, ROLE_QUALITY_MGR, ROLE_SAFETY
 
 # "Safety Manager" is not an ERPNext role, so it cannot be in the doctype files. When a site has
 # it, it gets the same rights as Anant Safety Manager through Custom DocPerm rows.
-SITE_ROLE_PERMS = {ERP_SAFETY_MGR: ("Anant Safety Inspection", "Anant Inspection Template")}
+SITE_ROLE_PERMS = {ERP_SAFETY_MGR: ("Anant Safety Inspection",)}
+
+# Roles that build inspection templates (Quality Inspection Template and its parameters), and
+# roles that read them while inspecting. Custom DocPerm rows, added when missing.
+TEMPLATE_DOCTYPES = ("Quality Inspection Template", "Quality Inspection Parameter")
+TEMPLATE_EDIT_ROLES = (ROLE_ADMIN, ROLE_PM, ROLE_QUALITY_MGR, ROLE_SAFETY_MGR, ERP_SAFETY_MGR)
+TEMPLATE_READ_ROLES = (ROLE_QUALITY, ROLE_SAFETY, ROLE_VIEWER)
 FULL_PTYPES = ("read", "write", "create", "report", "print")
 READ_PTYPES = ("read", "report", "print")
 
@@ -364,6 +511,7 @@ def setup():
 	ensure_role_profiles()
 	setup_settings()
 	setup_quality_action_permissions()
+	setup_template_permissions()
 	setup_site_role_permissions()
 	lock_service_doctypes()
 	setup_project_access()
@@ -633,6 +781,17 @@ def setup_default_access():
 	setup_project_access()
 
 
+def setup_template_permissions():
+	for doctype in TEMPLATE_DOCTYPES:
+		for roles, ptypes in ((TEMPLATE_EDIT_ROLES, FULL_PTYPES), (TEMPLATE_READ_ROLES, READ_PTYPES)):
+			for role in roles:
+				if not frappe.db.exists("Role", role):
+					continue
+				if frappe.db.exists("Custom DocPerm", {"parent": doctype, "role": role, "permlevel": 0}):
+					continue
+				_add_perm(doctype, role, ptypes)
+
+
 def setup_quality_action_permissions():
 	for role in QUALITY_ACTION_ROLES:
 		if not frappe.db.exists("Role", role):
@@ -826,7 +985,7 @@ def before_uninstall():
 	# row for Anant's own roles there
 	for doctype, role in _added_perms():
 		frappe.db.delete("Custom DocPerm", {"parent": doctype, "role": role, "permlevel": 0})
-	for doctype in ("Quality Action", "Project"):
+	for doctype in ("Quality Action", "Project", *TEMPLATE_DOCTYPES):
 		frappe.db.delete("Custom DocPerm", {"parent": doctype, "role": ["in", list(ANANT_ROLES)]})
 	frappe.db.set_default(ADDED_PERMS_KEY, None)
 	restore_standard_perms()

@@ -510,11 +510,11 @@ def reports(project: str | None = None, from_date: str | None = None, to_date: s
 		if not parents:
 			continue
 		for r in frappe.get_all(
-			"Anant Inspection Reading",
-			filters={"parenttype": doctype, "parent": ["in", parents], "result": "Fail"},
-			fields=["check_point"],
+			"Quality Inspection Reading",
+			filters={"parenttype": doctype, "parent": ["in", parents], "status": "Rejected"},
+			fields=["specification"],
 		):
-			failing_points[r.check_point] = failing_points.get(r.check_point, 0) + 1
+			failing_points[r.specification] = failing_points.get(r.specification, 0) + 1
 	by_project = {}
 	for t in tasks:
 		p = by_project.setdefault(

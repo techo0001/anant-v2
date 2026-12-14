@@ -58,6 +58,10 @@ doc_events = {
 	"Workflow": {
 		"on_update": "anant.services.workflows.on_workflow_update",
 	},
+	# Anant's inspection templates are standard Quality Inspection Templates
+	"Quality Inspection Template": {
+		"validate": "anant.services.templates.validate_template",
+	},
 	# a role given an Anant permission in Role Permission Manager gets the Project access it needs
 	"Custom DocPerm": {
 		"after_insert": "anant.services.access.on_permission_change",
@@ -108,4 +112,4 @@ scheduler_events = {
 }
 
 # Used by the check certificates: the inspector's name, or "Assigned inspector" under blind audit.
-jinja = {"methods": ["anant.services.checks.anant_inspector_name"]}
+jinja = {"methods": ["anant.services.checks.anant_inspector_name", "anant.services.templates.anant_reading"]}

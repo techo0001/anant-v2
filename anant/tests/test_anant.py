@@ -117,24 +117,23 @@ class AnantTestCase(IntegrationTestCase):
 		_map, problems = workflows.save_map(WF, rows, None, activate=True)
 		assert not problems, problems
 		frappe.clear_cache()
+		from anant.services import templates
+
 		for tpl in ("Test panel check", "Test height check"):
-			if not frappe.db.exists("Anant Inspection Template", tpl):
+			if not frappe.db.exists("Quality Inspection Template", tpl):
 				safety = "height" in tpl
-				frappe.get_doc(
-					{
-						"doctype": "Anant Inspection Template",
-						"template_name": tpl,
-						"check_type": "Safety" if safety else "Quality",
-						"items": [
-							{
-								"check_point": "Harness worn" if safety else "Earth continuity",
-								"answer_type": "Safe or not safe" if safety else "Reading",
-								"max_value": 0 if safety else 1,
-								"required": 1,
-							},
-						],
-					}
-				).insert()
+				templates.make_template(
+					tpl,
+					"Safety" if safety else "Quality",
+					[
+						{
+							"check_point": "Harness worn" if safety else "Earth continuity",
+							"answer_type": "Safe or not safe" if safety else "Reading",
+							"max_value": 0 if safety else 1,
+							"required": 1,
+						},
+					],
+				)
 
 	def tearDown(self):
 		frappe.set_user("Administrator")
@@ -833,7 +832,7 @@ class TestAssuranceManagers(AnantTestCase):
 		self.assertTrue(has_access(CAN_MANAGE_QUALITY, u("qm")))
 		self.assertFalse(has_access(CAN_MANAGE_SAFETY, u("qm")))
 		self.assertTrue(has_access(CAN_MANAGE_SAFETY, u("sm")))
-		for doctype in ("Anant Inspection Template", "Quality Action"):
+		for doctype in ("Quality Inspection Template", "Quality Action"):
 			self.assertTrue(frappe.has_permission(doctype, "write", user=u("qm")), doctype)
 		# checks themselves change only through Anant's screens, never by hand
 		self.assertTrue(frappe.has_permission("Anant Quality Inspection", "read", user=u("qm")))
@@ -899,14 +898,28 @@ class TestAssuranceManagers(AnantTestCase):
 		self.assertRaises(frappe.PermissionError, checks.open_planned, check.doctype, check.name)
 
 
+def _reading_row(reading, low=0, high=0, answer="Reading", expected=None):
+	"""A standard Quality Inspection Reading row for a point, answered with `reading`."""
+	from anant.services import templates
+
+	point = {"check_point": "Test point", "answer_type": answer, "expected_value": expected, "min_value": low, "max_value": high}
+	return frappe._dict(templates.point_row(point), reading_value=reading)
+
+
+def _judge(row):
+	"""Pass, Fail, Not applicable or None, as the screens show it."""
+	from anant.services import templates
+
+	checks.evaluate(row)
+	return templates.result_label(row) or None
+
+
 class TestEvaluate(AnantTestCase):
 	def row(self, reading, low=0, high=0, answer="Reading", expected=None):
-		return frappe._dict(
-			reading=reading, min_value=low, max_value=high, answer_type=answer, expected_value=expected
-		)
+		return _reading_row(reading, low, high, answer, expected)
 
 	def test_readings(self):
-		ev = checks.evaluate
+		ev = _judge
 		self.assertIsNone(ev(self.row("")))
 		self.assertEqual(ev(self.row("N/A", 0, 1)), "Not applicable")
 		self.assertEqual(ev(self.row("broken", 0, 1)), "Fail")
@@ -1925,11 +1938,23 @@ class TestAuditStateMachine(AnantTestCase):
 		self.assertRaises(frappe.PermissionError, checks.add_planned, task.name, "Test height check")
 
 	def test_reading_with_unit_and_text(self):
-		row = frappe._dict(reading="", min_value=0, max_value=1, answer_type="Reading", expected_value=None)
-		row.reading = "0.4mm"
-		self.assertEqual(checks.evaluate(row), "Pass")
-		row.reading = "1.2 mm (top)"
-		self.assertEqual(checks.evaluate(row), "Fail")
+		row = _reading_row("0.4mm", 0, 1)
+		self.assertEqual(_judge(row), "Pass")
+		row.reading_value = "1.2 mm (top)"
+		self.assertEqual(_judge(row), "Fail")
+
+	def test_templates_are_standard_quality_inspection_templates(self):
+		from anant.services import templates
+
+		tpl = frappe.get_doc("Quality Inspection Template", "Test panel check")
+		self.assertEqual(tpl.anant_inspection_type, "Quality")
+		point = tpl.item_quality_inspection_parameter[0]
+		self.assertEqual((point.specification, point.numeric, point.min_value, point.max_value), ("Earth continuity", 1, 0, 1))
+		self.assertTrue(frappe.db.exists("Quality Inspection Parameter", "Earth continuity"))
+		# a one-sided limit becomes the standard acceptance formula
+		row = templates.point_row({"check_point": "Insulation", "answer_type": "Reading", "min_value": 1})
+		self.assertEqual((row["formula_based_criteria"], row["acceptance_formula"]), (1, "reading_1 >= 1.0"))
+		self.assertEqual(templates.expected_text(frappe._dict(row, anant_unit="megohm")), "At least 1 megohm")
 
 	def test_delegate_approval_moves_the_task(self):
 		frappe.set_user(u("pm"))
@@ -2219,7 +2244,7 @@ class TestSafetyFollowUp(AnantTestCase):
 			frappe.set_user(u("sm"))
 			check = checks.add_planned(task.name, "Test height check")
 			self.assertEqual(frappe.db.get_value(check.doctype, check.name, "status"), "Open")
-			self.assertTrue(frappe.db.get_all("Anant Inspection Reading", filters={"parent": check.name}))
+			self.assertTrue(frappe.db.get_all("Quality Inspection Reading", filters={"parent": check.name}))
 		finally:
 			frappe.set_user("Administrator")
 			workflows.save_map(WF, workflows.suggested_rows(WF), None, activate=True)

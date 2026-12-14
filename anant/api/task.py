@@ -23,7 +23,7 @@ from anant.constants import (
 	RESULT_CHECK_STATUSES,
 	STAGE_CANCELLED,
 )
-from anant.services import checks, requests, reviews, workflows
+from anant.services import checks, requests, reviews, templates, workflows
 from anant.services.access import (
 	access_list,
 	clear_action_flags,
@@ -201,12 +201,10 @@ def panel(task: str):
 		"open_requests": open_requests,
 		"access": access_list(),
 		"features": {k: bool(settings.get(k)) for k in FEATURES},
-		"templates": frappe.get_all(
-			"Anant Inspection Template",
-			filters={"enabled": 1, "check_type": ["in", [k for k, ok in manage.items() if ok] or [""]]},
-			fields=["name", "check_type"],
-			order_by="name asc",
-		),
+		"templates": [
+			{"name": t.name, "check_type": t.check_type}
+			for t in templates.templates([k for k, ok in manage.items() if ok])
+		],
 		"exit_checklist": [
 			line.strip() for line in (settings.exit_checklist or "").splitlines() if line.strip()
 		],
@@ -349,9 +347,9 @@ def check_list(kind: str):
 	from anant.services import sla
 
 	sla.annotate(out["open"], "check", "opened_on")
-	out["templates"] = frappe.db.count("Anant Inspection Template", {"check_type": kind, "enabled": 1})
+	out["templates"] = len(templates.templates([kind]))
 	out["can_manage"] = manager
-	out["can_edit_templates"] = bool(frappe.has_permission("Anant Inspection Template", "create"))
+	out["can_edit_templates"] = bool(frappe.has_permission(templates.TEMPLATE, "create"))
 	return out
 
 
@@ -377,10 +375,10 @@ def check_detail(doctype: str, name: str):
 		frappe.throw(_("Not permitted"), frappe.PermissionError)
 	task = frappe.get_doc("Task", doc.task)
 	require_access(task)
-	out = doc.as_dict()
+	out = _check_view(doc)
 	out.inspector_name = full_name(doc.inspector)
 	if doc.recheck_of:
-		out.previous = frappe.get_doc(doctype, doc.recheck_of).as_dict()
+		out.previous = _check_view(frappe.get_doc(doctype, doc.recheck_of))
 	if checks.hide_inspector(task):
 		out.inspector_name = _("Assigned inspector")
 		# who saved the check is its inspector too, so the record's own user fields go as well
@@ -389,9 +387,13 @@ def check_detail(doctype: str, name: str):
 				continue
 			for field in ("inspector", "stopped_by", "owner", "modified_by"):
 				d.pop(field, None)
-			for row in d.get("readings") or []:
-				row.pop("owner", None)
-				row.pop("modified_by", None)
+	return out
+
+
+def _check_view(doc):
+	"""An inspection for the screens, its readings in the words the screens use."""
+	out = doc.as_dict()
+	out.readings = [templates.point_view(r) for r in doc.readings]
 	return out
 
 
@@ -401,7 +403,7 @@ def save_check(
 ):
 	doctype = _check_doctype(doctype)
 	readings = frappe.parse_json(readings) if isinstance(readings, str) else readings
-	return checks.save_readings(doctype, name, readings or [], notes, finish=bool(int(finish))).as_dict()
+	return _check_view(checks.save_readings(doctype, name, readings or [], notes, finish=bool(int(finish))))
 
 
 @frappe.whitelist(methods=["POST"])
@@ -823,12 +825,7 @@ def check_templates():
 	]
 	if not kinds:
 		return []
-	return frappe.get_all(
-		"Anant Inspection Template",
-		filters={"enabled": 1, "check_type": ["in", kinds]},
-		fields=["name", "check_type"],
-		order_by="name asc",
-	)
+	return [frappe._dict(name=t.name, check_type=t.check_type) for t in templates.templates(kinds)]
 
 
 @frappe.whitelist(methods=["GET"])

@@ -91,22 +91,24 @@ def bring_in_tasks():
 
 
 def _templates():
-	rows = frappe.get_all(
-		"Anant Inspection Template",
-		fields=["name", "check_type", "enabled", "description", "modified"],
-		order_by="check_type asc, name asc",
-	)
+	from anant.services import templates
+
+	rows = templates.templates(enabled_only=False)
+	for r in rows:
+		r.enabled = 0 if r.anant_disabled else 1
+
 	def counts(child):
 		return dict(
 			frappe.get_all(
 				child,
-				filters={"parenttype": "Anant Inspection Template"},
+				filters={"parenttype": templates.TEMPLATE, "parent": ["in", [r.name for r in rows] or [""]]},
 				fields=["parent", {"COUNT": "*", "as": "n"}],
 				group_by="parent",
 				as_list=True,
 			)
 		)
-	points, rules = counts("Anant Inspection Template Item"), counts("Anant Inspection Template Rule")
+
+	points, rules = counts("Item Quality Inspection Parameter"), counts("Anant Inspection Template Rule")
 	for r in rows:
 		r.points, r.rules = points.get(r.name, 0), rules.get(r.name, 0)
 	return rows
@@ -114,9 +116,11 @@ def _templates():
 
 @frappe.whitelist(methods=["POST"])
 def set_template_enabled(name: str, enabled: int):
-	"""Switch a check template on or off from Anant Setup."""
+	"""Switch an inspection template on or off from Anant Setup."""
 	_guard()
-	frappe.db.set_value("Anant Inspection Template", name, "enabled", 1 if cint(enabled) else 0)
+	from anant.services import templates
+
+	frappe.db.set_value(templates.TEMPLATE, name, "anant_disabled", 0 if cint(enabled) else 1)
 	return _templates()
 
 
@@ -541,14 +545,12 @@ SAMPLE_TEMPLATES = [
 def load_sample_templates():
 	_guard()
 	made = []
+	from anant.services import templates
+
 	for spec in SAMPLE_TEMPLATES:
-		if frappe.db.exists("Anant Inspection Template", spec["template_name"]):
+		if frappe.db.exists(templates.TEMPLATE, spec["template_name"]):
 			continue
-		doc = frappe.get_doc({"doctype": "Anant Inspection Template", **spec})
-		for item in doc.items:
-			if item.required is None:
-				item.required = 1
-		doc.insert(ignore_permissions=True)
+		doc = templates.make_template(spec["template_name"], spec["check_type"], spec["items"], spec["description"])
 		made.append(doc.name)
 	return made
 

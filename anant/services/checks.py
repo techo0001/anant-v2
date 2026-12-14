@@ -12,7 +12,6 @@ How a check reaches an inspector (decided 8 Dec 2026):
    re-check passes. A task cannot reach Done while a check is planned, open or failed.
 """
 
-import re
 
 import frappe
 from frappe import _
@@ -29,7 +28,7 @@ from anant.constants import (
 	OPEN_CHECK_STATUSES,
 	RESULT_CHECK_STATUSES,
 )
-from anant.services import activity
+from anant.services import activity, templates
 from anant.services.access import (
 	clears_acting_for,
 	has_access,
@@ -108,18 +107,13 @@ def suggested_templates(task) -> list[str]:
 		matched.update(
 			frappe.get_all(
 				"Anant Inspection Template Rule",
-				filters={"parenttype": "Anant Inspection Template", "applies_to": applies_to, "value": value},
+				filters={"parenttype": templates.TEMPLATE, "applies_to": applies_to, "value": value},
 				pluck="parent",
 			)
 		)
 	if not matched:
 		return []
-	return frappe.get_all(
-		"Anant Inspection Template",
-		filters={"name": ["in", list(matched)], "enabled": 1, "check_type": ["in", kinds]},
-		pluck="name",
-		order_by="check_type asc, name asc",
-	)
+	return [t.name for t in templates.templates(kinds, names=matched)]
 
 
 def plan_from_rules(task):
@@ -131,10 +125,12 @@ def plan_from_rules(task):
 
 
 def plan_check(task, template: str, quiet: bool = False):
-	tpl = frappe.get_cached_doc("Anant Inspection Template", template)
-	if not feature_on(FEATURE[tpl.check_type]):
-		frappe.throw(_("{0} inspections are switched off.").format(_(tpl.check_type)))
-	doctype = CHECK_DOCTYPES[tpl.check_type]
+	kind = templates.kind_of_template(template)
+	if not kind:
+		frappe.throw(_("{0} is not an Anant inspection template.").format(template))
+	if not feature_on(FEATURE[kind]):
+		frappe.throw(_("{0} inspections are switched off.").format(_(kind)))
+	doctype = CHECK_DOCTYPES[kind]
 	if frappe.db.exists(
 		doctype, {"task": task.name, "template": template, "status": ["in", ["Planned", "Open"]]}
 	):
@@ -149,7 +145,7 @@ def plan_check(task, template: str, quiet: bool = False):
 @clears_acting_for
 def add_planned(task_name: str, template: str):
 	"""Project manager (or the quality / safety manager) adds a check to a task."""
-	kind = frappe.db.get_value("Anant Inspection Template", template, "check_type")
+	kind = templates.kind_of_template(template)
 	if not kind:
 		frappe.throw(_("Inspection template {0} was not found.").format(template))
 	from anant.services.settings import require_check_feature
@@ -207,21 +203,11 @@ def on_enter_checks_state(task):
 
 
 def copy_points(check):
-	tpl = frappe.get_doc("Anant Inspection Template", check.template)
+	"""The template's check points become the inspection's readings (standard Quality Inspection
+	Reading rows, with the template's acceptance criteria)."""
 	check.set("readings", [])
-	for item in tpl.items:
-		check.append(
-			"readings",
-			{
-				"check_point": item.check_point,
-				"answer_type": item.answer_type,
-				"expected_value": item.expected_value,
-				"min_value": item.min_value,
-				"max_value": item.max_value,
-				"unit": item.unit,
-				"required": item.required,
-			},
-		)
+	for row in templates.reading_rows(check.template):
+		check.append("readings", row)
 
 
 def open_check(check, inspector: str | None = None):
@@ -341,50 +327,8 @@ def reassign(doctype: str, name: str, inspector: str, due_date: str | None = Non
 
 
 def evaluate(row) -> str | None:
-	"""Result for one reading. None means no answer yet."""
-	value = (row.reading or "").strip()
-	if not value:
-		return None
-	low = value.lower()
-	if low in ("n/a", "na", "not applicable"):
-		return "Not applicable"
-	if row.answer_type == "Safe or not safe":
-		return "Pass" if low == "safe" else "Fail"
-	if row.answer_type == "Yes or no":
-		expected = (row.expected_value or "Yes").strip().lower()
-		return "Pass" if low == expected else "Fail"
-	# Reading
-	low_bound, high_bound = reading_bounds(row)
-	if low_bound is not None or high_bound is not None:
-		match = re.match(r"^\s*([+-]?\d[\d,]*(?:\.\d+)?|[+-]?\.\d+)", value)
-		if not match:
-			return "Fail"
-		number = float(match.group(1).replace(",", ""))  # "0.4mm", "0.4 mm" and "1,200" all read
-		if low_bound is not None and number < low_bound:
-			return "Fail"
-		if high_bound is not None and number > high_bound:
-			return "Fail"
-		return "Pass"
-	if row.expected_value:
-		return "Pass" if low == row.expected_value.strip().lower() else "Fail"
-	return "Pass"
-
-
-def reading_bounds(row) -> tuple[float | None, float | None]:
-	"""(min, max) for a Reading point, None where there is no bound.
-
-	ERPNext stores an empty Float as 0, so 0 only counts as a bound when it makes a range with the
-	other value: min 0 with max 5 is [0, 5]; min -10 with max 0 is [-10, 0]; both 0 is "no range".
-	"""
-	low = row.min_value
-	high = row.max_value
-	low = None if low is None else float(low)
-	high = None if high is None else float(high)
-	if not low and not high:
-		return None, None
-	if low is not None and high is not None and high < low:
-		high = None  # e.g. min 5 with max left empty (stored as 0)
-	return low, high
+	"""Judge one reading (see templates.evaluate)."""
+	return templates.evaluate(row)
 
 
 def can_record(check, user: str | None = None) -> bool:
@@ -435,12 +379,12 @@ def save_readings(
 		data = by_idx.get(row.idx)
 		if not data:
 			continue
-		for field in ("reading", "remarks", "photo", "severity"):
-			if field in data:
-				if field == "photo" and data.get("photo") and data.get("photo") != row.photo:
+		for key, field in templates.ANSWER_FIELDS.items():
+			if key in data:
+				if key == "photo" and data.get("photo") and data.get("photo") != row.anant_photo:
 					_attach_photo(check, data.get("photo"))
-				row.set(field, data.get(field))
-		row.result = evaluate(row)
+				row.set(field, data.get(key))
+		evaluate(row)
 	if notes is not None:
 		check.notes = notes
 	if finish:
@@ -451,10 +395,10 @@ def save_readings(
 
 
 def _finish(check, task):
-	missing = [r.check_point for r in check.readings if r.required and not r.result]
+	missing = [r.specification for r in check.readings if r.anant_required and not templates.answered(r)]
 	if missing:
 		frappe.throw(_("Answer every inspection point that must pass: {0}").format(", ".join(missing)))
-	failed = [r for r in check.readings if r.result == "Fail" and r.required]
+	failed = [r for r in check.readings if r.status == "Rejected" and r.anant_required]
 	check.status = "Failed" if failed else "Passed"
 	check.checked_on = now_datetime()
 	check.save(ignore_permissions=True)
@@ -514,7 +458,7 @@ def create_recheck(doctype: str, name: str):
 
 @clears_acting_for
 def raise_corrective_action(doctype: str, name: str):
-	"""One ERPNext Quality Action per failed check, one resolution row per failed point."""
+	"""One Quality Action per failed check, one resolution row per failed point."""
 	kind = kind_of(doctype)
 	require_any_access(INSPECT[kind], CAN_DECIDE, MANAGE_CHECK[kind])
 	check, task = _load(doctype, name, lock=True, needs=(INSPECT[kind], CAN_DECIDE, MANAGE_CHECK[kind]))
@@ -531,13 +475,13 @@ def raise_corrective_action(doctype: str, name: str):
 	qa.anant_check_doctype = doctype
 	qa.anant_check = name
 	for row in check.readings:
-		if row.result == "Fail":
+		if row.status == "Rejected":
 			qa.append(
 				"resolutions",
 				{
-					"problem": (f"[{_(row.severity)}] " if row.get("severity") else "")
-					+ f"{row.check_point}: {row.reading or ''}"
-					+ (f" ({row.remarks})" if row.remarks else ""),
+					"problem": (f"[{_(row.anant_severity)}] " if row.get("anant_severity") else "")
+					+ f"{row.specification}: {row.reading_value or ''}"
+					+ (f" ({row.anant_remarks})" if row.get("anant_remarks") else ""),
 					"status": "Open",
 					"responsible": responsible,
 				},
@@ -783,7 +727,7 @@ def on_check_validate(doc, method=None):
 				_("{0} was one of this task's users and cannot inspect it.").format(full_name(doc.inspector))
 			)
 	if doc.template:
-		tpl_kind = frappe.db.get_value("Anant Inspection Template", doc.template, "check_type")
+		tpl_kind = templates.kind_of_template(doc.template)
 		if tpl_kind != kind_of(doc.doctype):
 			frappe.throw(_("Template {0} is a {1} template.").format(doc.template, _(tpl_kind)))
 	if doc.task and not doc.is_new() and blind_audit_on(frappe.get_cached_doc("Task", doc.task)):

@@ -20,3 +20,4 @@ anant.patches.v2_0.inspection_values
 anant.patches.v2_0.no_duties_for_everyone
 anant.patches.v2_0.remember_copied_perms
 anant.patches.v2_0.duties_to_permissions
+anant.patches.v2_0.templates_to_quality_inspection

@@ -61,7 +61,7 @@ anant.checks.screen = (page, kind) => {
 				const $b = $(this);
 				const name = $b.data("name");
 				const act = $b.data("act");
-				if (act === "new-template") return frappe.new_doc("Anant Inspection Template", { check_type: kind });
+				if (act === "new-template") return frappe.new_doc("Quality Inspection Template", { anant_inspection_type: kind });
 				if (act === "samples")
 					return anant.call("setup.load_sample_templates", {}, $b).then((made) => {
 						frappe.show_alert({ message: __("{0} sample templates added.", [made.length]), indicator: "green" });

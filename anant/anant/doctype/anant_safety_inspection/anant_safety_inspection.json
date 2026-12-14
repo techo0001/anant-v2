@@ -87,8 +87,8 @@
    "fieldname": "template",
    "fieldtype": "Link",
    "label": "Template",
-   "link_filters": "[[\"Anant Inspection Template\", \"check_type\", \"=\", \"Safety\"]]",
-   "options": "Anant Inspection Template",
+   "link_filters": "[[\"Quality Inspection Template\", \"anant_inspection_type\", \"=\", \"Safety\"]]",
+   "options": "Quality Inspection Template",
    "reqd": 1
   },
   {
@@ -180,7 +180,7 @@
    "fieldname": "readings",
    "fieldtype": "Table",
    "label": "Readings",
-   "options": "Anant Inspection Reading"
+   "options": "Quality Inspection Reading"
   },
   {
    "fieldname": "result_section",
@@ -255,7 +255,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-14 19:00:00.000000",
+ "modified": "2026-12-14 20:00:00.000000",
  "modified_by": "Administrator",
  "module": "Anant",
  "name": "Anant Safety Inspection",
