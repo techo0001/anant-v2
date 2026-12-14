@@ -487,6 +487,7 @@ def after_install():
 	setup()
 	setup_default_access()
 	setup_service_levels()
+	setup_extension_workflow()
 	_bring_in_tasks()
 
 
@@ -766,6 +767,13 @@ def setup_settings():
 	settings.save()
 
 
+def setup_extension_workflow():
+	"""On a new site only: the ready-made approval workflow for requests for more time."""
+	from anant.services import extension_flow
+
+	extension_flow.setup_workflow()
+
+
 def setup_service_levels():
 	"""On a new site only: a Service Level Agreement for each kind of waiting record, the
 	Notifications that tell managers when one runs late, and the task reminders (switched off)."""
@@ -829,6 +837,35 @@ def setup_project_access():
 		if frappe.db.exists("Custom DocPerm", {"parent": "Project", "role": role, "permlevel": 0}):
 			continue
 		_add_perm("Project", role, ("select", "read"))
+	setup_request_read_access()
+
+
+def setup_request_read_access():
+	"""A request for more time moves through a standard Workflow, which checks that the person
+	taking a step can read the request. Roles that decide, work on tasks or take a step in that
+	workflow get read on it (rows are still limited to their own tasks unless they decide; see
+	permissions.py)."""
+	from anant.constants import CAN_DECIDE, CAN_WORK
+	from anant.services import extension_flow
+	from anant.services.access import access_roles, clear_cache, role_may_have_access
+
+	clear_cache()
+	held = access_roles()
+	wf = extension_flow.workflow()
+	in_workflow = {t.allowed for t in wf.transitions} if wf else set()
+	for role in sorted(held.get(CAN_DECIDE, set()) | held.get(CAN_WORK, set()) | in_workflow):
+		if not role_may_have_access(role):
+			continue
+		meta = frappe.get_meta("Anant Deadline Extension")
+		if any(p.role == role and not p.permlevel and p.read for p in meta.permissions):
+			continue
+		if frappe.db.exists("Custom DocPerm", {"parent": "Anant Deadline Extension", "role": role, "permlevel": 0}):
+			frappe.db.set_value(
+				"Custom DocPerm", {"parent": "Anant Deadline Extension", "role": role, "permlevel": 0}, "read", 1
+			)
+			frappe.clear_cache(doctype="Anant Deadline Extension")
+			continue
+		_add_perm("Anant Deadline Extension", role, ("read",))
 
 
 def setup_workflow_templates():

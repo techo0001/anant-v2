@@ -680,25 +680,8 @@ class Importer:
 				self.note(sec, f"{row.name}: {row.approval_status or 'no status'} in v1, not imported")
 				continue
 			status = EXTENSION_STATUS[row.approval_status]
-			steps = [
-				{
-					"step_no": cint(d.step_no) or idx,
-					"label": d.approver_role or "Approver",
-					"approver_type": "Role" if d.approver_role else "Project manager",
-					"approver_role": d.approver_role,
-					"decision": d.decision,
-					"decided_by": self.user(d.decided_by),
-					"decided_on": d.decided_on,
-					"notes": _text(d.decision_note),
-				}
-				for idx, d in enumerate(decisions.get(row.name, []), 1)
-			]
-			current_step = len(steps) or 1
+			decided = [d for d in decisions.get(row.name, []) if d.decision]
 			if status == "Waiting for approval":
-				current_step = len(steps) + 1
-				steps.append(
-					{"step_no": current_step, "label": "Project manager", "approver_type": "Project manager"}
-				)
 				sec["open"] += 1
 			reason = " - ".join(x for x in (row.get("reason_category"), _text(row.get("description"))) if x)
 			doc = frappe.get_doc(
@@ -706,15 +689,16 @@ class Importer:
 					"doctype": "Anant Deadline Extension",
 					**self.base(row),
 					"status": status,
+					"workflow_state": status,
 					"requested_by": self.user(row.get("requester")),
-					"current_step": current_step,
+					"decided_by": self.user(decided[-1].decided_by) if decided else None,
+					"decision_notes": "\n".join(_text(d.decision_note) for d in decided if _text(d.decision_note)) or None,
 					"current_end_date": row.get("current_operational_due_before")
 					or row.get("original_baseline_end"),
 					"new_end_date": row.get("proposed_operational_due"),
 					"extra_days": cint(row.get("requested_days")),
 					"reason": reason or "Imported from v1",
 					"evidence": row.get("evidence"),
-					"approval_steps": steps,
 				}
 			)
 			self.save(doc, source, row.name)

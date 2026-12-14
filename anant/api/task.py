@@ -146,7 +146,7 @@ def panel(task: str):
 		"extension": frappe.db.get_value(
 			"Anant Deadline Extension",
 			{"task": doc.name, "status": "Waiting for approval"},
-			["name", "new_end_date", "extra_days", "current_step", "requested_by"],
+			["name", "new_end_date", "extra_days", "workflow_state", "requested_by"],
 			as_dict=True,
 		),
 		"handover": frappe.db.get_value(

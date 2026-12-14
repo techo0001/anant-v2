@@ -356,6 +356,47 @@ class TestRequests(AnantTestCase):
 		requests.decide_extension(ext.name, True, "OK")
 		frappe.set_user("Administrator")
 		self.assertEqual(getdate(frappe.db.get_value("Task", task.name, "exp_end_date")), getdate(new_end))
+		ext.reload()
+		self.assertEqual((ext.status, ext.workflow_state, ext.decided_by), ("Approved", "Approved", u("pm")))
+		self.assertTrue(frappe.db.exists("Comment", {"reference_name": ext.name, "comment_type": "Workflow"}))
+
+	def test_more_approval_steps_come_from_the_workflow(self):
+		from anant.services import extension_flow
+
+		wf = frappe.get_doc("Workflow", extension_flow.WORKFLOW)
+		before = ([s.as_dict() for s in wf.states], [t.as_dict() for t in wf.transitions])
+		step = "Safety manager check (test)"
+		if not frappe.db.exists("Workflow State", step):
+			frappe.get_doc({"doctype": "Workflow State", "workflow_state_name": step}).insert()
+		wf.append("states", {"state": step, "doc_status": "0", "allow_edit": "System Manager", "update_field": "status", "update_value": "Waiting for approval"})
+		for t in wf.transitions:
+			if t.state == "Waiting for approval" and t.action == "Approve":
+				t.next_state = step
+		for action, nxt in (("Approve", "Approved"), ("Reject", "Rejected")):
+			wf.append("transitions", {"state": step, "action": action, "next_state": nxt, "allowed": "Anant Safety Manager", "allow_self_approval": 1})
+		wf.save()
+
+		def put_back():
+			frappe.set_user("Administrator")
+			wf.reload()
+			wf.set("states", [{k: v for k, v in s.items() if k not in ("name", "parent")} for s in before[0]])
+			wf.set("transitions", [{k: v for k, v in t.items() if k not in ("name", "parent")} for t in before[1]])
+			wf.save()
+
+		self.addCleanup(put_back)
+		task = self.make_task()
+		frappe.set_user(u("owner"))
+		ext = requests.request_extension(task.name, add_days(today(), 12), "Crane delayed")
+		frappe.set_user(u("pm"))
+		ext = requests.decide_extension(ext.name, True, "Fine by me")
+		self.assertEqual((ext.status, ext.workflow_state), ("Waiting for approval", step))
+		self.assertIn(u("sm"), requests.step_approvers(ext))
+		self.assertNotIn(u("pm"), requests.step_approvers(ext))
+		self.assertRaises(frappe.PermissionError, requests.decide_extension, ext.name, True)
+		frappe.set_user(u("sm"))
+		ext = requests.decide_extension(ext.name, True)
+		self.assertEqual(ext.status, "Approved")
+		self.assertEqual(getdate(frappe.db.get_value("Task", task.name, "exp_end_date")), getdate(add_days(today(), 12)))
 
 	def test_only_a_manager_hands_over(self):
 		task = self.make_task(helpers=["helper"])

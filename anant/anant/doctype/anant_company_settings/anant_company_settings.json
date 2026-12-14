@@ -12,9 +12,7 @@
   "rules_section",
   "block_start_on_dependencies",
   "cb_rules",
-  "hide_inspector_from_team",
-  "ext_section",
-  "extension_steps"
+  "hide_inspector_from_team"
  ],
  "fields": [
   {
@@ -63,23 +61,11 @@
    "fieldname": "hide_inspector_from_team",
    "fieldtype": "Check",
    "label": "Hide who carries out an inspection from the task's users (blind audit)"
-  },
-  {
-   "description": "The steps a request for more time goes through, in order. Leave empty for one step: the project manager.",
-   "fieldname": "ext_section",
-   "fieldtype": "Section Break",
-   "label": "Deadline extension approvals"
-  },
-  {
-   "fieldname": "extension_steps",
-   "fieldtype": "Table",
-   "label": "Approval steps",
-   "options": "Anant Approval Step"
   }
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-14 21:00:00.000000",
+ "modified": "2026-12-14 21:30:00.000000",
  "modified_by": "Administrator",
  "module": "Anant",
  "name": "Anant Company Settings",

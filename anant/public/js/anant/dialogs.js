@@ -393,7 +393,7 @@ anant.approval_kind = (r) => KIND[r.kind] || { label: r.kind, color: "gray", met
 
 anant.approval_detail = (r) => {
 	if (r.kind === "extension") {
-		const step = __("Step {0}: {1}", [String(r.step || "").replace(/\s/g, ""), r.step_label || __("Project manager")]);
+		const step = r.step_label || __("Waiting for approval");
 		return r.extra_days > 0
 			? __("+{0} days → {1} ({2})", [r.extra_days, anant.ui.date(r.new_end_date), step])
 			: __("Due {0} ({1})", [anant.ui.date(r.new_end_date), step]);
@@ -421,7 +421,7 @@ anant.dialogs.decide_request = (r) =>
 		if (r.kind === "extension") {
 			rows.push([__("Now due"), anant.esc(anant.ui.date(r.current_end_date) || __("No due date"))]);
 			rows.push([__("New due date"), `${anant.esc(anant.ui.date(r.new_end_date))} ${r.extra_days > 0 ? `<span class="anant-detail-badge">+${cint(r.extra_days)} ${__("days")}</span>` : ""}`]);
-			rows.push([__("Step"), `${anant.esc(r.step || "")} · ${anant.esc(r.step_label || "")}`]);
+			rows.push([__("Step"), anant.esc(r.step_label || "")]);
 		}
 		if (r.kind === "handover" || r.kind === "leave") {
 			if (!r.needs_new_owner) {

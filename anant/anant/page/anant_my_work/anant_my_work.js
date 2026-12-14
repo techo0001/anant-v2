@@ -94,7 +94,7 @@ anant.ui.register("anant-my-work", __("My Work"), (page) => {
 	const mine = (m) => {
 		const rows = []
 			.concat(m.extensions.map((e) => ({ dt: "Anant Deadline Extension", name: e.name, title: __("More time for {0}", [e.task_subject]),
-				meta: __("{0} more days, waiting on step {1}", [e.extra_days || 0, e.current_step]) })))
+				meta: __("{0} more days, waiting on {1}", [e.extra_days || 0, __(e.workflow_state || "approval")]) })))
 			.concat(m.handovers.map((h) => ({ dt: "Anant Handover", name: h.name, title: `${__(h.handover_type)}: ${h.task_subject}`,
 				meta: h.to_name ? __("{0}: {1}", [__(h.status), h.to_name]) : __(h.status) })))
 			.concat(m.help.map((h) => ({ dt: "Anant Collaboration Request", name: h.name, title: __("Collaboration on {0}", [h.task_subject]),

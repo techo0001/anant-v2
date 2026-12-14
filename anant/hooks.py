@@ -56,7 +56,10 @@ doc_events = {
 		"on_update": "anant.services.team.on_todo_change",
 	},
 	"Workflow": {
-		"on_update": "anant.services.workflows.on_workflow_update",
+		"on_update": [
+			"anant.services.workflows.on_workflow_update",
+			"anant.services.extension_flow.on_workflow_update",
+		],
 	},
 	# Anant's inspection templates are standard Quality Inspection Templates
 	"Quality Inspection Template": {

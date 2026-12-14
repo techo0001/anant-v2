@@ -236,7 +236,7 @@ def my_work():
 		"extensions": frappe.get_all(
 			"Anant Deadline Extension",
 			filters={"requested_by": user, "status": "Waiting for approval"},
-			fields=["name", "task", "task_subject", "new_end_date", "extra_days", "current_step"],
+			fields=["name", "task", "task_subject", "new_end_date", "extra_days", "workflow_state"],
 			order_by="creation desc",
 		),
 		"handovers": frappe.get_all(
