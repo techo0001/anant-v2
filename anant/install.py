@@ -1000,6 +1000,24 @@ def workflow_templates() -> dict:
 	}
 
 
+def remove_site_records():
+	"""The Service Level Agreements, Notifications and the request approval workflow Anant made
+	for its own doctypes go with them (the standard hourly job would otherwise look for tables
+	that are gone). The task reminders go too."""
+	from anant.services import extension_flow, sla
+
+	for name in frappe.get_all("Service Level Agreement", filters={"document_type": ["in", list(sla.WAITS)]}, pluck="name"):
+		frappe.delete_doc("Service Level Agreement", name, ignore_permissions=True, force=True)
+	for name in frappe.get_all(
+		"Notification",
+		filters={"document_type": ["in", list(sla.WAITS)]},
+		pluck="name",
+	) + [n for n in sla.REMINDERS if frappe.db.exists("Notification", n)]:
+		frappe.delete_doc("Notification", name, ignore_permissions=True, force=True)
+	for name in frappe.get_all("Workflow", filters={"document_type": extension_flow.DOCTYPE}, pluck="name"):
+		frappe.delete_doc("Workflow", name, ignore_permissions=True, force=True)
+
+
 def remove_permission_types():
 	"""Anant's Permission Types ("decide", "work", ...) and the permission columns they added."""
 	import os
@@ -1041,6 +1059,7 @@ def before_uninstall():
 			frappe.delete_doc("Role Profile", name, ignore_permissions=True, force=True)
 	for name in frappe.get_all("Anant Workflow Map", pluck="name"):
 		frappe.delete_doc("Anant Workflow Map", name, ignore_permissions=True, force=True)
+	remove_site_records()
 	remove_permission_types()
 	frappe.clear_cache(doctype="Task")
 	frappe.clear_cache(doctype="Quality Action")
