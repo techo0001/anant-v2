@@ -1,0 +1,10 @@
+{
+ "creation": "2026-12-14 19:00:00.000000",
+ "doc_type": "Anant Quality Inspection",
+ "doctype": "Permission Type",
+ "modified": "2026-12-14 19:00:00.000000",
+ "modified_by": "Administrator",
+ "name": "anant_quality_inspection_inspect",
+ "owner": "Administrator",
+ "perm_type": "inspect"
+}

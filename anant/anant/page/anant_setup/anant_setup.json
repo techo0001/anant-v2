@@ -4,7 +4,7 @@
  "docstatus": 0,
  "doctype": "Page",
  "idx": 0,
- "modified": "2026-12-08 09:00:00.000000",
+ "modified": "2026-12-14 19:00:00.000000",
  "modified_by": "Administrator",
  "module": "Anant",
  "name": "anant-setup",
@@ -12,7 +12,7 @@
  "page_name": "anant-setup",
  "roles": [
   {
-   "role": "System Manager"
+   "role": "Desk User"
   }
  ],
  "script": null,

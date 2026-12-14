@@ -999,8 +999,8 @@ def save_map(
 	if wf_map.status == "Active":
 		from anant.services import levels as review_levels
 
-		# duties are proposed, never granted as a side effect of saving a map (or of a migrate)
-		wf_map.flags.duties_proposed = review_levels.review_duty_proposals(wf_map)
+		# permissions are proposed, never given as a side effect of saving a map (or of a migrate)
+		wf_map.flags.access_proposed = review_levels.review_access_proposals(wf_map)
 		from anant.services import backfill
 
 		backfill.enqueue(force=True)  # existing tasks take their stage from the new map
@@ -1164,11 +1164,11 @@ def no_workflow_steps(stage: str | None, member: bool, decider: bool, owner: boo
 
 def no_workflow_step(task, action: str) -> dict:
 	"""The step `action` for this task on a site with no workflow, or an error."""
-	from anant.constants import DUTY_DECIDE
-	from anant.services.duties import has_duty
+	from anant.constants import CAN_DECIDE
+	from anant.services.access import has_access
 	from anant.services.team import is_member
 
-	for t in _narrow(task, no_workflow_steps(task.get("anant_stage"), is_member(task), has_duty(DUTY_DECIDE, company=task.get("company")), True)):
+	for t in _narrow(task, no_workflow_steps(task.get("anant_stage"), is_member(task), has_access(CAN_DECIDE, company=task.get("company")), True)):
 		if t["action"] == action:
 			return t
 	frappe.throw(
@@ -1182,11 +1182,11 @@ def transitions_for(task) -> list[dict]:
 	from frappe.model.workflow import get_transitions
 
 	if not state_field():
-		from anant.constants import DUTY_DECIDE
-		from anant.services.duties import has_duty
+		from anant.constants import CAN_DECIDE
+		from anant.services.access import has_access
 		from anant.services.team import is_member
 
-		return _narrow(task, no_workflow_steps(task.get("anant_stage"), is_member(task), has_duty(DUTY_DECIDE, company=task.get("company")), True))
+		return _narrow(task, no_workflow_steps(task.get("anant_stage"), is_member(task), has_access(CAN_DECIDE, company=task.get("company")), True))
 	if not task_state(task):
 		return []
 	wf_map = get_map(task.company)
@@ -1238,8 +1238,8 @@ def transitions_for_many(tasks, user: str | None = None) -> dict[str, list[dict]
 	"""
 	from frappe.model.workflow import is_transition_condition_satisfied
 
-	from anant.constants import CLOSED_STAGES, DUTY_DECIDE
-	from anant.services.duties import has_duty
+	from anant.constants import CAN_DECIDE, CLOSED_STAGES
+	from anant.services.access import has_access
 
 	user = user or frappe.session.user
 	names = [t.name for t in tasks]
@@ -1258,7 +1258,7 @@ def transitions_for_many(tasks, user: str | None = None) -> dict[str, list[dict]
 		return out
 	from anant.services import step_rules
 
-	decider = has_duty(DUTY_DECIDE, user)
+	decider = has_access(CAN_DECIDE, user)
 	field = state_field()
 	rules = step_rules.Rules(user)
 	mine, owned = set(), set()
@@ -1519,7 +1519,7 @@ def enable_workflow(
 				_("{0} open tasks with no workflow state were put in '{1}'.").format(len(empty), target_states[0]),
 			)
 	_reconcile_rounds(moved_names, wf_map, workflow)
-	duties_proposed = wf_map.flags.get("duties_proposed") or levels.review_duty_proposals(wf_map)
+	access_proposed = wf_map.flags.get("access_proposed") or levels.review_access_proposals(wf_map)
 	sync_kanban_board(workflow)
 	from anant.services import backfill
 
@@ -1527,7 +1527,7 @@ def enable_workflow(
 	return {
 		"workflow": workflow,
 		"status": wf_map.status,
-		"duties_proposed": duties_proposed,
+		"access_proposed": access_proposed,
 		"flaws": flaws,
 		"migrated": migrated,
 	}

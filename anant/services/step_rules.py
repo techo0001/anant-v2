@@ -3,7 +3,7 @@
 ERPNext workflows give a step to a role. On many sites every employee has the same role, so the
 role alone would let anyone cancel or move anyone's task. Anant narrows that down:
 
-- Cancelling a task: a project manager (the "Decide on reviews" duty) or the task's own Task Owner.
+- Cancelling a task: a project manager (the "Decide on reviews" permission) or the task's own Task Owner.
 - A project manager who is one of the task users may take every step the workflow gives their role.
   One who is not does not do the task's work (start, submit, resubmit, complete): they review,
   approve and cancel, and may move the task on once its work is out of its users' hands (after
@@ -22,7 +22,7 @@ import frappe
 from frappe import _
 
 from anant.constants import (
-	DUTY_DECIDE,
+	CAN_DECIDE,
 	STAGE_CANCELLED,
 	STAGE_CHANGES,
 	STAGE_DONE,
@@ -30,7 +30,7 @@ from anant.constants import (
 	STAGE_NOT_STARTED,
 )
 from anant.services import workflows
-from anant.services.duties import has_duty
+from anant.services.access import has_access
 from anant.services.settings import feature_on
 
 # Stages in which the task's work is being done: only its own users take steps out of them.
@@ -75,7 +75,7 @@ class Rules:
 	def __init__(self, user: str | None = None, company: str | None = None):
 		self.user = user or frappe.session.user
 		self.admin = self.user == "Administrator"
-		self.decider = self.admin or has_duty(DUTY_DECIDE, self.user, own_only=True)
+		self.decider = self.admin or has_access(CAN_DECIDE, self.user, own_only=True)
 		self._delegated: dict = {}
 		self.reviews_on = feature_on("enable_reviews")
 		self.workflow = workflows.active_workflow() if workflows.state_field() else None
@@ -98,13 +98,13 @@ class Rules:
 		return self._maps[company]
 
 	def decides_for(self, company) -> bool:
-		"""Their own decide duty, or one they hold through Out of office for this company."""
+		"""Their own decide permission, or one they have through Out of office for this company."""
 		if self.decider:
 			return True
 		if company not in self._delegated:
-			from anant.services.duties import acting_for
+			from anant.services.access import acting_for
 
-			self._delegated[company] = bool(acting_for(DUTY_DECIDE, company, self.user))
+			self._delegated[company] = bool(acting_for(CAN_DECIDE, company, self.user))
 		return self._delegated[company]
 
 	def allows(self, *, company, state, stage, to_stage, member: bool, owner: bool) -> bool:

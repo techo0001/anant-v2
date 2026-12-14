@@ -1,4 +1,4 @@
-// /app/anant: sends each person to the home screen of their highest duty.
+// /app/anant: sends each person to the home screen of their highest permission.
 frappe.pages["anant"].on_page_load = function () {
 	anant.go_home();
 };

@@ -3,8 +3,8 @@
 import frappe
 from frappe import _
 
-from anant.constants import DUTY_DECIDE
-from anant.services.duties import user_can_access_project, users_with_duty
+from anant.constants import CAN_DECIDE
+from anant.services.access import user_can_access_project, users_with_access
 
 
 def get_task(name: str, ptype: str = "read"):
@@ -16,23 +16,23 @@ def get_task(name: str, ptype: str = "read"):
 	return task
 
 
-def people_with_duty_on(task, duty: str, exclude=()) -> list[str]:
-	"""Users holding `duty` who may see the task's project, minus `exclude`."""
+def people_with_access_on(task, key: str, exclude=()) -> list[str]:
+	"""Users with the Anant permission `key` who may see the task's project, minus `exclude`."""
 	exclude = set(exclude or ())
 	return [
 		u
-		for u in users_with_duty(duty)
+		for u in users_with_access(key)
 		if u not in exclude and user_can_access_project(u, task.get("project"), task.get("company"))
 	]
 
 
 def deciders_for(task, exclude=()) -> list[str]:
-	return people_with_duty_on(task, DUTY_DECIDE, exclude)
+	return people_with_access_on(task, CAN_DECIDE, exclude)
 
 
 def approvers_for(task, exclude=()) -> list[str]:
 	"""Who to ask for a decision on a request: the project managers who can see the task, and the
-	Administrator login, which holds every duty and sees every request on Approvals (it is left out
+	Administrator login, which has every permission and sees every request on Approvals (it is left out
 	of deciders_for, which also picks people to give work to)."""
 	from anant.services.team import involved_users
 

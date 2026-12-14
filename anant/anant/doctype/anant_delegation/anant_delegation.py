@@ -8,11 +8,11 @@ DEFAULT_MAX_DAYS = 30
 
 class AnantDelegation(Document):
 	def validate(self):
-		from anant.constants import DUTY_SETUP
-		from anant.services.duties import clear_delegation_cache, has_duty
+		from anant.constants import CAN_SETUP
+		from anant.services.access import clear_delegation_cache, has_access
 
 		me = frappe.session.user
-		if self.from_user != me and me != "Administrator" and not has_duty(DUTY_SETUP, me, own_only=True):
+		if self.from_user != me and me != "Administrator" and not has_access(CAN_SETUP, me, own_only=True):
 			frappe.throw(_("You can only hand your own work to someone while you are away."), frappe.PermissionError)
 		if self.from_user == self.to_user:
 			frappe.throw(_("Pick someone other than the person who is away."))
@@ -41,13 +41,13 @@ class AnantDelegation(Document):
 		clear_delegation_cache()
 
 	def check_delegate_and_period(self):
-		"""Audit F-02: only someone with duties worth handing on can name a stand-in; the stand-in is
+		"""Audit F-02: only someone with permissions worth handing on can name a stand-in; the stand-in is
 		an enabled desk user who can see the company; and the period has a limit (Anant Settings)."""
-		from anant.constants import DUTY_WORK
-		from anant.services.duties import NOT_DELEGATED, get_user_duties, user_can_access_company
+		from anant.constants import CAN_WORK
+		from anant.services.access import NOT_DELEGATED, access_list, user_can_access_company
 		from anant.services.levels import approves_at_a_level
 
-		handed_on = set(get_user_duties(self.from_user, own_only=True)) - NOT_DELEGATED - {DUTY_WORK}
+		handed_on = set(access_list(self.from_user, own_only=True)) - NOT_DELEGATED - {CAN_WORK}
 		if not handed_on and not approves_at_a_level(self.from_user):
 			frappe.throw(
 				_("{0} has no reviewing, approving, deciding or inspection work to hand on while away.").format(self.from_user),
@@ -68,6 +68,6 @@ class AnantDelegation(Document):
 			)
 
 	def on_trash(self):
-		from anant.services.duties import clear_delegation_cache
+		from anant.services.access import clear_delegation_cache
 
 		clear_delegation_cache()

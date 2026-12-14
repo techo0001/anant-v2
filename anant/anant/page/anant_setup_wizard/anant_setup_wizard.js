@@ -3,16 +3,16 @@
 anant.ui.register("anant-setup-wizard", __("Anant Setup Wizard"), (page) => {
 	const STEPS = [
 		__("Welcome"), __("Companies"), __("Features"), __("Workflow"),
-		__("Roles and duties"), __("People"), __("Inspections"), __("Review and finish"),
+		__("Roles and permissions"), __("People"), __("Inspections"), __("Review and finish"),
 	];
 	let step = 0;
 	let s = null; // setup state from the server
 	const choice = {
 		companies: [], features: {}, workflow: { name: null, rows: [], activate: 1 },
-		duties: null, people: [], limit_new_users: 0, load_sample_checks: 1, sample_data: 0,
+		access: null, people: [], limit_new_users: 0, load_sample_checks: 1, sample_data: 0,
 	};
 	let read_map = null;
-	let read_duties = null;
+	let read_access = null;
 	let people_list = null;
 
 	const render = () => {
@@ -22,7 +22,7 @@ anant.ui.register("anant-setup-wizard", __("Anant Setup Wizard"), (page) => {
 			choice.companies = s.company_settings.filter((c) => c.enabled).map((c) => c.company);
 			if (!choice.companies.length && s.companies.length === 1) choice.companies = [s.companies[0].name];
 			Object.entries(s.features).forEach(([k, f]) => (choice.features[k] = f.on || !s.setup_complete ? 1 : 0));
-			choice.duties = s.duties.slice();
+			choice.access = (s.access || []).map((r) => ({ ...r, roles: (r.roles || []).slice() }));
 			const active = s.workflows.find((w) => w.is_active);
 			choice.workflow.name = active ? active.name : (s.workflows.find((w) => w.name === "Anant With Review") || {}).name;
 			draw();
@@ -43,7 +43,7 @@ anant.ui.register("anant-setup-wizard", __("Anant Setup Wizard"), (page) => {
 					<button class="btn btn-primary btn-sm" data-next>${step === STEPS.length - 1 ? __("Finish") : __("Continue")}</button></div>
 				</div></section>`);
 		const $b = page.$body.find(".anant-wizard-body");
-		[welcome, companies, features, workflow, duties, people, checks, review][step]($b);
+		[welcome, companies, features, workflow, access, people, checks, review][step]($b);
 		page.$body.find("[data-step]").on("click", function () { collect(); step = $(this).data("step"); draw(); });
 		page.$body.find("[data-back]").on("click", () => { collect(); step--; draw(); });
 		page.$body.find("[data-skip]").on("click", () => { step++; draw(); });
@@ -63,7 +63,10 @@ anant.ui.register("anant-setup-wizard", __("Anant Setup Wizard"), (page) => {
 			choice.workflow.rows = read_map();
 			Object.assign(choice.workflow, read_map.settings());
 		}
-		if (step === 4 && read_duties) choice.duties = read_duties();
+		if (step === 4 && read_access) {
+			const picked = Object.fromEntries(read_access().map((r) => [r.access, r.roles]));
+			choice.access = choice.access.map((r) => ({ ...r, roles: picked[r.access] || [] }));
+		}
 		if (step === 5 && people_list) {
 			choice.people = $b.find("[data-user]").map(function () {
 				const profile = $(this).val();
@@ -123,8 +126,8 @@ anant.ui.register("anant-setup-wizard", __("Anant Setup Wizard"), (page) => {
 		load();
 	};
 
-	const duties = ($b) => {
-		read_duties = anant.setup.duties_editor($b, { ...s, duties: choice.duties });
+	const access = ($b) => {
+		read_access = anant.setup.access_editor($b, { ...s, access: choice.access });
 	};
 
 	const people = ($b) => {
@@ -160,7 +163,7 @@ anant.ui.register("anant-setup-wizard", __("Anant Setup Wizard"), (page) => {
 			<li>${__("Companies")}: ${choice.companies.map(anant.esc).join(", ") || __("none picked")}</li>
 			<li>${__("Features on")}: ${on.join(", ") || __("none")}</li>
 			<li>${__("Workflow")}: ${anant.esc(choice.workflow.name || __("none"))}${choice.workflow.activate ? " · " + __("used for all tasks") : ""}</li>
-			<li>${__("Duties")}: ${__("{0} role links", [(choice.duties || []).length])}</li>
+			<li>${__("Permissions")}: ${__("{0} role links", [(choice.access || []).reduce((n, r) => n + (r.roles || []).length, 0)])}</li>
 			<li>${__("People")}: ${__("{0} people get a role profile", [people_count])}</li>
 			<li>${__("Sample inspection templates")}: ${choice.load_sample_checks ? __("yes") : __("no")}</li>
 			<li>${__("Sample data")}: ${choice.sample_data ? __("yes") : __("no")}</li></ul>
@@ -192,7 +195,7 @@ anant.ui.register("anant-setup-wizard", __("Anant Setup Wizard"), (page) => {
 					frappe.show_alert({ message: __("The flaw check has {0} pieces of advice about your workflow. See Anant Setup > Workflows.", [r.workflow_flaws.length]), indicator: "orange" }, 10);
 			}
 			if (frappe.boot.anant) frappe.boot.anant.setup_complete = true;
-			anant.setup.offer_duties(r.duties_proposed, () => frappe.set_route(r.home || "anant-setup"));
+			anant.setup.offer_access(r.access_proposed, () => frappe.set_route(r.home || "anant-setup"));
 		});
 	});
 	return render;

@@ -8,24 +8,30 @@ from frappe import _
 from frappe.utils import getdate, today
 
 from anant.constants import (
+	CAN_ASSIGN,
+	CAN_DECIDE,
+	CAN_HANDOVER,
+	CAN_MANAGE_QUALITY,
+	CAN_MANAGE_SAFETY,
+	CAN_QUALITY,
+	CAN_REVIEW,
+	CAN_SAFETY,
+	CAN_SETUP,
 	CHECK_DOCTYPES,
-	DUTY_ASSIGN,
-	DUTY_DECIDE,
-	DUTY_HANDOVER,
-	DUTY_MANAGE_QUALITY,
-	DUTY_MANAGE_SAFETY,
-	DUTY_QUALITY,
-	DUTY_REVIEW,
-	DUTY_SAFETY,
-	DUTY_SETUP,
 	FEATURES,
-	MANAGE_CHECK_DUTY,
+	MANAGE_CHECK,
 	RESULT_CHECK_STATUSES,
 	STAGE_CANCELLED,
 )
 from anant.services import checks, requests, reviews, workflows
+from anant.services.access import (
+	access_list,
+	clear_action_flags,
+	has_access,
+	require_access,
+	require_any_access,
+)
 from anant.services.common import full_name, get_task
-from anant.services.duties import clear_action_flags, get_user_duties, has_duty, require_access, require_duty
 from anant.services.settings import (
 	get_settings,
 	requires_feature,  # noqa: E402
@@ -112,8 +118,8 @@ def panel(task: str):
 	# follow-up on failed and stopped checks, right on the task (not only in recent results)
 	reopened = {c.recheck_of for c in check_rows if c.recheck_of and c.status in ("Planned", "Open", "Postponed")}
 	for c in check_rows:
-		kind_duties = (checks.DUTY[c.kind], DUTY_DECIDE, MANAGE_CHECK_DUTY[c.kind])
-		may_follow = c.status == "Failed" and not on_team and any(has_duty(d) for d in kind_duties)
+		kind_needs = (checks.INSPECT[c.kind], CAN_DECIDE, MANAGE_CHECK[c.kind])
+		may_follow = c.status == "Failed" and not on_team and any(has_access(d) for d in kind_needs)
 		c.can_recheck = may_follow and c.name not in reopened
 		# a re-check being open does not stop anyone raising the corrective action
 		c.can_raise_action = may_follow and not c.quality_action
@@ -122,7 +128,7 @@ def panel(task: str):
 			and c.status not in checks.CLOSED
 			and not c.get("stop_work")
 			and not on_team
-			and (has_duty(DUTY_SAFETY) or has_duty(MANAGE_CHECK_DUTY["Safety"]))
+			and (has_access(CAN_SAFETY) or has_access(MANAGE_CHECK["Safety"]))
 		)
 	team = [
 		{
@@ -150,7 +156,7 @@ def panel(task: str):
 			as_dict=True,
 		),
 	}
-	can_decide = has_duty(DUTY_DECIDE, company=doc.company)
+	can_decide = has_access(CAN_DECIDE, company=doc.company)
 	manage = {kind: checks.can_manage(kind, company=doc.company) for kind in CHECK_DOCTYPES}
 	if checks.hide_inspector(doc):
 		for c in check_rows:
@@ -175,8 +181,8 @@ def panel(task: str):
 		"needed_by": deps["needed_by"],
 		"has_owner": bool(task_owner(doc)),
 		"can_decide": can_decide,
-		"can_handover": has_duty(DUTY_HANDOVER),
-		"is_admin": me == "Administrator" or has_duty(DUTY_SETUP),
+		"can_handover": has_access(CAN_HANDOVER),
+		"is_admin": me == "Administrator" or has_access(CAN_SETUP),
 		"can_manage_checks": manage,
 		"stage": doc.anant_stage,
 		"workflow_state": workflows.task_state(doc),
@@ -193,7 +199,7 @@ def panel(task: str):
 		"checks": check_rows,
 		"stopped_by": checks.stopping_check(doc.name),
 		"open_requests": open_requests,
-		"duties": get_user_duties(),
+		"access": access_list(),
 		"features": {k: bool(settings.get(k)) for k in FEATURES},
 		"templates": frappe.get_all(
 			"Anant Inspection Template",
@@ -280,16 +286,16 @@ def move(task: str, action: str, notes: str | None = None):
 @frappe.whitelist(methods=["GET"])
 def review_queue():
 	from anant.services import levels
-	from anant.services.duties import require_duty
+	from anant.services.access import require_any_access
 
 	if not reviews._review_roles(frappe.session.user)[1]:
-		require_duty(DUTY_REVIEW, DUTY_DECIDE)
+		require_any_access(CAN_REVIEW, CAN_DECIDE)
 	return {
 		"rounds": reviews.queue(),
 		"has_workflow": bool(workflows.state_field()),
 		"waiting_steps": levels.waiting_steps(),
-		"can_decide": has_duty(DUTY_DECIDE),
-		"can_recommend": has_duty(DUTY_REVIEW),
+		"can_decide": has_access(CAN_DECIDE),
+		"can_recommend": has_access(CAN_REVIEW),
 	}
 
 
@@ -332,13 +338,13 @@ def _check_doctype(kind_or_doctype: str) -> str:
 
 @frappe.whitelist(methods=["GET"])
 def check_list(kind: str):
-	from anant.services.duties import require_duty
+	from anant.services.access import require_any_access
 
 	_check_doctype(kind)
-	duty = DUTY_QUALITY if kind == "Quality" else DUTY_SAFETY
-	require_duty(duty, DUTY_DECIDE, MANAGE_CHECK_DUTY[kind])
+	key = CAN_QUALITY if kind == "Quality" else CAN_SAFETY
+	require_any_access(key, CAN_DECIDE, MANAGE_CHECK[kind])
 	manager = checks.can_manage(kind)
-	include_all = True  # anyone with the duty may carry out any open check on projects they can see
+	include_all = True  # anyone with the permission may carry out any open check on projects they can see
 	out = checks.inspector_list(kind, include_all=include_all, include_planned=manager)
 	from anant.services import sla
 
@@ -360,8 +366,8 @@ def check_detail(doctype: str, name: str):
 	doctype = _check_doctype(doctype)
 	doc = frappe.get_doc(doctype, name)
 	kind = checks.kind_of(doctype)
-	# duties can come from roles with no permission rows on the check doctypes (Projects Manager,
-	# custom roles), so the duty decides here, as on the check screens
+	# Anant permissions can come from roles that cannot read the check doctypes, so the Anant
+	# permission decides here, as on the check screens
 	if not (
 		doc.inspector == frappe.session.user
 		or checks.can_record(doc)
@@ -439,7 +445,7 @@ def assign_check(doctype: str, name: str, inspector: str, due_date: str | None =
 @frappe.whitelist(methods=["GET"])
 def inspector_options(doctype: str, name: str):
 	doctype = _check_doctype(doctype)
-	require_duty(DUTY_DECIDE, DUTY_MANAGE_QUALITY, DUTY_MANAGE_SAFETY)
+	require_any_access(CAN_DECIDE, CAN_MANAGE_QUALITY, CAN_MANAGE_SAFETY)
 	doc = frappe.get_doc(doctype, name)
 	task = get_task(doc.task)
 	require_access(task)
@@ -517,7 +523,7 @@ def fix_list(quality_action: str):
 		allowed = (
 			any(r.responsible == me for r in qa.resolutions)
 			or is_member(task, me)
-			or has_duty(DUTY_DECIDE, company=task.company)
+			or has_access(CAN_DECIDE, company=task.company)
 			or checks.can_manage(
 				checks.kind_of(qa.get("anant_check_doctype") or "Anant Quality Inspection"), company=task.company
 			)
@@ -554,7 +560,7 @@ def withdraw(doctype: str, name: str):
 
 @frappe.whitelist(methods=["GET"])
 def approvals():
-	"""Only items waiting on the signed-in user, so no duty check is needed here."""
+	"""Only items waiting on the signed-in user, so no permission check is needed here."""
 	return requests.approvals_for()
 
 
@@ -611,7 +617,7 @@ def drawer_detail(task: str):
 		else:
 			a.user_name = full_name(a.user)
 	out["can_handover"] = (
-		has_duty(DUTY_HANDOVER)
+		has_access(CAN_HANDOVER)
 		and bool(get_settings().enable_handover)
 		and not out["open_requests"]["handover"]
 		and out["stage"] not in ("Done", "Cancelled")
@@ -648,11 +654,11 @@ def waive_check(doctype: str, name: str, reason: str):
 # ---------------------------------------------------------------- bulk actions (Team Board)
 
 
-def _bulk(tasks, fn, duty: str = DUTY_DECIDE) -> dict:
+def _bulk(tasks, fn, key: str = CAN_DECIDE) -> dict:
 	"""Run fn on each task on its own: one task failing never undoes or stops the others."""
-	from anant.services.duties import check_delegation
+	from anant.services.access import check_delegation
 
-	require_duty(duty)
+	require_any_access(key)
 	names = frappe.parse_json(tasks) if isinstance(tasks, str) else (tasks or [])
 	if not names:
 		frappe.throw(_("Pick at least one task."))
@@ -665,7 +671,7 @@ def _bulk(tasks, fn, duty: str = DUTY_DECIDE) -> dict:
 		try:
 			doc = get_task(name)
 			require_access(doc)
-			check_delegation(doc, duty)  # a delegation must cover this task's company
+			check_delegation(doc, key)  # a delegation must cover this task's company
 			fn(doc)
 			out["succeeded"].append(name)
 		except Exception as e:
@@ -687,7 +693,7 @@ def _bulk(tasks, fn, duty: str = DUTY_DECIDE) -> dict:
 def bulk_assign_owner(tasks: str | list, owner: str):
 	"""Make `owner` the Task Owner of each task (the previous owner's share moves to them)."""
 	from anant.services import team as team_service
-	from anant.services.duties import user_can_access_project
+	from anant.services.access import user_can_access_project
 
 	if not owner or not frappe.db.get_value("User", owner, "enabled"):
 		frappe.throw(_("Pick an active user as the owner."))
@@ -713,7 +719,7 @@ def bulk_assign_owner(tasks: str | list, owner: str):
 				)
 		doc.save(ignore_permissions=True)
 
-	return _bulk(tasks, run, duty=DUTY_ASSIGN)  # the same duty the Task form asks for
+	return _bulk(tasks, run, key=CAN_ASSIGN)  # the same permission the Task form asks for
 
 
 @frappe.whitelist(methods=["POST"])
@@ -798,7 +804,7 @@ def set_delegation(to_user: str, from_date: str, to_date: str, reason: str | Non
 @frappe.whitelist(methods=["POST"])
 def end_delegation(name: str):
 	doc = frappe.get_doc("Anant Delegation", name)
-	if doc.from_user != frappe.session.user and not has_duty(DUTY_SETUP, own_only=True):
+	if doc.from_user != frappe.session.user and not has_access(CAN_SETUP, own_only=True):
 		frappe.throw(_("Only the person who is away can end this."), frappe.PermissionError)
 	doc.active = 0
 	doc.save(ignore_permissions=True)
@@ -836,7 +842,7 @@ def check_certificate(doctype: str, name: str):
 	check = frappe.get_doc(doctype, name)
 	task = frappe.get_doc("Task", check.task)
 	kind = checks.kind_of(doctype)
-	if not (checks.can_record(check) or has_duty(DUTY_DECIDE, company=task.company)):
+	if not (checks.can_record(check) or has_access(CAN_DECIDE, company=task.company)):
 		# everyone else needs to be able to open the task itself (its users, people it is shared with)
 		task.check_permission("read")
 	require_access(task)

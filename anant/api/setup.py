@@ -1,16 +1,16 @@
-"""Anant Setup and the Setup Wizard. Every method needs the "Manage Anant setup" duty."""
+"""Anant Setup and the Setup Wizard. Every method needs write on Anant Settings (setting Anant up)."""
 
 import frappe
 from frappe import _
 from frappe.utils import add_days, cint, now_datetime, today
 
-from anant.constants import DUTIES, DUTY_SETUP, FEATURES, STAGES
+from anant.constants import ACCESS_KEYS, ACCESS_RULES, CAN_SETUP, FEATURES, STAGES
 from anant.services import backfill, workflows
-from anant.services.duties import require_duty
+from anant.services.access import require_any_access
 
 
 def _guard():
-	require_duty(DUTY_SETUP)
+	require_any_access(CAN_SETUP)
 
 
 @frappe.whitelist(methods=["GET"])
@@ -53,8 +53,7 @@ def state():
 	return {
 		"setup_complete": bool(settings.setup_complete),
 		"features": {k: {"label": v, "on": bool(settings.get(k))} for k, v in FEATURES.items()},
-		"duties": [{"duty": d.duty, "role": d.role} for d in settings.duties],
-		"all_duties": DUTIES,
+		"access": access_rows(),
 		"stages": STAGES,
 		"roles": frappe.get_all(
 			"Role",
@@ -238,18 +237,18 @@ def save_workflow_map(
 		"status": wf_map.status,
 		"problems": problems,
 		"warnings": wf_map.flags.get("flaws") or [],
-		"duties_proposed": wf_map.flags.duties_proposed or [],
+		"access_proposed": wf_map.flags.access_proposed or [],
 	}
 
 
 @frappe.whitelist(methods=["POST"])
-def give_duties(rows: str | list):
-	"""Give the duties Anant proposed after a workflow map was saved, once the administrator agrees."""
+def give_access(rows: str | list):
+	"""Give the permissions Anant proposed after a workflow map was saved, once the administrator agrees."""
 	_guard()
 	from anant.services import levels
 
 	rows = frappe.parse_json(rows) if isinstance(rows, str) else rows
-	return levels.give_duties(rows)
+	return levels.give_access(rows)
 
 
 @frappe.whitelist(methods=["GET", "POST"])
@@ -297,17 +296,56 @@ def save_features(features: str | dict):
 	return {k: bool(settings.get(k)) for k in FEATURES}
 
 
+def access_rows() -> list[dict]:
+	"""Each Anant permission with the roles that have it, read from the site's own role permissions."""
+	from anant.services.access import access_roles, label
+
+	held = access_roles()
+	return [
+		{
+			"access": key,
+			"label": label(key),
+			"doctype": ACCESS_RULES[key][0],
+			"ptype": ACCESS_RULES[key][1],
+			"roles": sorted(held.get(key, set())),
+		}
+		for key in ACCESS_KEYS
+	]
+
+
 @frappe.whitelist(methods=["POST"])
-def save_duties(duties: str | list):
+def save_access(rows: str | list):
+	"""Set which roles have each Anant permission, from rows {access, roles: [...]} (or one row
+	{access, role} per role). Writes the same Custom DocPerm rows Role Permission Manager does:
+	roles added get the permission, roles left out lose it. Permissions not in the rows are left
+	as they are."""
 	_guard()
-	duties = frappe.parse_json(duties) if isinstance(duties, str) else duties
-	settings = frappe.get_doc("Anant Settings")
-	settings.set("duties", [])
-	for row in duties:
-		if row.get("duty") in DUTIES and row.get("role"):
-			settings.append("duties", {"duty": row["duty"], "role": row["role"]})
-	settings.save(ignore_permissions=True)
-	return [{"duty": d.duty, "role": d.role} for d in settings.duties]
+	from anant.install import setup_project_access
+	from anant.services.access import access_roles, check_role_may_have_access, grant, revoke
+
+	rows = frappe.parse_json(rows) if isinstance(rows, str) else rows
+	wanted: dict[str, set[str]] = {}
+	for row in rows or []:
+		key = row.get("access")
+		if key not in ACCESS_KEYS:
+			continue
+		roles = row.get("roles") if row.get("roles") is not None else [row.get("role")]
+		wanted.setdefault(key, set())
+		for role in filter(None, roles):
+			check_role_may_have_access(role)
+			wanted[key].add(role)
+	held = access_roles()
+	for key in ACCESS_KEYS:
+		if key not in wanted:
+			continue
+		for role in wanted[key] - held.get(key, set()):
+			grant(key, role)
+		for role in held.get(key, set()) - wanted[key]:
+			if key == CAN_SETUP and role == "System Manager":
+				continue  # never lock every administrator out of Anant Setup
+			revoke(key, role)
+	setup_project_access()
+	return access_rows()
 
 
 @frappe.whitelist(methods=["POST"])
@@ -395,8 +433,8 @@ def apply_wizard(payload: str | dict):
 		save_companies(companies)
 	if data.get("features") is not None:
 		save_features(data["features"])
-	if data.get("duties"):
-		save_duties(data["duties"])
+	if data.get("access"):
+		save_access(data["access"])
 	wf = data.get("workflow") or {}
 	result = {}
 	if wf.get("name") and wf.get("rows"):
@@ -411,7 +449,7 @@ def apply_wizard(payload: str | dict):
 		)
 		result["workflow_problems"] = problems
 		result["workflow_flaws"] = _map.flags.get("flaws") or []
-		result["duties_proposed"] = _map.flags.get("duties_proposed") or []
+		result["access_proposed"] = _map.flags.get("access_proposed") or []
 	result["not_limited"] = _apply_people(data.get("people"), companies, bool(cint(data.get("limit_new_users"))))
 	if data.get("load_sample_checks"):
 		load_sample_templates()

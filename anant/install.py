@@ -11,12 +11,10 @@ from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
 
 from anant.constants import (
 	ANANT_ROLES,
-	DEFAULT_DUTY_ROLES,
-	DUTY_ASSIGN,
+	CAN_ASSIGN,
 	ERP_QUALITY_MGR,
 	ERP_SAFETY_MGR,
 	FEATURES,
-	PAGE_DUTIES,
 	ROLE_ADMIN,
 	ROLE_MEMBER,
 	ROLE_PM,
@@ -30,8 +28,8 @@ from anant.constants import (
 
 SUPPORTED_MAJOR = 16
 
-# Desk condition: the signed-in person picks Task Owners (boot info carries their duties)
-_CAN_ASSIGN = f"((frappe.boot.anant || {{}}).duties || []).includes('{DUTY_ASSIGN}')"
+# Desk condition: the signed-in person picks Task Owners (boot info carries their Anant permissions)
+_CAN_ASSIGN = f"((frappe.boot.anant || {{}}).access || []).includes('{CAN_ASSIGN}')"
 
 TASK_FIELDS = [
 	{
@@ -340,6 +338,7 @@ def check_versions():
 
 def after_install():
 	setup()
+	setup_default_access()
 	_bring_in_tasks()
 
 
@@ -370,7 +369,6 @@ def setup():
 	setup_project_access()
 	setup_workflow_templates()
 	mark_workflow_templates()
-	sync_page_roles()
 	add_indexes()
 	frappe.db.commit()
 	adopt_workflow()
@@ -492,14 +490,23 @@ def _add_perm(doctype: str, role: str, ptypes) -> None:
 	"""A Custom DocPerm row (level 0) for role on doctype, remembered for uninstall."""
 	from frappe.permissions import add_permission, update_permission_property
 
-	if not frappe.db.exists("Custom DocPerm", {"parent": doctype}):
-		# Frappe is about to copy the standard rows into Custom DocPerm: remember it for uninstall
-		copied = _copied_perms()
-		if doctype not in copied:
-			frappe.db.set_default(COPIED_PERMS_KEY, frappe.as_json(copied + [doctype]))
+	note_copied_perms(doctype)
 	add_permission(doctype, role, 0)
 	for ptype in ptypes:
 		update_permission_property(doctype, role, 0, ptype, 1, validate=False)
+	note_added_perm(doctype, role)
+
+
+def note_copied_perms(doctype: str) -> None:
+	"""Before the first Custom DocPerm row on doctype: Frappe is about to copy its standard rows into
+	Custom DocPerm, so remember it for uninstall."""
+	if not frappe.db.exists("Custom DocPerm", {"parent": doctype}):
+		copied = _copied_perms()
+		if doctype not in copied:
+			frappe.db.set_default(COPIED_PERMS_KEY, frappe.as_json(copied + [doctype]))
+
+
+def note_added_perm(doctype: str, role: str) -> None:
 	added = _added_perms()
 	if [doctype, role] not in added:
 		added.append([doctype, role])
@@ -599,17 +606,31 @@ def lock_service_doctypes():
 
 
 def setup_settings():
-	settings = frappe.get_doc("Anant Settings")
-	if settings.duties:
+	"""Switch every feature on for a new site (one that has never saved Anant Settings). A site's
+	own choices are left alone."""
+	if frappe.db.exists("Singles", {"doctype": "Anant Settings"}):
 		return
+	settings = frappe.get_doc("Anant Settings")
 	for f in FEATURES:
 		settings.set(f, 1)
-	for duty, roles in DEFAULT_DUTY_ROLES.items():
-		for role in roles:
-			if frappe.db.exists("Role", role):
-				settings.append("duties", {"duty": duty, "role": role})
 	settings.flags.ignore_permissions = True
 	settings.save()
+
+
+def setup_default_access():
+	"""On a new site only: give the default roles Anant's permissions on Task ("work" and
+	"assign_users"). The permissions on Anant's own doctypes come with their doctype files. Never run
+	on migrate, so permissions taken away in Role Permission Manager stay taken away."""
+	from anant.constants import ACCESS_RULES, DEFAULT_ACCESS_ROLES
+	from anant.services.access import grant
+
+	for key, roles in DEFAULT_ACCESS_ROLES.items():
+		if ACCESS_RULES[key][0].startswith("Anant "):
+			continue
+		for role in roles:
+			if frappe.db.exists("Role", role):
+				grant(key, role)
+	setup_project_access()
 
 
 def setup_quality_action_permissions():
@@ -622,19 +643,19 @@ def setup_quality_action_permissions():
 
 
 def setup_project_access():
-	"""ERPNext checks Project "select" permission whenever a task's status changes. Every role that
-	holds an Anant duty gets select and read on Project (limited by User Permissions as usual), so
-	team members can move their own tasks. Shipped as Custom DocPerm rows, visible in Role Permission
-	Manager. Runs again whenever the Duties table changes, so custom roles are covered too."""
-	from anant.services.duties import get_duty_roles, role_may_hold_duties
+	"""Changing a task's status checks "select" permission on its Project. Every role that has an
+	Anant permission gets select and read on Project (limited by User Permissions as usual), so team
+	members can move their own tasks. Added as Custom DocPerm rows, visible in Role Permission
+	Manager. Runs again when Anant gives a permission, and on migrate."""
+	from anant.services.access import access_roles, role_may_have_access
 
 	roles = set(ANANT_ROLES)
-	for duty_roles in get_duty_roles().values():
-		roles |= duty_roles
+	for key_roles in access_roles().values():
+		roles |= key_roles
 	roles.discard("System Manager")
 	for role in sorted(roles):
-		# never Guest, All or roles without desk access, whatever the Duties table says
-		if not role_may_hold_duties(role):
+		# never Guest, All or roles without desk access
+		if not role_may_have_access(role):
 			continue
 		if frappe.db.exists("Custom DocPerm", {"parent": "Project", "role": role, "permlevel": 0}):
 			continue
@@ -773,37 +794,20 @@ def workflow_templates() -> dict:
 	}
 
 
-def sync_page_roles():
-	"""Give each Anant page the roles that hold its duties, so custom roles see the right screens."""
-	from anant.services.duties import clear_cache, get_duty_roles
+def remove_permission_types():
+	"""Anant's Permission Types ("decide", "work", ...) and the permission columns they added."""
+	import os
 
-	clear_cache()
-	duty_roles = get_duty_roles()
-	for page, duties in PAGE_DUTIES.items():
-		if not frappe.db.exists("Page", page):
-			continue
-		wanted = set()
-		for duty in duties:
-			wanted |= duty_roles.get(duty, set())
-		# exactly the roles that hold the page's duties: a screen someone sees is one whose data they
-		# may load (a page with no roles at all would be open to everyone, so it falls back to the
-		# Administrator login)
-		wanted = wanted or {"Administrator"}
-		existing = set(
-			frappe.get_all("Has Role", filters={"parenttype": "Page", "parent": page}, pluck="role")
-		)
-		if existing == wanted:
-			continue
-		doc = frappe.get_doc("Page", page)
-		doc.set("roles", [{"role": r} for r in sorted(wanted) if frappe.db.exists("Role", r)])
-		doc.flags.ignore_permissions = True
-		# Page.on_update exports to files in developer mode; write the child rows only.
-		frappe.db.delete("Has Role", {"parenttype": "Page", "parent": page})
-		for idx, row in enumerate(doc.roles, 1):
-			row.idx = idx
-			row.parent, row.parenttype, row.parentfield = page, "Page", "roles"
-			row.db_insert()
-	frappe.clear_cache()
+	folder = frappe.get_app_path("anant", "anant", "permission_type")
+	names = [n for n in os.listdir(folder) if os.path.isdir(os.path.join(folder, n)) and not n.startswith("_")]
+	in_migrate = frappe.flags.in_migrate
+	frappe.flags.in_migrate = True  # Frappe only lets Permission Types change while syncing
+	try:
+		for name in names:
+			if frappe.db.exists("Permission Type", name):
+				frappe.delete_doc("Permission Type", name, ignore_permissions=True, force=True)
+	finally:
+		frappe.flags.in_migrate = in_migrate
 
 
 def before_uninstall():
@@ -831,6 +835,7 @@ def before_uninstall():
 			frappe.delete_doc("Role Profile", name, ignore_permissions=True, force=True)
 	for name in frappe.get_all("Anant Workflow Map", pluck="name"):
 		frappe.delete_doc("Anant Workflow Map", name, ignore_permissions=True, force=True)
+	remove_permission_types()
 	frappe.clear_cache(doctype="Task")
 	frappe.clear_cache(doctype="Quality Action")
 	frappe.clear_cache(doctype="Project")

@@ -4,8 +4,8 @@
 frappe.ui.form.on("Task", {
 	refresh(frm) {
 		if (!window.anant) return;
-		// Picking the Task Owner and collaborators takes the "Assign task users" duty.
-		const may_assign = anant.has_duty("ASSIGN") || frappe.session.user === "Administrator";
+		// Picking the Task Owner and collaborators takes the "Assign task users" permission.
+		const may_assign = anant.can("ASSIGN") || frappe.session.user === "Administrator";
 		frm.set_df_property("anant_team", "read_only", may_assign ? 0 : 1);
 		if (frm.is_new()) return anant.task_form.new_notice(frm, may_assign);
 		anant.task_form.load(frm);
@@ -112,7 +112,7 @@ anant.task_form.menu = (frm, p) => {
 			frm.add_custom_button(__("Ask for more time"), () => { anant.dialogs.ask_for_time(task, frm.doc.exp_end_date).then(done); }, group);
 		if (p.is_member && f.enable_handover && !p.open_requests.handover)
 			frm.add_custom_button(__("Leave this task"), () => { anant.dialogs.leave(task, p.exit_checklist).then(done); }, group);
-		// Only people with the "Nominate hand over" duty hand a task over to someone else.
+		// Only people with the "Nominate hand over" permission hand a task over to someone else.
 		if (p.can_handover && f.enable_handover && !p.open_requests.handover)
 			frm.add_custom_button(__("Hand over task"), () => { anant.dialogs.hand_over(task, p.team).then(done); }, group);
 	}
@@ -134,7 +134,7 @@ anant.task_form.panel = (frm, p) => {
 	if (!field) return;
 	const task = frm.doc.name;
 	const done = () => anant.task_form.reload(frm);
-	const can_decide = p.duties.includes(anant.DUTY.DECIDE);
+	const can_decide = p.access.includes(anant.ACCESS.DECIDE);
 	const manages = (kind) => !!(p.can_manage_checks || {})[kind] || can_decide;
 
 	const rounds = p.rounds.length
@@ -218,7 +218,7 @@ anant.task_form.panel = (frm, p) => {
 				return anant.call("task.remove_check", { doctype: dt, name }, $b).then(done);
 			case "assign":
 				return anant.get("task.inspector_options", { doctype: dt, name }).then((opts) => {
-					if (!opts.length) return frappe.msgprint(__("No one with this duty can see the project."));
+					if (!opts.length) return frappe.msgprint(__("No one with this permission can see the project."));
 					frappe.prompt(
 						[
 							{ fieldtype: "Select", fieldname: "inspector", label: __("Person"), reqd: 1,

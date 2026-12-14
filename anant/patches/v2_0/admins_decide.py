@@ -1,23 +1,8 @@
-"""Anant administrators and System Managers decide on reviews and approve requests by default, as
-new sites now get on install. Sites that had Anant before get the two roles added to the duty; any
-other mapping an administrator made is kept. They can take them off again in Anant Setup > Duties."""
+"""Let Anant administrators and System Managers decide on reviews and approve requests.
 
-import frappe
-
-from anant.constants import DUTY_DECIDE, ROLE_ADMIN
+Superseded: Anant permissions are role permissions now (see duties_to_permissions), so this patch
+has nothing left to do. Kept so sites that ran it keep a matching patch log."""
 
 
 def execute():
-	settings = frappe.get_doc("Anant Settings")
-	if not settings.duties:
-		return  # not set up yet: install fills the defaults
-	have = {(r.duty, r.role) for r in settings.duties}
-	added = False
-	for role in (ROLE_ADMIN, "System Manager"):
-		if (DUTY_DECIDE, role) not in have and frappe.db.exists("Role", role):
-			settings.append("duties", {"duty": DUTY_DECIDE, "role": role})
-			added = True
-	if not added:
-		return
-	settings.flags.ignore_permissions = True
-	settings.save()  # on_update clears the duty cache and gives the Team Board and Approvals the roles
+	pass

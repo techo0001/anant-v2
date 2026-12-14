@@ -1,10 +1,10 @@
-// Anant Setup: home for administrators. Workflows, duties and roles, features, checks and companies.
+// Anant Setup: home for administrators. Workflows, roles and permissions, features, checks and companies.
 anant.ui.register("anant-setup", __("Anant Setup"), (page) => {
 	let tab = "workflows";
 	page.set_primary_action(__("Run setup wizard"), () => frappe.set_route("anant-setup-wizard"), "es-line-arrow-up-right");
 	const TABS = [
 		["workflows", __("Workflows")],
-		["duties", __("Duties and roles")],
+		["access", __("Roles and permissions")],
 		["features", __("Features")],
 		["checks", __("Inspection templates")],
 		["companies", __("Companies")],
@@ -39,7 +39,7 @@ anant.ui.register("anant-setup", __("Anant Setup"), (page) => {
 				render();
 			});
 			const $panel = page.$body.find(".anant-tab-panel");
-			({ workflows, duties, features, checks, companies, existing, data })[tab]($panel, s);
+			({ workflows, access, features, checks, companies, existing, data })[tab]($panel, s);
 		});
 
 	const workflows = ($p, s) => {
@@ -230,7 +230,7 @@ anant.ui.register("anant-setup", __("Anant Setup"), (page) => {
 							.then((r) => {
 								d.hide();
 								frappe.show_alert({ message: __("{0} is now the task workflow. {1} open tasks moved.", [anant.esc(wf), r.migrated || 0]), indicator: "green" }, 8);
-								anant.setup.offer_duties(r.duties_proposed, render);
+								anant.setup.offer_access(r.access_proposed, render);
 							});
 					},
 				});
@@ -266,7 +266,7 @@ anant.ui.register("anant-setup", __("Anant Setup"), (page) => {
 						if (r.problems.length) return anant.setup.show_problems($host.find(".anant-problems"), r.problems);
 						frappe.show_alert({ message: __("Saved"), indicator: "green" });
 						const flaws = (r.warnings || []).length && read.settings().flaw_check_enabled;
-						anant.setup.offer_duties(r.duties_proposed, () => {
+						anant.setup.offer_access(r.access_proposed, () => {
 							if (flaws) anant.setup.show_flaws($host.find(".anant-flaws"), r.warnings);
 							else render();
 						});
@@ -277,13 +277,15 @@ anant.ui.register("anant-setup", __("Anant Setup"), (page) => {
 		$p.find("[data-map]").on("click", function () { open_map(String($(this).data("map")), null); });
 	};
 
-	const duties = ($p, s) => {
-		$p.html(anant.ui.section(__("Duties and roles"), `<div class="anant-duties"></div>`,
-			`<button class="btn btn-xs btn-primary" data-save>${__("Save")}</button>`));
-		const read = anant.setup.duties_editor($p.find(".anant-duties"), s);
+	const access = ($p, s) => {
+		$p.html(anant.ui.section(__("Roles and permissions"), `<div class="anant-access"></div>`,
+			`<a class="btn btn-xs btn-default" href="/app/permission-manager">${__("Role Permission Manager")}</a>
+			<button class="btn btn-xs btn-primary" data-save>${__("Save")}</button>`));
+		const read = anant.setup.access_editor($p.find(".anant-access"), s);
 		$p.find("[data-save]").on("click", function () {
-			anant.call("setup.save_duties", { duties: read() }, this).then(() => {
-				frappe.show_alert({ message: __("Duties saved. People see the new screens after they reload."), indicator: "green" });
+			anant.call("setup.save_access", { rows: JSON.stringify(read()) }, this).then((rows) => {
+				s.access = rows;
+				frappe.show_alert({ message: __("Permissions saved. People see the new screens after they reload."), indicator: "green" });
 			});
 		});
 	};

@@ -185,7 +185,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-10 10:00:00.000000",
+ "modified": "2026-12-14 19:00:00.000000",
  "modified_by": "Administrator",
  "module": "Anant",
  "name": "Anant Handover",
@@ -217,6 +217,7 @@
   },
   {
    "email": 1,
+   "nominate": 1,
    "print": 1,
    "read": 1,
    "report": 1,
@@ -234,6 +235,12 @@
    "read": 1,
    "report": 1,
    "role": "Anant Viewer"
+  },
+  {
+   "nominate": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Projects Manager"
   }
  ],
  "row_format": "Dynamic",

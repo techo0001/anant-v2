@@ -161,8 +161,8 @@
    "fieldtype": "Link",
    "label": "Stopped by",
    "options": "User",
-   "read_only": 1,
-   "permlevel": 1
+   "permlevel": 1,
+   "read_only": 1
   },
   {
    "depends_on": "stop_work",
@@ -248,14 +248,14 @@
   {
    "fieldname": "opened_on",
    "fieldtype": "Datetime",
+   "hidden": 1,
    "label": "Opened on",
-   "read_only": 1,
-   "hidden": 1
+   "read_only": 1
   }
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-11 17:00:00.000000",
+ "modified": "2026-12-14 19:00:00.000000",
  "modified_by": "Administrator",
  "module": "Anant",
  "name": "Anant Safety Inspection",
@@ -266,6 +266,7 @@
    "delete": 1,
    "email": 1,
    "export": 1,
+   "manage": 1,
    "print": 1,
    "read": 1,
    "report": 1,
@@ -278,6 +279,7 @@
    "delete": 1,
    "email": 1,
    "export": 1,
+   "manage": 1,
    "print": 1,
    "read": 1,
    "report": 1,
@@ -294,6 +296,7 @@
   },
   {
    "email": 1,
+   "inspect": 1,
    "print": 1,
    "read": 1,
    "report": 1,
@@ -312,40 +315,41 @@
    "role": "Anant Viewer"
   },
   {
-   "read": 1,
-   "report": 1,
-   "print": 1,
    "email": 1,
    "export": 1,
+   "manage": 1,
    "permlevel": 0,
+   "print": 1,
+   "read": 1,
+   "report": 1,
    "role": "Anant Safety Manager"
   },
   {
+   "permlevel": 1,
+   "read": 1,
    "role": "System Manager",
-   "read": 1,
-   "permlevel": 1,
    "write": 1
   },
   {
+   "permlevel": 1,
+   "read": 1,
    "role": "Anant Administrator",
-   "read": 1,
-   "permlevel": 1,
    "write": 1
   },
   {
-   "role": "Anant Project Manager",
+   "permlevel": 1,
    "read": 1,
-   "permlevel": 1
+   "role": "Anant Project Manager"
   },
   {
-   "role": "Anant Safety Officer",
+   "permlevel": 1,
    "read": 1,
-   "permlevel": 1
+   "role": "Anant Safety Officer"
   },
   {
-   "role": "Anant Safety Manager",
+   "permlevel": 1,
    "read": 1,
-   "permlevel": 1
+   "role": "Anant Safety Manager"
   }
  ],
  "row_format": "Dynamic",

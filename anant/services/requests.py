@@ -10,19 +10,19 @@ import frappe
 from frappe import _
 from frappe.utils import cint, date_diff, flt, get_datetime, getdate, now_datetime
 
-from anant.constants import DUTY_DECIDE, DUTY_HANDOVER, DUTY_SETUP, DUTY_WORK
+from anant.constants import CAN_DECIDE, CAN_HANDOVER, CAN_SETUP, CAN_WORK
 from anant.services import activity
-from anant.services.common import approvers_for, deciders_for, full_name, get_task, not_on_own_task, pct
-from anant.services.duties import (
+from anant.services.access import (
 	acting_for,
 	check_delegation,
 	clears_acting_for,
 	delegations_to,
-	has_duty,
+	has_access,
 	require_access,
-	require_duty,
+	require_any_access,
 	user_can_access_project,
 )
+from anant.services.common import approvers_for, deciders_for, full_name, get_task, not_on_own_task, pct
 from anant.services.settings import company_settings, get_settings, require_feature
 from anant.services.team import (
 	add_member,
@@ -51,7 +51,7 @@ def approval_link(doc) -> str:
 
 def request_extension(task_name: str, new_end_date: str, reason: str, evidence: str | None = None):
 	require_feature("enable_extensions", "Deadline extensions")
-	require_duty(DUTY_WORK)
+	require_any_access(CAN_WORK)
 	frappe.db.get_value("Task", task_name, "name", for_update=True)  # one request at a time
 	task = get_task(task_name)
 	if not is_member(task):
@@ -264,7 +264,7 @@ def start_handover(
 	instructions: str | None = None,
 	files: list | None = None,
 ):
-	"""Hand over (people with the "Nominate hand over" duty) or Leave this task (anyone on the task).
+	"""Hand over (people with the "Nominate hand over" permission) or Leave this task (anyone on the task).
 
 	Hand over: the nominator moves the task from its owner (or from_user) to to_user, with hand over
 	instructions and documents or images. to_user accepts, and that completes it: the nominator is
@@ -343,8 +343,8 @@ def _link_files(ho):
 
 @clears_acting_for
 def _manager_handover(task, reason, to_user, from_user, instructions=None, files=None):
-	require_duty(DUTY_HANDOVER)
-	check_delegation(task, DUTY_HANDOVER)  # a delegate must be covered for this company
+	require_any_access(CAN_HANDOVER)
+	check_delegation(task, CAN_HANDOVER)  # a delegate must be covered for this company
 	me = frappe.session.user
 	from_user = from_user or task_owner(task)
 	if not from_user or not is_member(task, from_user):
@@ -459,7 +459,7 @@ def respond_handover(name: str, accept: bool, notes: str | None = None):
 def decide_handover(name: str, approve: bool, notes: str | None = None, to_user: str | None = None):
 	"""A project manager approves or rejects a request. When the owner is leaving, the manager
 	picks the new owner (to_user)."""
-	require_duty(DUTY_DECIDE)
+	require_any_access(CAN_DECIDE)
 	ho = _lock("Anant Handover", name)
 	if ho.status != "Waiting for approval":
 		frappe.throw(_("This request is not waiting for approval."))
@@ -468,7 +468,7 @@ def decide_handover(name: str, approve: bool, notes: str | None = None, to_user:
 	task = frappe.get_doc("Task", ho.task)
 	require_access(task)
 	not_on_own_task(task, "approve a request on", frappe.PermissionError)
-	boss = check_delegation(task, DUTY_DECIDE)
+	boss = check_delegation(task, CAN_DECIDE)
 	if boss and boss in (ho.from_user, ho.to_user):
 		frappe.throw(_("You cannot approve a hand over that the person you act for is part of."))
 	if not approve and not (notes or "").strip():
@@ -554,8 +554,8 @@ def _is_manager(user: str | None = None, company: str | None = None) -> bool:
 	user = user or frappe.session.user
 	return (
 		user == "Administrator"
-		or has_duty(DUTY_DECIDE, user, company=company)
-		or has_duty(DUTY_SETUP, user, own_only=True)
+		or has_access(CAN_DECIDE, user, company=company)
+		or has_access(CAN_SETUP, user, own_only=True)
 	)
 
 
@@ -613,7 +613,7 @@ def ask_for_help(
 					_("You") if giver == me else full_name(giver), flt(max(free, 0), 2)
 				)
 			)
-	from anant.services.duties import user_can_access_company
+	from anant.services.access import user_can_access_company
 
 	if not user_can_access_company(ask_user, task.company):
 		frappe.throw(_("{0} works in another company and cannot join this task.").format(full_name(ask_user)))
@@ -706,7 +706,7 @@ def _let_collaborator_in(task, user: str):
 @clears_acting_for
 def decide_help(name: str, approve: bool, notes: str | None = None):
 	"""A manager lets someone who cannot see the project be asked to collaborate (or not)."""
-	require_duty(DUTY_DECIDE)
+	require_any_access(CAN_DECIDE)
 	req = _lock("Anant Collaboration Request", name)
 	if req.status != "Waiting for approval":
 		frappe.throw(_("This request is not waiting for approval."))
@@ -716,7 +716,7 @@ def decide_help(name: str, approve: bool, notes: str | None = None):
 	task = frappe.get_doc("Task", req.task)
 	require_access(task)
 	not_on_own_task(task, "approve a request on", frappe.PermissionError)
-	boss = check_delegation(task, DUTY_DECIDE)
+	boss = check_delegation(task, CAN_DECIDE)
 	if boss and boss in (req.requested_by, req.ask_user):
 		frappe.throw(_("You cannot approve a collaboration request that the person you act for is part of."))
 	if not approve and not (notes or "").strip():
@@ -940,8 +940,8 @@ def approvals_for(user: str | None = None) -> list[dict]:
 					"creation": ext.creation,
 				}
 			)
-	own_decide = user == "Administrator" or has_duty(DUTY_DECIDE, user, own_only=True)
-	if has_duty(DUTY_DECIDE, user):
+	own_decide = user == "Administrator" or has_access(CAN_DECIDE, user, own_only=True)
+	if has_access(CAN_DECIDE, user):
 		handovers = frappe.get_all(
 			"Anant Handover",
 			filters={"status": "Waiting for approval"},
@@ -981,7 +981,7 @@ def approvals_for(user: str | None = None) -> list[dict]:
 		for ho in handovers:
 			if user in (ho.from_user, ho.to_user) or ho.task in mine or not _can_see(user, ho):
 				continue
-			boss = None if own_decide else acting_for(DUTY_DECIDE, ho.company, user)
+			boss = None if own_decide else acting_for(CAN_DECIDE, ho.company, user)
 			if not own_decide and (not boss or boss in (ho.from_user, ho.to_user)):
 				continue
 			owner = owner_of.get(ho.task)
@@ -1017,7 +1017,7 @@ def approvals_for(user: str | None = None) -> list[dict]:
 		):
 			if req.task in mine or not _can_see(user, req):
 				continue
-			boss = None if own_decide else acting_for(DUTY_DECIDE, req.company, user)
+			boss = None if own_decide else acting_for(CAN_DECIDE, req.company, user)
 			if not own_decide and (not boss or boss in (req.requested_by, req.ask_user)):
 				continue
 			waiting_on_me = req.status == "Waiting for approval" and user not in (req.requested_by, req.ask_user)

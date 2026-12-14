@@ -100,11 +100,11 @@ def _template_exempt(doc) -> bool:
 
 
 def _check_team_change(doc):
-	"""Picking the Task Owner and collaborators takes the "Assign task users" duty. Without it, a
+	"""Picking the Task Owner and collaborators takes the "Assign task users" permission. Without it, a
 	person who makes a task owns it themselves and cannot change the task users. Anant's own flows
 	(hand over, collaboration, Assigned To) and imports are not checked here."""
-	from anant.constants import DUTY_ASSIGN
-	from anant.services.duties import has_duty
+	from anant.constants import CAN_ASSIGN
+	from anant.services.access import has_access
 
 	me = frappe.session.user
 	if (
@@ -112,7 +112,7 @@ def _check_team_change(doc):
 		or doc.flags.get("anant_internal")
 		or _bulk_load()
 		or _template_exempt(doc)
-		or has_duty(DUTY_ASSIGN, company=doc.get("company"))
+		or has_access(CAN_ASSIGN, company=doc.get("company"))
 	):
 		return
 	if doc.is_new():
@@ -131,7 +131,7 @@ def _check_team_change(doc):
 	before = doc.get_doc_before_save()
 	if before is not None and _team_key(before) != _team_key(doc):
 		frappe.throw(
-			_("Only people with the Assign task users duty can change the Task Owner or collaborators. Use Request collaboration to ask someone to join."),
+			_("Only people with the Assign task users permission can change the Task Owner or collaborators. Use Request collaboration to ask someone to join."),
 			frappe.PermissionError,
 			title=_("Not allowed"),
 		)
@@ -170,8 +170,8 @@ def protected_fields() -> list[str]:
 
 def _check_protected_fields(doc, before):
 	"""Block changes to protected Task fields by people who are not project managers."""
-	from anant.constants import DUTY_DECIDE, DUTY_SETUP
-	from anant.services.duties import has_duty
+	from anant.constants import CAN_DECIDE, CAN_SETUP
+	from anant.services.access import has_access
 
 	if (
 		frappe.session.user == "Administrator"
@@ -190,7 +190,7 @@ def _check_protected_fields(doc, before):
 		changed.remove("company")  # ERPNext filled it in from the task's own project, nobody chose it
 	if not changed:
 		return
-	if has_duty(DUTY_DECIDE, company=doc.get("company")) or has_duty(DUTY_SETUP, own_only=True):
+	if has_access(CAN_DECIDE, company=doc.get("company")) or has_access(CAN_SETUP, own_only=True):
 		return
 	labels = ", ".join(_(frappe.get_meta("Task").get_label(f)) for f in changed)
 	frappe.throw(

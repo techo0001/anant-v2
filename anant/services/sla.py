@@ -10,9 +10,9 @@ import frappe
 from frappe import _
 from frappe.utils import cint, get_datetime, now_datetime, time_diff_in_hours, today
 
-from anant.constants import CHECK_DOCTYPES, DUTY_DECIDE, MANAGE_CHECK_DUTY
+from anant.constants import CAN_DECIDE, CHECK_DOCTYPES, MANAGE_CHECK
 from anant.services import activity
-from anant.services.common import full_name, people_with_duty_on
+from anant.services.common import full_name, people_with_access_on
 
 DEFAULT_HOURS = {"review": 24, "approval": 24, "check": 48}
 FIELD = {"review": "review_sla_hours", "approval": "approval_sla_hours", "check": "check_sla_hours"}
@@ -101,7 +101,7 @@ def check_breaches():
 		"review",
 		("submitted_on", "creation"),
 	):
-		users = people_with_duty_on(task, DUTY_DECIDE, exclude=[m.user for m in task.anant_team])
+		users = people_with_access_on(task, CAN_DECIDE, exclude=[m.user for m in task.anant_team])
 		sent += _escalate(r.task, doc, users, _("Review of {0} is over its service level").format(r.task_subject))
 	for doctype, filters, label in (
 		("Anant Deadline Extension", {"status": "Waiting for approval"}, _("Request for more time")),
@@ -110,7 +110,7 @@ def check_breaches():
 	):
 		rows = frappe.get_all(doctype, filters=filters, fields=["name", "task", "task_subject", "company", "creation"])
 		for r, task, doc in _late_items(doctype, rows, "approval"):
-			users = people_with_duty_on(task, DUTY_DECIDE, exclude=[m.user for m in task.anant_team])
+			users = people_with_access_on(task, CAN_DECIDE, exclude=[m.user for m in task.anant_team])
 			sent += _escalate(
 				r.task, doc, users, _("{0} on {1} is over its service level").format(label, r.task_subject)
 			)
@@ -122,8 +122,8 @@ def check_breaches():
 		)
 		for r, task, doc in _late_items(doctype, rows, "check", ("opened_on", "creation")):
 			team = [m.user for m in task.anant_team]
-			users = people_with_duty_on(task, MANAGE_CHECK_DUTY[kind], exclude=team) + people_with_duty_on(
-				task, DUTY_DECIDE, exclude=team
+			users = people_with_access_on(task, MANAGE_CHECK[kind], exclude=team) + people_with_access_on(
+				task, CAN_DECIDE, exclude=team
 			)
 			sent += _escalate(
 				r.task,
@@ -161,7 +161,7 @@ def digest_for(user: str, companies: set) -> dict:
 		open_tasks = [t for t in tasks if t.anant_stage not in CLOSED_STAGES and t.exp_end_date]
 		due_today = [t for t in open_tasks if str(t.exp_end_date)[:10] == today()]
 		late = [t for t in open_tasks if str(t.exp_end_date)[:10] < today()]
-		# queue() returns at once for people with no review duty
+		# queue() returns at once for people with no review permission
 		reviews = [r for r in queue(user) if r.company in companies]
 		approvals = [a for a in approvals_for(user) if a.get("actionable") and a.get("company") in companies]
 	finally:
