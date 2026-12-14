@@ -1,6 +1,6 @@
-"""Loading ERPNext Task workflows into Anant.
+"""Loading the Task workflows into Anant.
 
-Users build workflows in ERPNext's own Workflow builder. Anant reads them, suggests an Anant stage
+Users build workflows in the Workflow builder. Anant reads them, suggests an Anant stage
 for every state, and stores the mapping in an Anant Workflow Map. Anant never edits the workflow's
 states or transitions; it only switches a workflow on when the administrator confirms.
 """
@@ -115,7 +115,7 @@ def apply_requested_stage(doc, before, stage: str):
 
 
 def state_update_values(state, doc=None) -> dict:
-	"""The field values a workflow state sets (its "Update Field"), worked out the way ERPNext's
+	"""The field values a workflow state sets (its "Update Field"), worked out the way the standard
 	own workflow buttons do. A value marked "Evaluate as expression" needs the task to work it
 	out: without one it is left out rather than written as the expression's text."""
 	from frappe.model.workflow import evaluate_workflow_value, get_workflow
@@ -140,7 +140,7 @@ def _apply_state_update(doc, state):
 
 # ---------------------------------------------------------------- what each state means
 
-# ERPNext Workflow State "style" -> Frappe indicator colour
+# Workflow State "style" -> Frappe indicator colour
 STATE_STYLE_COLORS = {
 	"Primary": "blue",
 	"Info": "purple",
@@ -169,7 +169,7 @@ def state_color(style: str | None, row=None) -> str:
 	return "gray"
 
 
-# ERPNext's own Task statuses, used when no Task workflow is active
+# the standard Task statuses, used when no Task workflow is active
 NO_WORKFLOW_STATES = (
 	{"name": "Open", "color": "gray", "is_start": True},
 	{"name": "Working", "color": "blue", "start_timer": True},
@@ -192,8 +192,8 @@ _META_KEYS = (
 
 
 def states_meta(company: str | None = None, workflow: str | None = None) -> list[dict]:
-	"""The states of the active (or given) Task workflow in workflow order, with their ERPNext
-	colours, what they mean to Anant and the roles that act in them. With no workflow, ERPNext's
+	"""The states of the active (or given) Task workflow in workflow order, with their
+	colours, what they mean to Anant and the roles that act in them. With no workflow, the standard
 	own Task statuses."""
 	workflow = workflow or active_workflow()
 	if not workflow or (workflow == active_workflow() and not state_field()):
@@ -305,7 +305,7 @@ def clear_meta_cache():
 
 
 def task_display_state(task, meta=None) -> str:
-	"""The task's state as people see it: the workflow state, or ERPNext's Task status."""
+	"""The task's state as people see it: the workflow state, or the Task status."""
 	field = state_field()
 	if field:
 		state = task.get(field) or task.get("workflow_state")
@@ -387,7 +387,7 @@ _WORK_RE = re.compile(r"progress|working|start|ongoing|active|doing")
 
 
 def suggested_rows(workflow: str) -> list[dict]:
-	"""What each state of a workflow probably means, read from ERPNext's own workflow: the state's
+	"""What each state of a workflow probably means, read from the standard workflow: the state's
 	document status and the Task status it sets, then its name."""
 	wf = frappe.get_doc("Workflow", workflow)
 	rows = []
@@ -426,7 +426,7 @@ def suggested_rows(workflow: str) -> list[dict]:
 
 # ---------------------------------------------------------------- meanings kept on the workflow
 #
-# A customer says what each state and step means in ERPNext's own Workflow builder (custom fields
+# A customer says what each state and step means in the Workflow builder (custom fields
 # that install.py adds). Anant's map is filled from them, and saving a map in Anant Setup writes
 # them back, so both screens always agree. Name-based guesses (suggested_rows, the reason words)
 # are only used where nothing has been set.
@@ -478,7 +478,7 @@ def meaning_of(row, final: bool | None = None) -> str:
 
 
 def workflow_rows(workflow: str) -> list[dict]:
-	"""Map rows for a workflow: from the meanings set on it in ERPNext, or (when none are set yet)
+	"""Map rows for a workflow: from the meanings set on it in the Workflow builder, or (when none are set yet)
 	the suggestions read from its state names. With meanings set, a state without one is left out,
 	so the map reports it as not set up instead of guessing."""
 	wf = frappe.get_doc("Workflow", workflow)
@@ -522,7 +522,7 @@ def wf_state_label(wf, state: str) -> str | None:
 
 def write_meanings(wf_map, changes_actions: str | None = None):
 	"""Write an all-companies map onto its workflow's states (and the steps an administrator listed
-	as asking for changes), so the ERPNext Workflow builder shows what Anant uses. Written straight
+	as asking for changes), so the Workflow builder shows what Anant uses. Written straight
 	to the rows: saving the workflow again would mark the map changed."""
 	if not wf_map or wf_map.get("company") or not meanings_supported():
 		return
@@ -565,7 +565,7 @@ def backfill_meanings():
 
 
 def sync_map_from_workflow(wf) -> bool:
-	"""After the workflow was saved in ERPNext: bring its live all-companies map in step with the
+	"""After the workflow was saved in the Workflow builder: bring its live all-companies map in step with the
 	meanings set there. Returns False (the map is then marked for review) when the workflow has no
 	meanings, no live map, or would leave a state not set up. Never stops the workflow from saving."""
 	if not has_meanings(wf):
@@ -600,7 +600,7 @@ def sync_map_from_workflow(wf) -> bool:
 
 
 def _reason_overrides() -> dict[str, bool]:
-	"""Steps of the live workflow set to ask (or not ask) for a reason in ERPNext, by action name."""
+	"""Steps of the live workflow set to ask (or not ask) for a reason in the Workflow builder, by action name."""
 	cached = getattr(frappe.local, "anant_reason_overrides", None)
 	if cached is not None:
 		return cached
@@ -736,7 +736,7 @@ def check_map_flaws(wf_map) -> list[str]:
 	for role, steps in no_edit.items():
 		flaws.append(
 			_(
-				"People with the role '{0}' cannot edit tasks in ERPNext where they take these steps, so they "
+				"People with the role '{0}' cannot edit tasks where they take these steps, so they "
 				"should take them from Anant's screens (Review Queue or the task drawer): {1}."
 			).format(role, ", ".join(steps))
 		)
@@ -754,7 +754,7 @@ _DOC_FIELD = re.compile(r"\bdoc\.([a-z_][a-z0-9_]*)")
 
 def condition_problem(condition: str | None) -> str | None:
 	"""Why a transition condition cannot run on this site (a doctype or Task field it reads is
-	missing), or None. ERPNext evaluates every condition of the current state on each save, so
+	missing), or None. The workflow evaluates every condition of the current state on each save, so
 	one broken condition breaks saving tasks in that state."""
 	if not condition:
 		return None
@@ -1008,7 +1008,7 @@ def save_map(
 
 
 def set_workflow_active(workflow: str):
-	"""ERPNext allows one active workflow per document type; Workflow.on_update deactivates others."""
+	"""Only one workflow may be active per document type; Workflow.on_update deactivates others."""
 	wf = frappe.get_doc("Workflow", workflow)
 	if not wf.is_active:
 		wf.is_active = 1
@@ -1023,7 +1023,7 @@ def set_workflow_active(workflow: str):
 
 
 def on_workflow_update(doc, method=None):
-	"""doc_events hook on Workflow: flag maps whose workflow changed in ERPNext."""
+	"""doc_events hook on Workflow: flag maps whose workflow changed in the Workflow builder."""
 	if doc.document_type != "Task":
 		return
 	frappe.local.anant_reason_overrides = None
@@ -1098,7 +1098,7 @@ def _changes_actions() -> set[str]:
 
 def needs_reason(action: str | None, stage: str | None) -> bool:
 	"""Sending work back always needs a written reason (the Amendment Remarks). What the workflow
-	says on the step in ERPNext (Reason needed) comes first; only a step left blank is judged by
+	says on the step in the Workflow builder (Reason needed) comes first; only a step left blank is judged by
 	its name or the map's "Steps that ask for changes" list."""
 	name = (action or "").strip().lower()
 	if stage == STAGE_CHANGES:
@@ -1334,9 +1334,9 @@ def transitions_for_many(tasks, user: str | None = None) -> dict[str, list[dict]
 
 
 def run_step(task_name: str, action: str):
-	"""Take an ERPNext workflow step on a task.
+	"""Take a workflow step on a task.
 
-	In ERPNext the role on a transition decides who may take it, but saving the task also needs
+	In a workflow the role on a transition decides who may take it, but saving the task also needs
 	Task write permission. Custom reviewer roles (Tech Lead, Client Reviewer) often have the role on
 	the transition and no write on Task. When the workflow itself offers this step to the user,
 	the save goes ahead without the write check; the workflow's own rules (roles, conditions, self
@@ -1354,7 +1354,7 @@ def run_step(task_name: str, action: str):
 
 def apply_to_stage(task, stage: str, required: bool = True) -> bool:
 	"""Move the task to `stage`: with a workflow, apply the first action the user may take that
-	leads there; with no workflow, set the matching ERPNext Task status."""
+	leads there; with no workflow, set the matching Task status."""
 	if not task_state(task):
 		if stage not in STAGE_TASK_STATUS:
 			return False
@@ -1446,7 +1446,7 @@ def switch_preview(workflow: str, company: str | None = None) -> dict:
 def enable_workflow(
 	workflow: str, state_mapping: dict | None = None, company: str | None = None, skip_flaw_check: bool = False
 ) -> dict:
-	"""Switch Anant (and ERPNext) to `workflow`. Open tasks in states the workflow does not have
+	"""Switch Anant (and the site) to `workflow`. Open tasks in states the workflow does not have
 	move to the states given in `state_mapping`; open tasks with no state get its first state."""
 	from anant.services import activity, levels
 

@@ -1,6 +1,6 @@
 """Who may take which workflow step on a task, on top of the roles the workflow names.
 
-ERPNext workflows give a step to a role. On many sites every employee has the same role, so the
+workflows give a step to a role. On many sites every employee has the same role, so the
 role alone would let anyone cancel or move anyone's task. Anant narrows that down:
 
 - Cancelling a task: a project manager (the "Decide on reviews" permission) or the task's own Task Owner.

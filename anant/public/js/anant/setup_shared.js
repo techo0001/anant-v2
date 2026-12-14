@@ -10,7 +10,7 @@ anant.setup.FLAGS = [
 	{ key: "notify_manager", label: __("Tell managers"), help: __("Managers get a notification when a task gets here.") },
 ];
 
-// The workflow's own states in workflow order, with the ERPNext roles that act in each (read live
+// The workflow's own states in workflow order, with the roles that act in each (read live
 // from the workflow's steps) and what each state means to Anant. Returns a function that reads the
 // rows back; read.settings() gives the map's other settings.
 anant.setup.map_editor = ($el, preview) => {
@@ -33,9 +33,9 @@ anant.setup.map_editor = ($el, preview) => {
 	const draw = () => {
 		const multi = rows.filter((r) => r.open_review).length > 1;
 		$el.html(`
-			<p class="text-muted small">${__("You can also set these in ERPNext's Workflow builder: each state's \"Meaning in Anant\" and each step's \"Reason needed (Anant)\". Saving here writes them back to the workflow, so both always agree.")}</p>
+			<p class="text-muted small">${__("You can also set these in the Workflow builder: each state's \"Meaning in Anant\" and each step's \"Reason needed (Anant)\". Saving here writes them back to the workflow, so both always agree.")}</p>
 			<div class="anant-table-wrap"><table class="table table-sm anant-map-table">
-				<thead><tr><th>${__("Workflow state")}</th><th>${__("Who acts (from ERPNext)")}</th><th>${__("Review")}</th>
+				<thead><tr><th>${__("Workflow state")}</th><th>${__("Who acts (from the workflow)")}</th><th>${__("Review")}</th>
 				${anant.setup.FLAGS.map((a) => `<th class="text-center" title="${anant.esc(a.help)}">${a.label}</th>`).join("")}</tr></thead>
 				<tbody>${rows
 					.map(

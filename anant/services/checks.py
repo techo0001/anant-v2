@@ -4,9 +4,9 @@ How a check reaches an inspector (decided 8 Dec 2026):
 1. When a task is created, Anant plans checks from the templates whose rules match it.
    The project manager can add or remove planned checks.
 2. When the task enters a workflow state ticked "Checks must pass", planned checks open: the
-   template's check points are copied into the check, and it is assigned (ERPNext Assign to) to a
+   template's check points are copied into the check, and it is assigned (Assign To) to a
    person with the matching permission who can see the project and is not on the task team.
-3. The inspector records readings or answers. Failed points can raise an ERPNext Quality Action.
+3. The inspector records readings or answers. Failed points can raise a Quality Action.
    A re-check is a new check linked to the failed one; when it passes the failed one is closed.
 4. A safety officer can stop work. Stopped tasks cannot move in the workflow until a safety
    re-check passes. A task cannot reach Done while a check is planned, open or failed.

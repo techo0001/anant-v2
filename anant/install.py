@@ -195,7 +195,7 @@ PROJECT_FIELDS = [
 	},
 ]
 
-# What each state and step means to Anant, kept on ERPNext's own workflow so a customer sets up
+# What each state and step means to Anant, kept on the standard workflow so a customer sets up
 # everything in the Workflow builder (Anant's map is filled from these; see workflows.workflow_rows).
 WORKFLOW_STATE_FIELDS = [
 	{
@@ -395,7 +395,7 @@ CUSTOM_FIELDS = {
 # Roles that may create and edit Quality Actions, shipped as Custom DocPerm rows.
 QUALITY_ACTION_ROLES = (ROLE_QUALITY, ROLE_SAFETY, ROLE_QUALITY_MGR, ROLE_SAFETY_MGR, ERP_QUALITY_MGR, ERP_SAFETY_MGR)
 
-# "Safety Manager" is not an ERPNext role, so it cannot be in the doctype files. When a site has
+# "Safety Manager" is not a standard role, so it cannot be in the doctype files. When a site has
 # it, it gets the same rights as Anant Safety Manager through Custom DocPerm rows.
 SITE_ROLE_PERMS = {ERP_SAFETY_MGR: ("Anant Safety Inspection",)}
 
@@ -480,7 +480,7 @@ def check_versions():
 			)
 		)
 	if "erpnext" not in frappe.get_installed_apps():
-		frappe.throw(_("Install ERPNext before Anant."))
+		frappe.throw(_("Install the Projects app before Anant."))
 
 
 def after_install():
@@ -537,7 +537,7 @@ def mark_workflow_templates():
 
 def meanings_onto_workflows():
 	"""Workflows loaded before the meanings lived on the workflow get them from their Anant map, so
-	the ERPNext Workflow builder shows them. Workflows that already have meanings are left alone."""
+	the Workflow builder shows them. Workflows that already have meanings are left alone."""
 	from anant.services import workflows
 
 	try:
@@ -685,7 +685,7 @@ def custom_perms_are_standard(doctype: str) -> bool:
 def restore_standard_perms():
 	"""Uninstall: a doctype whose standard rows were copied when Anant added its first row, and
 	whose remaining rows still equal the standard ones, goes back to following the standard rows
-	(including changes later ERPNext versions ship)."""
+	(including changes later versions ship)."""
 	for doctype in _copied_perms():
 		if frappe.db.exists("DocType", doctype) and custom_perms_are_standard(doctype):
 			frappe.db.delete("Custom DocPerm", {"parent": doctype})
@@ -944,8 +944,8 @@ def setup_workflow_templates():
 
 
 def workflow_templates() -> dict:
-	"""Each step is listed once per role that may take it (that is how ERPNext workflows give a
-	step to more than one role): Anant's own roles and ERPNext's Projects User / Projects Manager."""
+	"""Each step is listed once per role that may take it (that is how workflows give a
+	step to more than one role): Anant's own roles and the standard Projects User / Projects Manager."""
 	tm, pm = "Anant Team Member", "Anant Project Manager"
 	states_simple = [
 		("To Do", "Open"),
@@ -1017,7 +1017,7 @@ def remove_permission_types():
 
 
 def before_uninstall():
-	"""Remove what Anant added to ERPNext's own doctypes. Anant's own records go with its doctypes."""
+	"""Remove what Anant added to standard doctypes. Anant's own records go with its doctypes."""
 	_drop_anant_remarks_field()
 	frappe.db.delete(
 		"Property Setter",
@@ -1028,7 +1028,7 @@ def before_uninstall():
 			name = frappe.db.get_value("Custom Field", {"dt": doctype, "fieldname": f["fieldname"]})
 			if name:
 				frappe.delete_doc("Custom Field", name, ignore_permissions=True, force=True)
-	# permission rows Anant added on other doctypes (custom and ERPNext roles included), plus any
+	# permission rows Anant added on other doctypes (custom and roles included), plus any
 	# row for Anant's own roles there
 	for doctype, role in _added_perms():
 		frappe.db.delete("Custom DocPerm", {"parent": doctype, "role": role, "permlevel": 0})

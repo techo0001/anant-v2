@@ -25,7 +25,7 @@ def state():
 		wf.maps = [m for m in maps if m.workflow == wf.name]
 		wf.loaded = bool(wf.maps)
 		wf.broken = workflows.broken_conditions(frappe.get_cached_doc("Workflow", wf.name))
-		# the workflow's own states and the ERPNext roles that act in each, before any map is saved
+		# the workflow's own states and the roles that act in each, before any map is saved
 		wf.states = [
 			{
 				k: m[k]
@@ -74,7 +74,7 @@ def state():
 		"templates": _templates(),
 		"demo_project": settings.demo_project,
 		"existing_tasks": backfill.pending_counts(),
-		"erpnext_ready": {
+		"projects_ready": {
 			"company": bool(frappe.db.count("Company")),
 			"projects": "Projects"
 			in (frappe.get_all("Module Def", filters={"app_name": "erpnext"}, pluck="name")),
@@ -84,7 +84,7 @@ def state():
 
 @frappe.whitelist(methods=["POST"])
 def bring_in_tasks():
-	"""Give existing ERPNext tasks a stage and a team (from Assigned To), in the background."""
+	"""Give existing tasks a stage and a team (from Assigned To), in the background."""
 	_guard()
 	backfill.enqueue(force=True)
 	return backfill.pending_counts()
@@ -134,7 +134,7 @@ def make_working_copy(workflow: str):
 @frappe.whitelist(methods=["POST"])
 def copy_workflow(workflow: str, name: str):
 	"""A customer's own copy of a workflow (for example a ready-made template) to change in
-	ERPNext. The copy is inactive and keeps the meanings set on the original."""
+	the site. The copy is inactive and keeps the meanings set on the original."""
 	_guard()
 	if not (name or "").strip():
 		frappe.throw(_("Give the new workflow a name."))
@@ -150,7 +150,7 @@ def workflow_preview(workflow: str, company: str | None = None):
 	name = frappe.db.get_value(
 		"Anant Workflow Map", {"workflow": workflow, "company": company or ["is", "not set"]}, "name"
 	)
-	# what each state means: the saved map, then the meanings set on the workflow in ERPNext, then
+	# what each state means: the saved map, then the meanings set on the workflow in the Workflow builder, then
 	# a suggestion from the state's name (only for states nobody has set up yet)
 	set_on_workflow = (
 		{r["workflow_state"]: r for r in workflows.workflow_rows(workflow)} if workflows.has_meanings(wf) else {}
@@ -379,7 +379,7 @@ def people():
 		frappe.get_all("User Permission", filters={"allow": "Company"}, pluck="user", distinct=True)
 	)
 	for user in users:
-		# a first Company limit narrows what the person sees across all of ERPNext
+		# a first Company limit narrows what the person sees across the whole site
 		user.company_limited = user.name in limited
 	return users
 
@@ -387,7 +387,7 @@ def people():
 def _apply_people(rows, companies, limit_new_users: bool = False) -> list[str]:
 	"""Give each picked person their role profile's roles and the chosen companies. A person with
 	no Company limit yet sees every company today; their first limit would hide the other
-	companies from them everywhere in ERPNext, so they are only limited when the administrator
+	companies from them everywhere on the site, so they are only limited when the administrator
 	ticked that. Returns the people left unlimited."""
 	left_open = []
 	for row in rows or []:

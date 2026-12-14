@@ -5,8 +5,8 @@ along the workflow (level 1 is reached first) and carry the company's own names,
 "Tech Lead review" then "Team Lead approval". The level marked "Final decision" ends the round.
 
 Who may act at a level is what the workflow allows there (its roles and conditions), so a
-company builds the chain in ERPNext and Anant follows it. Each action at a level is kept as a
-step on the review round, whether it was taken in Anant or with ERPNext's own workflow buttons.
+company builds the chain in the Workflow builder and Anant follows it. Each action at a level is kept as a
+step on the review round, whether it was taken in Anant or with the standard workflow buttons.
 
 A workflow with one review state works exactly as before: the reviewer recommends and the
 project manager decides.
@@ -203,7 +203,7 @@ def _round_for(task_name: str, open_only: bool = True):
 
 
 def infer_action(task, old_state: str, new_state: str) -> str:
-	"""The workflow action that moved the task, when it was moved with ERPNext's own buttons."""
+	"""The workflow action that moved the task, when it was moved with the standard workflow buttons."""
 	if frappe.flags.get("anant_level_action"):
 		return frappe.flags.anant_level_action
 	workflow = workflows.active_workflow()
@@ -445,7 +445,7 @@ def _arrived(task, rnd, row, wf_map):
 def actions_for(task, wf_map=None, boss: str | None = None) -> list[dict]:
 	"""Workflow steps the signed-in user can take at the task's current level (cancel left out).
 
-	With `boss` (someone the user covers for, already checked by the caller) ERPNext's read check
+	With `boss` (someone the user covers for, already checked by the caller) the standard read check
 	is made for the boss: the delegate may not have been shared the task yet."""
 	from anant.services.access import user_can_access_project
 

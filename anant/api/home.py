@@ -82,7 +82,7 @@ def _count_states(tasks, states, test) -> int:
 
 
 def _with_blockers(tasks):
-	"""Each task's ERPNext "Depends on" links: the unfinished tasks it waits for (blocked_by), and
+	"""Each task's "Depends on" links: the unfinished tasks it waits for (blocked_by), and
 	the unfinished tasks that wait for it (needed_by)."""
 	from anant.events.task import dependency_links
 

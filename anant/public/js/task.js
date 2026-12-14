@@ -1,4 +1,4 @@
-// Anant on ERPNext's own Task form: stage track, Task menu, next step button, reviews and checks tab.
+// Anant on the standard Task form: stage track, Task menu, next step button, reviews and checks tab.
 // No form override: this only adds to the standard form.
 
 frappe.ui.form.on("Task", {
@@ -14,7 +14,7 @@ frappe.ui.form.on("Task", {
 
 frappe.provide("anant.task_form");
 
-// ERPNext's Actions menu lists every workflow step the person's roles allow. Anant narrows that to
+// the standard Actions menu lists every workflow step the person's roles allow. Anant narrows that to
 // the steps that are theirs on this task (a task user cannot cancel someone else's task or approve
 // their own work). Only Task is affected; the server checks the same rules on save.
 if (frappe.workflow && !frappe.workflow.__anant_wrapped) {
@@ -117,7 +117,7 @@ anant.task_form.menu = (frm, p) => {
 			frm.add_custom_button(__("Hand over task"), () => { anant.dialogs.hand_over(task, p.team).then(done); }, group);
 	}
 
-	// The forward step as the main button, other steps under "Next step". ERPNext's own Actions
+	// The forward step as the main button, other steps under "Next step". the standard Actions
 	// menu still lists every workflow step.
 	if (!open || p.stopped_by) return;
 	const steps = p.transitions || [];

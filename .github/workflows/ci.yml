@@ -1,6 +1,6 @@
 name: CI
 
-# Lint, then run Anant's tests on a fresh Frappe and ERPNext version-16 site. The tests switch the
+# Lint, then run Anant's tests on a fresh Frappe version-16 (with the Projects app) site. The tests switch the
 # site's active Task workflow and some of them commit, so they only ever run on a throwaway site.
 
 on:
@@ -94,7 +94,7 @@ jobs:
           bench --site test.local install-app erpnext
           bench --site test.local install-app anant
           bench --site test.local set-config allow_tests true
-          # ERPNext's own test bootstrap: companies and master data the tests need
+          # the standard test bootstrap: companies and master data the tests need
           printf 'from erpnext.tests.utils import BootStrapTestData\nBootStrapTestData()\nfrappe.db.commit()\nprint("bootstrap done")\n\n' | bench --site test.local console | tee /tmp/bootstrap.log
           grep -q "bootstrap done" /tmp/bootstrap.log
 

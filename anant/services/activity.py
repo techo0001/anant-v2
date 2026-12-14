@@ -85,7 +85,7 @@ def notify(
 	from_user: str | None = None,
 	link: str | None = None,
 ):
-	"""Send an ERPNext notification (bell icon) to each user except the sender. from_user shows
+	"""Send a notification (bell icon) to each user except the sender. from_user shows
 	someone else as the sender (blind audit sends check results to the team as Administrator).
 
 	One action tells each person about one record once: a single save can reach several of

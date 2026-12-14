@@ -1,11 +1,11 @@
 app_name = "anant"
 app_title = "Anant"
 app_publisher = "Techo ERP"
-app_description = "Task teams, reviews, quality and safety inspections, deadline extensions, hand overs and collaboration on top of ERPNext Projects"
+app_description = "Task teams, reviews, quality and safety inspections, deadline extensions, hand overs and collaboration on top of Projects"
 app_email = "info@techo.net.in"
 app_license = "mit"
 
-# Anant depends only on standard Frappe and ERPNext.
+# Anant depends only on standard Frappe and its Projects app.
 required_apps = ["erpnext"]
 
 add_to_apps_screen = [
@@ -22,7 +22,7 @@ add_to_apps_screen = [
 app_include_js = "anant.bundle.js"
 app_include_css = "anant.bundle.css"
 
-# Extends ERPNext's own Task form (no form override).
+# Extends the standard Task form (no form override).
 doctype_js = {"Task": "public/js/task.js", "Quality Action": "public/js/quality_action.js"}
 doctype_list_js = {"Task": "public/js/task_list.js"}
 

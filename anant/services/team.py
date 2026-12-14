@@ -1,6 +1,6 @@
 """Task users: the owner and contributors on a task, with their share of the work.
 
-People on the team get the Task shared with them (read and write) through ERPNext document
+People on the team get the Task shared with them (read and write) through document
 sharing, so they can open it without any broad Task permission. Leaving the team removes the share.
 """
 
@@ -389,7 +389,7 @@ def _row(task, user):
 def on_todo_change(todo, method=None):
 	"""ToDo hook: someone assigned to a Task joins its task team.
 
-	ERPNext writes Assigned To after the task is saved, so a task made first and assigned later
+	Assigned To is written after the task is saved, so a task made first and assigned later
 	(the usual way) would otherwise have no team, and its people would not get the Task menu.
 	The first person becomes the owner. Removing an assignment does not remove anyone: leaving a
 	task goes through Leave this task.

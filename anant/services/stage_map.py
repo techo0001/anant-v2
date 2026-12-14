@@ -26,7 +26,7 @@ def active_workflow() -> str | None:
 def state_field() -> str | None:
 	"""The Task field the active workflow keeps its state in, if that field exists.
 
-	ERPNext lets each workflow name its own state field, and a site with no active workflow
+	Each workflow names its own state field, and a site with no active workflow
 	may have no state column on Task at all, so never assume "workflow_state".
 	"""
 	workflow = active_workflow()
@@ -87,7 +87,7 @@ def stage_for(task, wf_map=None) -> str:
 		return STAGE_IN_PROGRESS
 	stage = TASK_STATUS_STAGE.get(task.get("status") or "Open", STAGE_NOT_STARTED)
 	if stage == STAGE_IN_PROGRESS and task.get("anant_stage") == STAGE_CHANGES:
-		# ERPNext has no "changes needed" status: keep it while the task is still being worked on
+		# Task has no "changes needed" status: keep it while the task is still being worked on
 		return STAGE_CHANGES
 	return stage
 

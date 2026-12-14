@@ -69,7 +69,7 @@ anant.ui.register("anant-help", __("Help"), (page) => {
 			lead: __("You decide how Anant works for your company."),
 			steps: () => [
 				__("Run the {0} once: features, the people and their permissions, and sample inspection templates.", [link("anant-setup-wizard", __("Setup Wizard"))]),
-				__("Build your Task workflow in ERPNext's Workflow builder, and give each state its Meaning in Anant (To do, Working, Review, Final decision, Inspections, Changes needed, Done or Cancelled)."),
+				__("Build your Task workflow in the Workflow builder, and give each state its Meaning in Anant (To do, Working, Review, Final decision, Inspections, Changes needed, Done or Cancelled)."),
 				__("Check it in {0} under Workflows: the flaw check shows problems that would stop tasks saving, and advice.", [link("anant-setup", __("Anant Setup"))]),
 				__("Give your roles their Anant permissions under Roles and permissions (or in Role Permission Manager). Anant checks permissions, not role names, so your own roles work too."),
 				__("Open {0} for the features, the leave checklist and each company's own settings on the Companies tab.", [link("anant-settings", __("Settings"))]),
@@ -85,7 +85,7 @@ anant.ui.register("anant-help", __("Help"), (page) => {
 		[__("Amendment Remarks"), __("The reason written when work is sent back, shown to the task users.")],
 		[__("Inspection"), __("A quality or safety inspection from a template, which must pass before the task is done.")],
 		[__("Stop work"), __("A safety stop on a task. Nothing moves until a safety re-inspection passes.")],
-		[__("Duty"), __("What someone may do in Anant, given to roles in Anant Setup > Duties.")],
+		[__("Permission"), __("What someone may do in Anant, given to roles in Anant Setup > Roles and permissions or in Role Permission Manager.")],
 		[__("Out of office"), __("Naming someone to act for you while you are away.")],
 	];
 

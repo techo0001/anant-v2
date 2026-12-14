@@ -291,7 +291,7 @@ def _install_role_hooks():
 
 @contextmanager
 def acting_roles(boss: str | None):
-	"""While a delegate acts for `boss` on one task (after check_delegation), ERPNext's workflow
+	"""While a delegate acts for `boss` on one task (after check_delegation), the standard workflow
 	sees the delegate with the boss's roles too, so the boss's workflow steps can be taken. Only
 	for the signed-in user, only in this request and only inside this block."""
 	if not boss:

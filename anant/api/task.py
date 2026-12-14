@@ -1,4 +1,4 @@
-"""Endpoints behind the Anant panel on ERPNext's Task form and the action screens.
+"""Endpoints behind the Anant panel on the Task form and the action screens.
 
 Every method checks access before it does anything and accepts only the HTTP method it needs.
 """
@@ -214,7 +214,7 @@ def panel(task: str):
 @frappe.whitelist(methods=["GET"])
 def allowed_steps(task: str) -> list[str]:
 	"""Names of the workflow steps the signed-in user may take on this task now (for the
-	Actions menu of ERPNext's own Task form)."""
+	Actions menu of the standard Task form)."""
 	doc = get_task(task)
 	return [t["action"] for t in workflows.transitions_for(doc)]
 
@@ -224,7 +224,7 @@ def move(task: str, action: str, notes: str | None = None):
 	"""Apply a workflow action. notes are kept on the review round the move opens.
 
 	On a site with no active Task workflow, the action is one of Anant's own steps (Start, Submit
-	for Review, Approve, ...) and moves the task's stage and ERPNext status.
+	for Review, Approve, ...) and moves the task's stage and status.
 	"""
 	# read is enough here: the workflow (or Anant's own steps) decides who may take each step
 	doc = get_task(task)
@@ -629,7 +629,7 @@ def drawer_detail(task: str):
 
 @frappe.whitelist(methods=["POST"])
 def add_comment(task: str, content: str):
-	"""A plain comment on the task, the same as one written on ERPNext's own form."""
+	"""A plain comment on the task, the same as one written on the standard form."""
 	doc = get_task(task)
 	require_access(doc)
 	text = (content or "").strip()
@@ -741,7 +741,7 @@ def bulk_move(tasks: str | list, stage: str | None = None, notes: str | None = N
 		if not meta:
 			frappe.throw(_("Unknown state {0}.").format(state))
 		if not workflows.state_field():
-			# no workflow: the states are ERPNext's Task statuses, each with its Anant stage
+			# no workflow: the states are the Task statuses, each with its Anant stage
 			stage = workflows.derive_stage(meta, is_start=meta["is_start"])
 		rework, closed = meta["is_rework"], meta["is_closed"]
 	else:
@@ -832,7 +832,7 @@ def check_templates():
 def check_certificate(doctype: str, name: str):
 	"""The finished check's certificate as a PDF. Anant checks access (the task, or the check
 	duties) itself, because the people who need the certificate (project managers, the task's
-	users) often have no ERPNext print permission on Anant's check doctypes."""
+	users) often have no print permission on Anant's check doctypes."""
 	from frappe.utils.print_utils import get_print
 
 	doctype = _check_doctype(doctype)

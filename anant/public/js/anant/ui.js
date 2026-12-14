@@ -1,5 +1,5 @@
 // Anant shared UI: stage pills and track, page shell with a sidebar that follows permissions, states and helpers.
-// Uses Frappe's own controls, indicator colours and dialogs so Anant looks like the rest of ERPNext.
+// Uses Frappe's own controls, indicator colours and dialogs so Anant looks like the rest of the desk.
 
 frappe.provide("anant.ui");
 
@@ -68,7 +68,7 @@ anant.ui.pill = (stage) => {
 	return `<span class="indicator-pill ${s.color} anant-pill">${__(s.key)}</span>`;
 };
 
-// A workflow state pill in its ERPNext colour (Workflow State style). Falls back to the stage
+// A workflow state pill in its colour (Workflow State style). Falls back to the stage
 // pill for older data.
 anant.ui.state_meta = (name, states) => (states || []).find((s) => s.name === name);
 anant.ui.state_pill = (name, states) => {
@@ -145,7 +145,7 @@ anant.ui.date = (d) => (d ? frappe.datetime.str_to_user(String(d).slice(0, 10)) 
 anant.ui.ago = (d) => (d ? comment_when(d) : "");
 
 // A task title. A plain click opens the task drawer on the same screen; Ctrl/Cmd-click (or a
-// middle click) still opens ERPNext's own form in a new tab.
+// middle click) still opens the standard form in a new tab.
 anant.ui.task_link = (name, subject) =>
 	`<a href="/app/task/${encodeURIComponent(name)}" class="anant-task-link" data-anant-task="${anant.esc(name)}">${anant.esc(subject || name)}</a>`;
 
@@ -325,7 +325,7 @@ anant.call = (method, args = {}, btn = null, type = "POST") => {
 };
 anant.get = (method, args = {}) => anant.call(method, args, null, "GET");
 
-// Page shell: a full-width Frappe page. Navigation comes from the Anant sidebar, which ERPNext
+// Page shell: a full-width Frappe page. Navigation comes from the Anant sidebar, which the desk
 // filters by permission, so each person only sees the screens their permissions allow.
 anant.ui.page = (wrapper, title, opts = {}) => {
 	const page = frappe.ui.make_app_page({ parent: wrapper, title, single_column: true });
@@ -408,7 +408,7 @@ $(document).on("click.anant-drawer", "#anant-main a[data-anant-task], .anant-dra
 });
 
 // Render a list of task rows.
-// The unfinished tasks a task waits for, and the unfinished ones waiting for it (ERPNext "Depends
+// The unfinished tasks a task waits for, and the unfinished ones waiting for it (the standard "Depends
 // on"), as links under a task row. Long lists show the first two and a count.
 anant.ui.dependency_line = (t) => {
 	const list = (rows) => {

@@ -1,4 +1,4 @@
-"""End-to-end tests of Anant's rules, run against a real site with ERPNext installed.
+"""End-to-end tests of Anant's rules, run against a real site with the Projects app installed.
 
 bench --site <test-site> run-tests --app anant
 """
@@ -482,10 +482,10 @@ class TestRequests(AnantTestCase):
 
 class TestProjectAccess(AnantTestCase):
 	def test_team_member_moves_task_in_a_project(self):
-		"""ERPNext checks Project select permission on status changes; Anant ships it for its roles."""
+		"""Changing a task's status checks Project select permission; Anant ships it for its roles."""
 		company = frappe.db.get_value("Company", {}, "name")
 		if not company:
-			self.skipTest("needs a company (run the ERPNext setup wizard on the test site)")
+			self.skipTest("needs a company (run the setup wizard on the test site)")
 		project = frappe.get_doc(
 			{
 				"doctype": "Project",
@@ -553,7 +553,7 @@ class TestNoWorkflow(AnantTestCase):
 		from anant.services import backfill
 
 		task = self.make_task()
-		# a task made before Anant: no stage and no team, only ERPNext's Assigned To
+		# a task made before Anant: no stage and no team, only Assigned To
 		old = self.legacy_task(subject="Made before Anant", status="Working")
 		frappe.db.set_value(
 			"Task", old.name, {"anant_stage": None, "_assign": f'["{u("helper")}"]'}, update_modified=False
@@ -1163,7 +1163,7 @@ class TestAmendmentAndRework(AnantTestCase):
 		frappe.set_user(u("pm"))
 		# Anant's own button
 		self.assertRaises(frappe.ValidationError, task_api.move, task.name, "Send Back", "")
-		# ERPNext's own Actions menu, with no remarks filled in
+		# the standard Actions menu, with no remarks filled in
 		self.assertRaises(frappe.ValidationError, self.act, "pm", task, "Send Back")
 		frappe.set_user(u("pm"))
 		task_api.move(task.name, "Send Back", "Joints not sealed")
@@ -1637,8 +1637,8 @@ class TestReviewLevels(AnantTestCase):
 		self.assertEqual([s.outcome for s in doc.steps], ["Recommended approval", "Approved"])
 		self.assertFalse(task.anant_review_via)
 
-	def test_one_level_per_round_with_erpnext_buttons_too(self):
-		"""The person who recommended at level 1 cannot approve at level 2 with ERPNext's own
+	def test_one_level_per_round_with_the_standard_buttons_too(self):
+		"""The person who recommended at level 1 cannot approve at level 2 with the standard
 		workflow button either (not only from the Review Queue)."""
 		from frappe.model.workflow import apply_workflow
 
@@ -1703,7 +1703,7 @@ class TestReviewLevels(AnantTestCase):
 		self.assertEqual(doc.status, "Sent back")
 		self.assertEqual(doc.steps[-1].outcome, "Sent back")
 
-	def test_erpnext_buttons_are_recorded(self):
+	def test_standard_workflow_buttons_are_recorded(self):
 		task = self.submitted()
 		rnd = reviews.open_round(task.name)
 		frappe.set_user("anant.techlead@example.com")
@@ -2261,7 +2261,7 @@ class TestCustomWorkflows(AnantTestCase):
 
 		frappe.set_user("anant.client@example.com")
 		move(task.name, "Looks Good", "Fine by us")
-		# the director uses ERPNext's own workflow button, not Anant's screens (which needs Task write)
+		# the director uses the standard workflow button, not Anant's screens (which needs Task write)
 		from frappe.model.workflow import apply_workflow
 
 		from anant.services.activity import forget_notified
@@ -2549,7 +2549,7 @@ def _switch(workflow, moves=None, default="Working"):
 
 
 class TestNativeWorkflows(AnantTestCase):
-	"""Any number of the company's own ERPNext workflows: their states, colours and roles shown as
+	"""Any number of the company's own workflows: their states, colours and roles shown as
 	they are, switching between them, and custom approver roles that need no Anant duty."""
 
 	@classmethod
@@ -2677,7 +2677,7 @@ class TestNativeWorkflows(AnantTestCase):
 		self.assertEqual(roles["Director Sign-off"], [DEPT_HEAD])
 		a = next(w for w in state["workflows"] if w.name == NATIVE_A)
 		meta = {s["name"]: s for s in a.states}
-		self.assertEqual(meta["Site Lead Review"]["color"], "purple")  # the state's own ERPNext style (Info)
+		self.assertEqual(meta["Site Lead Review"]["color"], "purple")  # the state's own style (Info)
 		self.assertTrue(meta["Changes Needed"]["is_rework"])
 		self.assertTrue(meta["Completed"]["is_closed"])
 		self.assertFalse(meta["Approved"]["is_closed"])  # a hop on to Completed
@@ -2922,7 +2922,7 @@ class TestSecurityFollowUp(AnantTestCase):
 
 
 class TestMeaningsOnWorkflow(AnantTestCase):
-	"""Patch 2: what each state and step means lives on ERPNext's own workflow."""
+	"""Patch 2: what each state and step means lives on the standard workflow."""
 
 	def _state(self, wf, name):
 		return next(s for s in wf.states if s.state == name)
@@ -2958,7 +2958,7 @@ class TestMeaningsOnWorkflow(AnantTestCase):
 		frappe.clear_document_cache("Workflow", WF)
 		self.assertNotIn("Working", {r["workflow_state"] for r in workflows.workflow_rows(WF)})
 
-	def test_editing_the_workflow_in_erpnext_updates_the_map(self):
+	def test_editing_the_workflow_in_the_builder_updates_the_map(self):
 		if not workflows.meanings_supported():
 			self.skipTest("custom fields not installed")
 		wf = frappe.get_doc("Workflow", WF)
@@ -2979,7 +2979,7 @@ class TestMeaningsOnWorkflow(AnantTestCase):
 		name = frappe.db.get_value("Anant Workflow Map", {"workflow": WF, "company": ["is", "not set"]}, "name")
 		self.assertEqual(frappe.db.get_value("Anant Workflow Map", name, "status"), "Needs review")
 
-	def test_step_reason_set_in_erpnext_comes_first(self):
+	def test_step_reason_set_in_the_builder_comes_first(self):
 		if not frappe.get_meta("Workflow Transition").has_field("anant_reason"):
 			self.skipTest("custom fields not installed")
 		self.assertFalse(workflows.needs_reason("Start", None))
@@ -3855,7 +3855,7 @@ class TestPr6StructureAndQuality(AnantTestCase):
 		self.assertTrue(frappe.db.exists("Error Log", {"method": "Anant set its service records back to read only"}))
 
 	def test_company_filled_in_from_the_project_does_not_block_the_team(self):
-		"""A task whose company ERPNext fills in from its project can still be saved by its own users
+		"""A task whose company is filled in from its project can still be saved by its own users
 		(the company is protected only against someone choosing another one)."""
 		company = _company()
 		if not company:

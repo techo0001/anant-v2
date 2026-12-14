@@ -1,7 +1,7 @@
 """Reviews: the owner submits, a reviewer recommends, the project manager decides.
 
 A round opens when the task enters a workflow state ticked "Open a review round". The manager's
-decision moves the task on through the workflow. If someone uses ERPNext's own workflow buttons
+decision moves the task on through the workflow. If someone uses the standard workflow buttons
 instead, the open round is closed with the same decision, so both paths stay in step.
 """
 
@@ -214,7 +214,7 @@ def release_review_shares(task):
 
 
 def on_leave_review_state(task, new_stage: str):
-	"""Close the open round to match a move made with ERPNext's own workflow buttons."""
+	"""Close the open round to match a move made with the standard workflow buttons."""
 	if frappe.flags.get("anant_decision_in_progress"):
 		return
 	name = open_round(task.name)

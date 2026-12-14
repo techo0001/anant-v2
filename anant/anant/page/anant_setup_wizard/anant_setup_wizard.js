@@ -81,13 +81,13 @@ anant.ui.register("anant-setup-wizard", __("Anant Setup Wizard"), (page) => {
 	};
 
 	const welcome = ($b) => {
-		const ok = s.erpnext_ready;
-		$b.html(`<p>${__("Anant adds task users, reviews, quality and safety inspections, deadline extensions, hand overs and collaboration to ERPNext Projects. Tasks stay ERPNext tasks.")}</p>
+		const ok = s.projects_ready;
+		$b.html(`<p>${__("Anant adds task users, reviews, quality and safety inspections, deadline extensions, hand overs and collaboration to Projects. Tasks stay ordinary tasks.")}</p>
 			<p>${__("This wizard takes about five minutes. Every step can be skipped and changed later in Anant Setup. Nothing changes on the site until you press Finish.")}</p>
 			<ul class="list-unstyled">
 				<li>${ok.company ? "✓" : "✗"} ${__("At least one company")}</li>
-				<li>${ok.projects ? "✓" : "✗"} ${__("ERPNext Projects module")}</li>
-			</ul>${ok.company ? "" : `<div class="anant-banner is-red">${__("Create a company in ERPNext before you continue.")}</div>`}`);
+				<li>${ok.projects ? "✓" : "✗"} ${__("Projects module")}</li>
+			</ul>${ok.company ? "" : `<div class="anant-banner is-red">${__("Create a company before you continue.")}</div>`}`);
 	};
 
 	const companies = ($b) => {
@@ -104,7 +104,7 @@ anant.ui.register("anant-setup-wizard", __("Anant Setup Wizard"), (page) => {
 	};
 
 	const workflow = ($b) => {
-		$b.html(`<p class="text-muted">${__("Choose the ERPNext workflow your tasks follow, then confirm what each of its states means: review, rework, closed or cancelled. Build your own in ERPNext's Workflow screen and it shows up here.")}</p>
+		$b.html(`<p class="text-muted">${__("Choose the workflow your tasks follow, then confirm what each of its states means: review, rework, closed or cancelled. Build your own in the Workflow builder and it shows up here.")}</p>
 			<select class="form-control input-sm" data-wf aria-label="${__("Workflow")}" style="max-width: 360px">
 				${s.workflows.map((w) => `<option value="${anant.esc(w.name)}" ${w.name === choice.workflow.name ? "selected" : ""}>${anant.esc(w.name)}${w.is_active ? " (" + __("in use") + ")" : ""}</option>`).join("")}
 			</select>
@@ -141,9 +141,9 @@ anant.ui.register("anant-setup-wizard", __("Anant Setup Wizard"), (page) => {
 					<select class="form-control input-sm" data-user="${anant.esc(u.name)}" aria-label="${__("Role profile for {0}", [anant.esc(u.full_name || u.name)])}">
 						<option value="">${__("No change")}</option>
 						${s.role_profiles.map((p) => `<option value="${anant.esc(p)}" ${picked[u.name] === p ? "selected" : ""}>${anant.esc(p.replace("Anant ", ""))}</option>`).join("")}
-					</select></div>`).join("") || anant.ui.empty(__("No other users yet. Add people in ERPNext first."))}</div>
+					</select></div>`).join("") || anant.ui.empty(__("No other users yet. Add people first."))}</div>
 				${users.some((u) => !u.company_limited) ? `<label class="anant-choice"><input type="checkbox" data-limit-new ${choice.limit_new_users ? "checked" : ""}>
-					<span><strong>${__("Also limit people who see every company today")}</strong><br><span class="text-muted">${__("Their first company limit hides the other companies from them everywhere in ERPNext, not only in Anant. Leave this off to keep what they see now.")}</span></span></label>` : ""}`);
+					<span><strong>${__("Also limit people who see every company today")}</strong><br><span class="text-muted">${__("Their first company limit hides the other companies from them everywhere on the site, not only in Anant. Leave this off to keep what they see now.")}</span></span></label>` : ""}`);
 		};
 		if (people_list) draw_people(people_list);
 		else anant.get("setup.people").then(draw_people);
@@ -190,7 +190,7 @@ anant.ui.register("anant-setup-wizard", __("Anant Setup Wizard"), (page) => {
 			} else {
 				frappe.show_alert({ message: __("Anant is set up"), indicator: "green" });
 				if ((r.not_limited || []).length)
-					frappe.show_alert({ message: __("{0} people still see every company. Limit them in ERPNext User Permissions if they should not.", [r.not_limited.length]), indicator: "orange" }, 10);
+					frappe.show_alert({ message: __("{0} people still see every company. Limit them in User Permissions if they should not.", [r.not_limited.length]), indicator: "orange" }, 10);
 				if ((r.workflow_flaws || []).length)
 					frappe.show_alert({ message: __("The flaw check has {0} pieces of advice about your workflow. See Anant Setup > Workflows.", [r.workflow_flaws.length]), indicator: "orange" }, 10);
 			}
