@@ -9,12 +9,6 @@
   "enabled",
   "cb1",
   "handover_needs_approval",
-  "sla_section",
-  "review_sla_hours",
-  "approval_sla_hours",
-  "check_sla_hours",
-  "cb_sla",
-  "enable_morning_digest",
   "rules_section",
   "block_start_on_dependencies",
   "cb_rules",
@@ -48,41 +42,6 @@
    "fieldname": "handover_needs_approval",
    "fieldtype": "Check",
    "label": "Hand overs and leaving a task need a manager's approval"
-  },
-  {
-   "fieldname": "sla_section",
-   "fieldtype": "Section Break",
-   "label": "Service levels and alerts",
-   "description": "How long work may wait before it shows as over its service level and the managers are told."
-  },
-  {
-   "default": "24",
-   "fieldname": "review_sla_hours",
-   "fieldtype": "Int",
-   "label": "Reviews: hours before over service level"
-  },
-  {
-   "default": "24",
-   "fieldname": "approval_sla_hours",
-   "fieldtype": "Int",
-   "label": "Approvals: hours before over service level"
-  },
-  {
-   "default": "48",
-   "fieldname": "check_sla_hours",
-   "fieldtype": "Int",
-   "label": "Inspections: hours before over service level"
-  },
-  {
-   "fieldname": "cb_sla",
-   "fieldtype": "Column Break"
-  },
-  {
-   "default": "0",
-   "fieldname": "enable_morning_digest",
-   "fieldtype": "Check",
-   "label": "Send each person a morning summary",
-   "description": "One notification each morning with tasks due today, late work, reviews and approvals waiting on them."
   },
   {
    "fieldname": "rules_section",
@@ -120,7 +79,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-11 15:00:00.000000",
+ "modified": "2026-12-14 21:00:00.000000",
  "modified_by": "Administrator",
  "module": "Anant",
  "name": "Anant Company Settings",

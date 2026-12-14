@@ -1,194 +1,248 @@
-"""Service levels: how long reviews, approvals and checks have been waiting, alerts to managers
-when they wait too long, and an optional morning summary for each person.
+"""Service levels on the standard Service Level Agreement.
 
-Hours come from Anant Company Settings (24 h for reviews and approvals, 48 h for checks when a
-company has no settings). Alerts are sent once per item: each one is written to the Anant
-Activity log as an Escalation, and an item with an Escalation already logged is not sent again.
+Each of Anant's waiting records (review rounds, requests for more time, hand overs, collaboration
+requests and inspections) has a Service Level Agreement for its doctype: how long it may wait,
+on which days and hours, which statuses pause the clock and which statuses end it. The standard
+hourly job marks a record whose time runs out as Failed, and a standard Notification on that
+change tells the managers. Administrators change the hours, working days, holidays and who is
+told in Service Level Agreement and Notification, like any other.
+
+install makes the agreements and notifications once (a patch uses the hours a site had in Anant
+Company Settings); nothing here runs on a schedule of its own. The morning summary is two
+standard Notifications to each task's users: the day a task is due and the day after it is late.
 """
 
 import frappe
 from frappe import _
-from frappe.utils import cint, get_datetime, now_datetime, time_diff_in_hours, today
+from frappe.utils import get_datetime, now_datetime, time_diff_in_hours
 
-from anant.constants import CAN_DECIDE, CHECK_DOCTYPES, MANAGE_CHECK
-from anant.services import activity
-from anant.services.common import full_name, people_with_access_on
+from anant.constants import CHECK_DOCTYPES
 
 DEFAULT_HOURS = {"review": 24, "approval": 24, "check": 48}
-FIELD = {"review": "review_sla_hours", "approval": "approval_sla_hours", "check": "check_sla_hours"}
+PRIORITY = "Medium"
+HOLIDAY_LIST = "Anant every day"
+
+# For each doctype: the kind of wait, the statuses that pause the clock and those that end it.
+WAITS = {
+	"Anant Review Round": ("review", (), ("Approved", "Sent back", "Withdrawn")),
+	"Anant Deadline Extension": ("approval", (), ("Approved", "Rejected", "Withdrawn")),
+	"Anant Handover": ("approval", ("Waiting for new owner",), ("Done", "Declined", "Rejected", "Withdrawn")),
+	"Anant Collaboration Request": ("approval", ("Waiting for answer",), ("Accepted", "Declined", "Withdrawn")),
+	**{
+		doctype: ("check", ("Planned", "Postponed"), ("Passed", "Failed", "Re-inspected", "Cancelled", "Waived"))
+		for doctype in CHECK_DOCTYPES.values()
+	},
+}
+TITLES = {
+	"Anant Review Round": "Anant reviews",
+	"Anant Deadline Extension": "Anant requests for more time",
+	"Anant Handover": "Anant hand overs",
+	"Anant Collaboration Request": "Anant collaboration requests",
+	"Anant Quality Inspection": "Anant quality inspections",
+	"Anant Safety Inspection": "Anant safety inspections",
+}
+# the kind of row on the Approvals screen -> its doctype
+APPROVAL_DOCTYPES = {
+	"extension": "Anant Deadline Extension",
+	"handover": "Anant Handover",
+	"leave": "Anant Handover",
+	"help": "Anant Collaboration Request",
+	"help_info": "Anant Collaboration Request",
+}
 
 
-def _hours_by_company() -> dict:
-	cache = getattr(frappe.local, "anant_sla_hours", None)
-	if cache is None:
-		cache = frappe.local.anant_sla_hours = {
-			r.company: r
-			for r in frappe.get_all(
-				"Anant Company Settings",
-				fields=["company", "review_sla_hours", "approval_sla_hours", "check_sla_hours", "enable_morning_digest"],
-			)
-		}
-	return cache
+def sla_name(doctype: str, company: str | None = None) -> str:
+	"""The Service Level name (the agreement's own title) Anant uses for doctype and company."""
+	return f"{TITLES[doctype]} - {company}" if company else TITLES[doctype]
 
 
-def sla_hours(kind: str, company: str | None) -> int:
-	row = _hours_by_company().get(company)
-	value = cint(row.get(FIELD[kind])) if row else 0
-	return value or DEFAULT_HOURS[kind]
-
-
-def annotate(rows, kind: str, since_field: str):
-	"""Add age_hours, sla_hours and sla_breached to each row (dicts or frappe._dict)."""
-	now = now_datetime()
-	for r in rows:
-		since = r.get(since_field) or r.get("creation")
-		if not since:
-			continue
-		age = max(time_diff_in_hours(now, get_datetime(since)), 0)
-		limit = sla_hours(kind, r.get("company"))
-		r["age_hours"] = int(age)
-		r["sla_hours"] = limit
-		r["sla_breached"] = 1 if age > limit else 0
-	return rows
-
-
-# ---------------------------------------------------------------- scheduled jobs
-
-
-def _already_escalated(doctype: str, name: str) -> bool:
-	return bool(
-		frappe.db.exists(
-			"Anant Activity",
-			{"activity_type": "Escalation", "reference_doctype": doctype, "reference_name": name},
-		)
+def agreement(doctype: str, company: str | None = None) -> str | None:
+	"""The Service Level Agreement Anant made for doctype (and company), if it is there."""
+	return frappe.db.get_value(
+		"Service Level Agreement", {"service_level": sla_name(doctype, company), "document_type": doctype}
 	)
 
 
-def _escalate(task_name: str, doc, users, subject: str, log_subject: str | None = None):
-	"""log_subject is what the task's activity shows (the task's users can read it), when it has
-	to say less than the managers' alert, for example without the inspector's name."""
-	activity.log(task_name, "Escalation", log_subject or subject, reference=doc, user="Administrator")
-	activity.notify(users, subject, doc=doc)
-	return True
+def sla_hours(doctype: str, company: str | None = None) -> float:
+	"""The hours a record of `doctype` may wait, from its Service Level Agreement."""
+	for name in filter(None, [agreement(doctype, company) if company else None, agreement(doctype)]):
+		seconds = frappe.db.get_value(
+			"Service Level Priority", {"parenttype": "Service Level Agreement", "parent": name}, "resolution_time"
+		)
+		if seconds:
+			return round(float(seconds) / 3600, 1)
+	return DEFAULT_HOURS[WAITS[doctype][0]]
 
 
-def _late_items(doctype: str, rows, kind: str, since_fields=("creation",)):
-	"""Rows over their service level that have not been escalated yet, with their task loaded.
-	A row whose task was deleted is skipped, so one orphan does not stop the hourly job."""
+def annotate(rows, doctype: str | None, since_field: str):
+	"""Add age_hours, sla_hours and sla_breached to each row. The breach is the Service Level
+	Agreement's own: Failed, or still waiting after its "Resolution By"."""
 	now = now_datetime()
+	by_doctype: dict[str, list] = {}
 	for r in rows:
-		since = next((r.get(f) for f in since_fields if r.get(f)), None)
-		if not since or time_diff_in_hours(now, get_datetime(since)) <= sla_hours(kind, r.company):
-			continue
-		if _already_escalated(doctype, r.name):
-			continue
-		if not r.task or not frappe.db.exists("Task", r.task):
-			continue
-		yield r, frappe.get_doc("Task", r.task), frappe.get_doc(doctype, r.name)
+		dt = doctype or APPROVAL_DOCTYPES.get(r.get("kind")) or r.get("doctype")
+		if dt in WAITS:
+			by_doctype.setdefault(dt, []).append(r)
+	for dt, items in by_doctype.items():
+		meta = frappe.get_meta(dt)
+		state = {}
+		if meta.has_field("agreement_status"):
+			state = {
+				s.name: s
+				for s in frappe.get_all(
+					dt,
+					filters={"name": ["in", [r.get("name") for r in items]]},
+					fields=["name", "agreement_status", "sla_resolution_by"],
+				)
+			}
+		for r in items:
+			since = r.get(since_field) or r.get("creation")
+			if not since:
+				continue
+			r["age_hours"] = int(max(time_diff_in_hours(now, get_datetime(since)), 0))
+			r["sla_hours"] = sla_hours(dt, r.get("company"))
+			s = state.get(r.get("name"))
+			due = s and s.sla_resolution_by
+			r["sla_due_by"] = due
+			r["sla_breached"] = 1 if s and (s.agreement_status == "Failed" or (due and get_datetime(due) < now)) else 0
+	return rows
 
 
-def check_breaches():
-	"""Hourly: tell managers once about each review, approval or check that is over its service
-	level."""
-	sent = 0
-	for r, task, doc in _late_items(
-		"Anant Review Round",
-		frappe.get_all(
-			"Anant Review Round",
-			filters={"status": ["in", ["Waiting for review", "Recommended"]]},
-			fields=["name", "task", "task_subject", "company", "submitted_on", "creation"],
-		),
-		"review",
-		("submitted_on", "creation"),
-	):
-		users = people_with_access_on(task, CAN_DECIDE, exclude=[m.user for m in task.anant_team])
-		sent += _escalate(r.task, doc, users, _("Review of {0} is over its service level").format(r.task_subject))
-	for doctype, filters, label in (
-		("Anant Deadline Extension", {"status": "Waiting for approval"}, _("Request for more time")),
-		("Anant Handover", {"status": "Waiting for approval"}, _("Hand over request")),
-		("Anant Collaboration Request", {"status": "Waiting for approval"}, _("Collaboration request")),
-	):
-		rows = frappe.get_all(doctype, filters=filters, fields=["name", "task", "task_subject", "company", "creation"])
-		for r, task, doc in _late_items(doctype, rows, "approval"):
-			users = people_with_access_on(task, CAN_DECIDE, exclude=[m.user for m in task.anant_team])
-			sent += _escalate(
-				r.task, doc, users, _("{0} on {1} is over its service level").format(label, r.task_subject)
-			)
-	for kind, doctype in CHECK_DOCTYPES.items():
-		rows = frappe.get_all(
-			doctype,
-			filters={"status": "Open"},
-			fields=["name", "task", "task_subject", "company", "opened_on", "creation", "inspector"],
+def service_level_doc(doctype: str, hours: float, company: str | None = None):
+	"""A Service Level Agreement for one of Anant's waiting doctypes (not saved)."""
+	kind, hold, done = WAITS[doctype]
+	seconds = int(float(hours) * 3600)
+	return frappe.get_doc(
+		{
+			"doctype": "Service Level Agreement",
+			"service_level": sla_name(doctype, company),
+			"document_type": doctype,
+			"description": _("How long Anant's {0} may wait.").format(_(TITLES[doctype].replace("Anant ", ""))),
+			"enabled": 1,
+			"default_service_level_agreement": 0 if company else 1,
+			"condition": f"doc.company == {company!r}" if company else None,
+			"default_priority": PRIORITY,
+			"holiday_list": HOLIDAY_LIST,
+			"apply_sla_for_resolution": 1,
+			"priorities": [
+				{"priority": PRIORITY, "response_time": seconds, "resolution_time": seconds, "default_priority": 1}
+			],
+			"support_and_resolution": [
+				{"workday": day, "start_time": "00:00:00", "end_time": "23:59:59"}
+				for day in ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+			],
+			"pause_sla_on": [{"status": s} for s in hold],
+			"sla_fulfilled_on": [{"status": s} for s in done],
+		}
+	)
+
+
+def ensure_basics():
+	"""What every Anant service level needs: the priority and an every-day holiday list."""
+	if not frappe.db.exists("Issue Priority", PRIORITY):
+		frappe.get_doc({"doctype": "Issue Priority", "name": PRIORITY}).insert(ignore_permissions=True)
+	if not frappe.db.exists("Holiday List", HOLIDAY_LIST):
+		frappe.get_doc(
+			{
+				"doctype": "Holiday List",
+				"holiday_list_name": HOLIDAY_LIST,
+				"from_date": "2020-01-01",
+				"to_date": "2099-12-31",
+			}
+		).insert(ignore_permissions=True)
+	frappe.db.set_single_value("Support Settings", "track_service_level_agreement", 1)
+
+
+def setup_service_levels(company_hours: dict | None = None):
+	"""Make Anant's Service Level Agreements that are missing: one for each waiting doctype, and one
+	per company whose hours differ (company_hours: {company: {"review": h, "approval": h, "check": h}})."""
+	ensure_basics()
+	for doctype, (kind, _hold, _done) in WAITS.items():
+		if not frappe.db.exists("Service Level Agreement", {"document_type": doctype, "default_service_level_agreement": 1}):
+			service_level_doc(doctype, DEFAULT_HOURS[kind]).insert(ignore_permissions=True)
+		for company, hours in (company_hours or {}).items():
+			wanted = hours.get(kind) or DEFAULT_HOURS[kind]
+			if wanted == DEFAULT_HOURS[kind] or agreement(doctype, company):
+				continue
+			service_level_doc(doctype, wanted, company).insert(ignore_permissions=True)
+	setup_breach_notifications()
+
+
+# ---------------------------------------------------------------- telling the managers
+
+NOTIFY_ROLES = {
+	"review": ("Anant Project Manager", "Projects Manager"),
+	"approval": ("Anant Project Manager", "Projects Manager"),
+	"check": ("Anant Quality Manager", "Anant Safety Manager", "Quality Manager", "Anant Project Manager"),
+}
+
+
+def notification_name(doctype: str) -> str:
+	return f"{TITLES[doctype]} over their service level"
+
+
+def setup_breach_notifications():
+	"""A standard Notification per waiting doctype: when its Service Level Agreement fails, the
+	managers get a system notification. Made once; change the people in the Notification."""
+	for doctype, (kind, _hold, _done) in WAITS.items():
+		name = notification_name(doctype)
+		if frappe.db.exists("Notification", name):
+			continue
+		subject = _("{0} on {1} is over its service level").format(
+			"{{ doc.doctype.replace('Anant ', '') }}", "{{ doc.task_subject or doc.task }}"
 		)
-		for r, task, doc in _late_items(doctype, rows, "check", ("opened_on", "creation")):
-			team = [m.user for m in task.anant_team]
-			users = people_with_access_on(task, MANAGE_CHECK[kind], exclude=team) + people_with_access_on(
-				task, CAN_DECIDE, exclude=team
-			)
-			sent += _escalate(
-				r.task,
-				doc,
-				users,
-				_("{0} inspection on {1} ({2}) is over its service level").format(
-					_(kind), r.task_subject, full_name(r.inspector) or _("no one assigned")
-				),
-				log_subject=_("{0} inspection on {1} is over its service level").format(_(kind), r.task_subject),
-			)
-	return sent
+		frappe.get_doc(
+			{
+				"doctype": "Notification",
+				"name": name,
+				"subject": subject,
+				"document_type": doctype,
+				"event": "Value Change",
+				"value_changed": "agreement_status",
+				"condition": "doc.agreement_status == 'Failed'",
+				"channel": "System Notification",
+				"enabled": 1,
+				"message": subject,
+				"recipients": [
+					{"receiver_by_role": role} for role in NOTIFY_ROLES[kind] if frappe.db.exists("Role", role)
+				],
+			}
+		).insert(ignore_permissions=True)
 
 
-def _digest_companies() -> set:
-	return {c for c, row in _hours_by_company().items() if cint(row.get("enable_morning_digest"))}
+# ---------------------------------------------------------------- reminders to the task's people
+
+REMINDERS = {
+	"Anant task due today": ("Days Before", 0, _("{0} is due today")),
+	"Anant task late": ("Days After", 1, _("{0} is past its end date")),
+}
 
 
-def digest_for(user: str, companies: set) -> dict:
-	"""What the morning summary tells one person, counted only in companies that ask for it."""
-	from anant.constants import CLOSED_STAGES
-	from anant.services.requests import approvals_for
-	from anant.services.reviews import queue
-
-	prev_user = frappe.session.user
-	frappe.set_user(user)
-	try:
-		mine = frappe.get_all(
-			"Anant Task Member", filters={"parenttype": "Task", "user": user}, pluck="parent"
-		)
-		tasks = frappe.get_all(
-			"Task",
-			filters={"name": ["in", mine or [""]], "company": ["in", list(companies) or [""]]},
-			fields=["name", "exp_end_date", "anant_stage"],
-		)
-		open_tasks = [t for t in tasks if t.anant_stage not in CLOSED_STAGES and t.exp_end_date]
-		due_today = [t for t in open_tasks if str(t.exp_end_date)[:10] == today()]
-		late = [t for t in open_tasks if str(t.exp_end_date)[:10] < today()]
-		# queue() returns at once for people with no review permission
-		reviews = [r for r in queue(user) if r.company in companies]
-		approvals = [a for a in approvals_for(user) if a.get("actionable") and a.get("company") in companies]
-	finally:
-		frappe.set_user(prev_user)
-	return {"due_today": len(due_today), "late": len(late), "reviews": len(reviews), "approvals": len(approvals)}
-
-
-def send_morning_digest():
-	"""Daily: one summary notification per active person, for companies that switch it on."""
-	companies = _digest_companies()
-	if not companies:
-		return 0
-	sent = 0
-	day = today()
-	users = frappe.get_all("User", filters={"enabled": 1, "user_type": "System User", "name": ["not in", ["Administrator", "Guest"]]}, pluck="name")
-	for user in users:
-		if frappe.db.exists(
-			"Anant Activity", {"activity_type": "Digest", "user": user, "on": [">=", day + " 00:00:00"]}
-		):
+def setup_task_reminders(companies=None, enabled: bool = False):
+	"""Two standard Notifications to each task's users: on the day a task is due, and the day after
+	when it is not finished. Made once, switched off unless asked (companies: only tasks of these
+	companies). Change or switch them on in Notification."""
+	condition = "doc.status not in ('Completed', 'Cancelled', 'Template')"
+	if companies:
+		condition += f" and doc.company in {tuple(sorted(companies))!r}"
+	for name, (event, days, words) in REMINDERS.items():
+		if frappe.db.exists("Notification", name):
 			continue
-		counts = digest_for(user, companies)
-		if not any(counts.values()):
-			continue
-		subject = _("Good morning. Due today: {0}. Late: {1}. Reviews waiting: {2}. Approvals waiting: {3}.").format(
-			counts["due_today"], counts["late"], counts["reviews"], counts["approvals"]
-		)
-		activity.log(None, "Digest", subject, user=user)
-		activity.notify(user, subject, doctype="Page", name="anant-my-work")
-		sent += 1
-	return sent
+		subject = words.format("{{ doc.subject }}")
+		frappe.get_doc(
+			{
+				"doctype": "Notification",
+				"name": name,
+				"subject": subject,
+				"document_type": "Task",
+				"event": event,
+				"days_in_advance": days,
+				"date_changed": "exp_end_date",
+				"condition_type": "Python",
+				"condition": condition,
+				"channel": "System Notification",
+				"enabled": 1 if enabled else 0,
+				"message": subject,
+				"recipients": [{"receiver_by_document_field": "user,anant_team"}],
+			}
+		).insert(ignore_permissions=True)

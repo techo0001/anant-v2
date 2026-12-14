@@ -105,11 +105,8 @@ ignore_links_on_delete = ["Anant Activity", "Anant Task Share"]
 
 # Performance points (EPS) will plug in later by reading the Anant Activity log.
 
-# Scheduled jobs: service-level alerts every hour, the optional morning summary each day.
-scheduler_events = {
-	"hourly": ["anant.services.sla.check_breaches"],
-	"daily": ["anant.services.sla.send_morning_digest"],
-}
+# No scheduled jobs of Anant's own: service levels are standard Service Level Agreements (their
+# hourly job marks late records), and alerts and reminders are standard Notifications.
 
 # Used by the check certificates: the inspector's name, or "Assigned inspector" under blind audit.
 jinja = {"methods": ["anant.services.checks.anant_inspector_name", "anant.services.templates.anant_reading"]}

@@ -1034,5 +1034,5 @@ def approvals_for(user: str | None = None) -> list[dict]:
 			out.append(req)
 	from anant.services import sla
 
-	sla.annotate(out, "approval", "creation")
+	sla.annotate(out, None, "creation")
 	return sorted(out, key=lambda r: str(r.get("creation")), reverse=True)  # newest first

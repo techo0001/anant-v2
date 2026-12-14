@@ -346,7 +346,7 @@ def check_list(kind: str):
 	out = checks.inspector_list(kind, include_all=include_all, include_planned=manager)
 	from anant.services import sla
 
-	sla.annotate(out["open"], "check", "opened_on")
+	sla.annotate(out["open"], CHECK_DOCTYPES[kind], "opened_on")
 	out["templates"] = len(templates.templates([kind]))
 	out["can_manage"] = manager
 	out["can_edit_templates"] = bool(frappe.has_permission(templates.TEMPLATE, "create"))

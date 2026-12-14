@@ -615,7 +615,7 @@ def queue(user: str | None = None) -> list[dict]:
 		out.append(r)
 	from anant.services import sla
 
-	sla.annotate(out, "review", "submitted_on")
+	sla.annotate(out, "Anant Review Round", "submitted_on")
 	return out
 
 

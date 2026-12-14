@@ -1348,28 +1348,60 @@ class TestDelegation(AnantTestCase):
 
 
 class TestSla(AnantTestCase):
-	def test_aging_and_one_alert_per_item(self):
+	def test_service_level_is_a_standard_agreement(self):
 		from anant.services import sla
 
+		sla.setup_service_levels()  # a new site gets these on install
 		task = self.make_task()
 		task = self.act("owner", task, "Start")
 		task = self.act("owner", task, "Submit for Review")
 		rnd = reviews.open_round(task.name)
-		frappe.db.set_value("Anant Review Round", rnd, "submitted_on", frappe.utils.add_to_date(None, hours=-30))
+		doc = frappe.get_doc("Anant Review Round", rnd)
+		self.assertEqual(doc.service_level_agreement, sla.agreement("Anant Review Round"))
+		self.assertEqual(doc.agreement_status, "First Response Due")
+		self.assertTrue(doc.sla_resolution_by)
+		self.assertEqual(sla.sla_hours("Anant Review Round"), 24)
+
+	def test_aging_and_one_alert_per_item(self):
+		from erpnext.support.doctype.service_level_agreement.service_level_agreement import (
+			fail_overdue_agreements,
+		)
+
+		from anant.services import sla
+
+		sla.setup_service_levels()
+		task = self.make_task()
+		task = self.act("owner", task, "Start")
+		task = self.act("owner", task, "Submit for Review")
+		rnd = reviews.open_round(task.name)
+		late = frappe.utils.add_to_date(None, hours=-30)
+		frappe.db.set_value(
+			"Anant Review Round", rnd, {"submitted_on": late, "response_by": late, "sla_resolution_by": late}
+		)
 		frappe.set_user(u("pm"))
 		row = next(r for r in reviews.queue() if r.name == rnd)
 		self.assertEqual(row.sla_breached, 1)
 		self.assertGreaterEqual(row.age_hours, 29)
 		frappe.set_user("Administrator")
-		sla.check_breaches()
-		self.assertEqual(
-			frappe.db.count("Anant Activity", {"activity_type": "Escalation", "reference_name": rnd}), 1
-		)
-		sla.check_breaches()
-		self.assertEqual(
-			frappe.db.count("Anant Activity", {"activity_type": "Escalation", "reference_name": rnd}), 1
-		)
+		# the standard hourly job fails the agreement, and the Notification tells the managers once
+		fail_overdue_agreements()
+		self.assertEqual(frappe.db.get_value("Anant Review Round", rnd, "agreement_status"), "Failed")
+		told = {"document_type": "Anant Review Round", "document_name": rnd, "for_user": u("pm")}
+		self.assertEqual(frappe.db.count("Notification Log", told), 1)
+		fail_overdue_agreements()
+		self.assertEqual(frappe.db.count("Notification Log", told), 1)
 
+	def test_task_reminders_go_to_the_task_users(self):
+		from anant.services import sla
+
+		sla.setup_task_reminders()
+		note = frappe.get_doc("Notification", "Anant task due today")
+		self.assertEqual((note.document_type, note.event, note.date_changed), ("Task", "Days Before", "exp_end_date"))
+		task = self.make_task(helpers=("helper",))
+		frappe.db.set_value("Task", task.name, "exp_end_date", frappe.utils.now_datetime())
+		self.assertIn(task.name, [d.name for d in note.get_documents_for_today()])
+		recipients = note.get_list_of_recipients(frappe.get_doc("Task", task.name), {})[0]
+		self.assertEqual(set(recipients), {u("owner"), u("helper")})
 
 class TestDependencies(AnantTestCase):
 	def test_blocked_until_predecessor_done(self):
@@ -2018,22 +2050,24 @@ class TestAuditPackaging(AnantTestCase):
 			self.assertTrue(frappe.db.has_index("tabAnant Activity", name))
 
 	def test_breach_job_skips_deleted_tasks(self):
+		from erpnext.support.doctype.service_level_agreement.service_level_agreement import (
+			fail_overdue_agreements,
+		)
 		from frappe.utils import add_to_date, now_datetime
 
 		from anant.services import sla
 
+		sla.setup_service_levels()
 		task = self.make_task()
 		task = self.act("owner", task, "Start")
 		task = self.act("owner", task, "Submit for Review")
 		rnd = reviews.open_round(task.name)
-		frappe.db.set_value("Anant Review Round", rnd, "submitted_on", add_to_date(now_datetime(), days=-10))
+		late = add_to_date(now_datetime(), days=-10)
+		frappe.db.set_value("Anant Review Round", rnd, {"submitted_on": late, "sla_resolution_by": late, "response_by": late})
 		frappe.db.delete("Task", task.name)  # an orphan left behind by a direct delete
-		sla.check_breaches()  # must not fail
-		self.assertFalse(
-			frappe.db.exists("Anant Activity", {"activity_type": "Escalation", "reference_name": rnd})
-		)
+		fail_overdue_agreements()  # must not fail
 
-	def test_queue_is_empty_without_a_review_duty(self):
+	def test_queue_is_empty_without_the_review_permission(self):
 		frappe.set_user(u("owner"))
 		self.assertEqual(reviews.queue(), [])
 

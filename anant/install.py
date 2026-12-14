@@ -486,6 +486,7 @@ def check_versions():
 def after_install():
 	setup()
 	setup_default_access()
+	setup_service_levels()
 	_bring_in_tasks()
 
 
@@ -763,6 +764,15 @@ def setup_settings():
 		settings.set(f, 1)
 	settings.flags.ignore_permissions = True
 	settings.save()
+
+
+def setup_service_levels():
+	"""On a new site only: a Service Level Agreement for each kind of waiting record, the
+	Notifications that tell managers when one runs late, and the task reminders (switched off)."""
+	from anant.services import sla
+
+	sla.setup_service_levels()
+	sla.setup_task_reminders()
 
 
 def setup_default_access():
