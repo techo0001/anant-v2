@@ -121,10 +121,18 @@ def boot_session(bootinfo):
 		settings = frappe.get_cached_doc("Anant Settings")
 	except Exception:
 		return
+	from anant.services.levels import approves_at_a_level
+
+	access = access_list()
+	home = home_page()
+	# a role that takes a review step in the live workflow (a Director, a Client) sees the
+	# Review Queue: the workflow itself is what lets them act there
+	if approves_at_a_level(frappe.session.user):
+		access.append("level_review")
+		home = home or "anant-review-queue"
 	bootinfo.anant = {
-		"access": access_list(),
-		"home": home_page(),
-		"setup_complete": bool(settings.setup_complete),
+		"access": access,
+		"home": home,
 		"features": {k: bool(settings.get(k)) for k in FEATURES},
 	}
 

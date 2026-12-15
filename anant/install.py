@@ -238,7 +238,17 @@ WORKFLOW_FIELDS = [
 		"label": "Anant ready-made template",
 		"fieldtype": "Check",
 		"read_only": 1,
+		"no_copy": 1,
 		"insert_after": "send_email_alert",
+	},
+	{
+		"fieldname": "anant_check_flaws",
+		"label": "Show Anant's advice about this workflow",
+		"fieldtype": "Check",
+		"default": "1",
+		"insert_after": "anant_template",
+		"depends_on": "eval:doc.document_type == 'Task'",
+		"description": "Anant Setup lists steps that look wrong (a stuck state, a way round a review). Advice never stops the workflow.",
 	},
 ]
 
@@ -519,10 +529,10 @@ def setup():
 	setup_project_access()
 	setup_workflow_templates()
 	mark_workflow_templates()
+	set_template_meanings()
 	add_indexes()
 	frappe.db.commit()
 	adopt_workflow()
-	meanings_onto_workflows()
 
 
 def mark_workflow_templates():
@@ -535,17 +545,24 @@ def mark_workflow_templates():
 			frappe.clear_document_cache("Workflow", name)
 
 
-def meanings_onto_workflows():
-	"""Workflows loaded before the meanings lived on the workflow get them from their Anant map, so
-	the Workflow builder shows them. Workflows that already have meanings are left alone."""
+def set_template_meanings():
+	"""Give Anant's ready-made workflows their meanings (Meaning in Anant on each state), so they
+	open in the Workflow builder ready to use or duplicate. Only inactive ones that have none: a
+	live workflow's meanings are the administrator's."""
 	from anant.services import workflows
 
-	try:
-		workflows.backfill_meanings()
-		frappe.db.commit()
-	except Exception:
-		frappe.db.rollback()
-		frappe.log_error(title="Anant could not copy state meanings onto the task workflows")
+	if not workflows.meanings_supported():
+		return
+	for name in workflow_templates():
+		if not frappe.db.exists("Workflow", name) or frappe.db.get_value("Workflow", name, "is_active"):
+			continue
+		wf = frappe.get_doc("Workflow", name)
+		if workflows.has_meanings(wf):
+			continue
+		wf_map = workflows.build_map(name, workflows.suggested_rows(name))
+		if wf_map and not workflows.check_map_fatal(wf_map):
+			workflows.write_meanings(wf_map)
+	workflows.clear_meta_cache()
 
 
 def setup_amendment_remarks():
@@ -1057,8 +1074,6 @@ def before_uninstall():
 	for name in ROLE_PROFILES:
 		if frappe.db.exists("Role Profile", name) and not frappe.db.exists("User", {"role_profile_name": name}):
 			frappe.delete_doc("Role Profile", name, ignore_permissions=True, force=True)
-	for name in frappe.get_all("Anant Workflow Map", pluck="name"):
-		frappe.delete_doc("Anant Workflow Map", name, ignore_permissions=True, force=True)
 	remove_site_records()
 	remove_permission_types()
 	frappe.clear_cache(doctype="Task")

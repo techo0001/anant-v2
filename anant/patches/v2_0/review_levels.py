@@ -23,6 +23,8 @@ def execute():
 
 	repair_v1_copy()
 
+	if not frappe.db.table_exists("Anant Workflow Map"):
+		return  # maps are read from the workflows themselves now
 	for name in frappe.get_all("Anant Workflow Map", pluck="name"):
 		wf_map = frappe.get_doc("Anant Workflow Map", name)
 		if not frappe.db.exists("Workflow", wf_map.workflow):
@@ -37,5 +39,3 @@ def execute():
 			for field in ("review_level", "level_label", "final_level"):
 				if new.get(field) is not None:
 					r.db_set(field, new[field], update_modified=False)
-		if wf_map.status == "Active":
-			levels.ensure_review_access(frappe.get_doc("Anant Workflow Map", name))

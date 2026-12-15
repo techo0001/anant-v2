@@ -10,7 +10,7 @@ Notification). Only build something of Anant's own when nothing standard does th
 
 - **Migrate must not change live behaviour.** `install.setup()` runs on every migrate. It may add
   what is missing; it must never switch or copy the live Task workflow, give permissions, or widen
-  them. Workflow maps only *propose* permissions (`levels.review_access_proposals`). Records made
+  them. Nothing in Anant gives permissions to roles; that is Role Permission Manager. Records made
   once for a site (Service Level Agreements, Notifications, the request approval workflow) are
   made on install or by a patch, never again on migrate.
 - **Separation of duties.** Nobody reviews, inspects or approves a task (or a request on it) they
@@ -30,6 +30,14 @@ Notification). Only build something of Anant's own when nothing standard does th
 - `services/stage_map.py` imports no other Anant service. Keep it that way; import it, not
   `workflows`, from new low-level code.
 - `legacy/` is the one-time v1 import. Nothing in the normal path imports it.
+
+## Standard screens first
+
+Anant keeps no copy of what a standard screen holds. What a workflow state means to Anant lives
+on the workflow (`Workflow Document State.anant_meaning` and friends, `workflows.build_map`
+reads it per request); permissions live in Custom DocPerm; templates in Quality Inspection
+Template. Don't add a doctype or a setup form for something the Workflow builder, Role
+Permission Manager or a standard doctype can hold.
 
 ## Doctype and page JSON
 

@@ -642,85 +642,14 @@ def round_view(rnd, task=None, wf_map=None, actions=None) -> dict:
 	}
 
 
-NEVER_AUTO_ACCESS = ("Administrator", "System Manager", "All", "Guest", "Desk User")
-
-
 def approves_at_a_level(user: str) -> bool:
 	"""True when one of the user's roles takes a step at a review level of a live workflow map (for
 	example a Director who approves through the workflow role, with no Anant permission)."""
 	mine = set(frappe.get_roles(user))
-	for name in frappe.get_all("Anant Workflow Map", filters={"status": "Active"}, pluck="name"):
-		wf_map = frappe.get_cached_doc("Anant Workflow Map", name)
-		for row in level_rows(wf_map):
-			if mine & set(roles_at(wf_map.workflow, row.workflow_state, wf_map)):
-				return True
-	return False
-
-
-def review_access_proposals(wf_map) -> list[dict]:
-	"""The permissions the roles of a review chain need to act, as rows {"access", "role", "label"}.
-	Nothing is given: the administrator agrees to them in Anant Setup (see give_access).
-
-	Every review-level role needs "Review submitted work" (Review Queue and the project access it
-	needs). The workflow's own role is what lets them approve at the final level, so a Director or
-	Client Approver needs nothing more. Only when the map asks for it ("Give final-level roles Team
-	Board & Approvals access") do final-level roles get "Decide on reviews and approve requests",
-	and never roles that do the work (have "Work on tasks"). Roles that already review or decide are
-	left out."""
-	from anant.constants import CAN_REVIEW, CAN_WORK
-	from anant.services.access import access_roles, label
-
+	wf_map = workflows.get_map()
 	if not wf_map:
-		return []
-	# a single review level counts too: its roles make the final decision
-	held = access_roles()
-	deciders = set(held.get(CAN_DECIDE, set()))
-	have = set(held.get(CAN_REVIEW, set())) | deciders
-	workers = set(held.get(CAN_WORK, set()))
-	out = []
-	for row in level_rows(wf_map):
-		final = is_final(row, wf_map)
-		for role in roles_at(wf_map.workflow, row.workflow_state, wf_map):
-			if role in NEVER_AUTO_ACCESS or role in deciders:
-				continue
-			if final and cint(wf_map.get("grant_decide_duty_on_final")) and role not in workers:
-				key = CAN_DECIDE
-			elif role in have:
-				continue
-			else:
-				key = CAN_REVIEW
-			row_out = {"access": key, "role": role, "label": label(key)}
-			if row_out not in out:
-				out.append(row_out)
-	return out
-
-
-def give_access(rows: list[dict]) -> list[str]:
-	"""Give the permissions an administrator agreed to (from review_access_proposals), as Custom
-	DocPerm rows like Role Permission Manager makes. Rows already held are skipped; roles that may
-	never get Anant permissions are refused. Returns "permission: role" per row given."""
-	from anant.constants import ACCESS_KEYS
-	from anant.install import setup_project_access
-	from anant.services.access import check_role_may_have_access, grant, label
-
-	added = []
-	for row in rows or []:
-		key, role = row.get("access"), row.get("role")
-		if key not in ACCESS_KEYS or not role:
-			continue
-		check_role_may_have_access(role)
-		if grant(key, role):
-			added.append(f"{label(key)}: {role}")
-	if added:
-		setup_project_access()
-	return added
-
-
-def ensure_review_access(wf_map) -> list[str]:
-	"""Give the roles of a review chain the permissions they need straight away (see
-	review_access_proposals). Only for explicit callers such as the v1 import; saving a map or
-	running migrate only proposes them."""
-	return give_access(review_access_proposals(wf_map))
+		return False
+	return any(mine & set(roles_at(wf_map.workflow, row.workflow_state, wf_map)) for row in level_rows(wf_map))
 
 
 def waiting_steps(user: str | None = None, limit: int = 100) -> list[dict]:
@@ -733,10 +662,7 @@ def waiting_steps(user: str | None = None, limit: int = 100) -> list[dict]:
 	field = workflows.state_field()
 	if not workflow or not field:
 		return []
-	# each company can have its own map of the workflow: gather the waiting states of all of them
-	companies = {None} | set(
-		frappe.get_all("Anant Workflow Map", filters={"workflow": workflow}, pluck="company", distinct=True)
-	)
+	companies = {None}
 	wf = frappe.get_cached_doc("Workflow", workflow)
 	mine = set(frappe.get_roles(user))
 	states = set()

@@ -20,8 +20,10 @@ bench --site <your-site> install-app anant
 bench build --app anant
 ```
 
-There are no steps after install. The first time an Anant administrator (or a System Manager) opens
-**Anant** from the apps screen, the Setup Wizard starts.
+There are no steps after install. Anant is set up in the standard screens: the Task workflow in the
+Workflow builder, permissions in Role Permission Manager, inspection templates in Quality Inspection
+Template, waiting times in Service Level Agreement. **Anant Setup** holds only what is Anant's own
+(features, companies, which workflow is live, bringing in existing tasks) and links to the rest.
 
 `bench migrate` re-runs the same setup steps, so updates need no manual work either.
 
@@ -39,15 +41,15 @@ There are no steps after install. The first time an Anant administrator (or a Sy
 | A Service Level Agreement for each kind of waiting record, a Notification for each that tells managers when one runs late, and two task reminder Notifications (switched off) | `anant/services/sla.py`, on a new site only |
 | The "Anant Deadline Extension Approval" workflow (one step: the roles that decide) | `anant/services/extension_flow.py`, on a new site only |
 | Two indexes on the Anant Activity log | `anant/install.py` (`add_indexes`) |
-| 3 ready-made Task workflows (Simple, With Review, With Review and Inspections), all inactive | `anant/install.py`, created only if missing |
+| 3 ready-made Task workflows (Simple, With Review, With Review and Inspections), all inactive, with a Meaning in Anant on each state | `anant/install.py`, created only if missing |
 | Every feature (reviews, inspections, extensions, hand over, collaboration) switched on in Anant Settings; switch them off there | `anant/install.py` (`setup_settings`) |
 | "work" and "assign_users" on Task for the default roles (the other permissions come in the doctype files) | `anant/install.py` (`setup_default_access`), on a new site only |
 | "Anant Stages" Kanban board on Task (standard Kanban, one column per stage) | `anant/anant/doctype/task/kanban_board/` |
-| Workspace, sidebar and 10 desk pages | `anant/anant/workspace/`, `anant/anant/sidebar/`, `anant/anant/page/` |
+| Workspace, sidebar and 11 desk pages | `anant/anant/workspace/`, `anant/anant/sidebar/`, `anant/anant/page/` |
 
 Uninstall removes the fields Anant added, the Custom DocPerm rows Anant added (it keeps a list, so
 rows your site made itself are left alone), Anant's Permission Types, unused Anant role profiles
-and the workflow maps. Where Anant's install made Frappe copy the standard Project or Quality Action
+and the Service Level Agreements, Notifications and request workflow it made. Where Anant's install made Frappe copy the standard Project or Quality Action
 permission rows into Custom DocPerm, and nobody changed them since, uninstall gives those doctypes
 their standard rows back.
 
@@ -63,14 +65,13 @@ what is missing, except the two marked *reverts*:
 | `setup_settings` | Switches the features on only on a new site |
 | `setup_quality_action_permissions`, `setup_template_permissions`, `setup_site_role_permissions`, `setup_project_access` | Adds Custom DocPerm rows that are missing; never for Guest, All, Desk User or roles without desk access |
 | `lock_service_doctypes` | *Reverts*: write, create and delete on Anant's service records (inspections, requests, review rounds) go back to administrators only. Each row it changes is listed in the Error Log |
-| `setup_workflow_templates`, `mark_workflow_templates` | Creates the ready-made workflows if missing, inactive |
+| `setup_workflow_templates`, `mark_workflow_templates`, `set_template_meanings` | Creates the ready-made workflows if missing, inactive; gives inactive ones without meanings their suggested meanings |
 | `add_indexes` | Adds missing indexes |
-| `adopt_workflow` | Never switches or copies the live workflow. Maps it with suggested stages only when it has no map; marks it "Needs review" when it has steps that cannot run on the site |
-| `meanings_onto_workflows` | Copies state meanings onto workflows that have none yet |
+| `adopt_workflow` | Never switches or copies the live workflow. Gives it suggested meanings only when none of its states has one; Anant Setup lists it as needing review when a state has no meaning or a step cannot run on the site |
 | Bringing in existing tasks | A background job, queued only when tasks lack a stage, a team or their shares |
 
-Migrate never gives Anant permissions: a workflow map only proposes them, and Anant Setup asks
-first. Service levels, notifications and the request approval workflow are made once (on install,
+Migrate never gives Anant permissions, and neither does anything else in Anant: they are given in
+Role Permission Manager. Service levels, notifications and the request approval workflow are made once (on install,
 or by the patch that brought them in); after that they are yours to change.
 
 ## How it fits the standard Projects app
@@ -81,11 +82,15 @@ or by the patch that brought them in); after that they are yours to change.
   `frappe.get_roles` adds that person's workflow roles for that one request only
   (`services/access.py`, `acting_roles`); and the Task form narrows the workflow buttons it shows
   to the steps Anant allows (`public/js/task.js`).
-- **Workflows are workflows.** Build a Task workflow in the Workflow builder, then map
-  each state to one of Anant's six stages in **Anant Setup > Workflows** (Not started, In progress, In
-  review, Changes needed, Done, Cancelled). Anant only switches a workflow on after you confirm;
-  `bench migrate` never switches or copies one. If someone edits the workflow later, or it has
-  steps whose conditions cannot run on the site, its map is marked "Needs review".
+- **Workflows are workflows.** Build a Task workflow in the Workflow builder and give each state
+  its **Meaning in Anant** there (To do, Working, Review, Final decision, Inspections, Changes
+  needed, Done, Cancelled), with an optional review level name and "Tell managers"; on each step,
+  "Reason needed". Anant keeps no copy: it reads the workflow itself, so an edit in the builder
+  counts at once. One workflow means the same for every company; use step conditions (for example
+  `doc.company == "..."`) for company paths. Anant only switches a workflow on after you confirm;
+  `bench migrate` never switches or copies one. **Anant Setup > Workflows** shows each state's
+  meaning and roles, states with no meaning, and advice (the flaw check, which you can switch off
+  on the workflow).
 - **Permissions are role permissions.** Role Permissions decide what each role may do, User
   Permissions on Company and Project decide which records people see. Task team members get the task
   shared with them. Reviewers, inspectors and invitees outside the team get read access only while
@@ -97,11 +102,11 @@ or by the patch that brought them in); after that they are yours to change.
 - **Deleting a task keeps its activity log**, with a last line saying who deleted it.
 - **Permissions, not role names.** What people may do in Anant is a permission on a doctype (for
   example "decide" on Anant Review Round, "inspect" on Anant Quality Inspection), given to roles
-  in Role Permission Manager or in Anant Setup > Roles and permissions, which writes the same
-  rows. Your own roles (Site Head, Junior Engineer) work without code changes. Every Anant screen
-  opens for desk users and shows what their permissions allow. Saving a workflow map only proposes
-  the permissions its review roles need; nothing is given until you agree. Guest, All, Desk User
-  and roles without desk access never count.
+  in Role Permission Manager. Your own roles (Site Head, Junior Engineer) work without code
+  changes. Every Anant screen opens for desk users and shows what their permissions allow. A role
+  that takes a review step in the live workflow (a Director, a Client) sees the Review Queue
+  without any Anant permission: the workflow is what lets it act. Guest, All, Desk User and roles
+  without desk access never count.
 - **Inspections use the standard quality records.** Templates are Quality Inspection Templates
   marked Quality or Safety for Anant, with standard parameters and acceptance criteria; readings
   are Quality Inspection Reading rows judged by the standard acceptance code; corrective actions
@@ -116,8 +121,8 @@ or by the patch that brought them in); after that they are yours to change.
 - **No workflow needed to start.** With no active Task workflow, stages follow the Task status
   (Open, Working, Pending Review, Completed, Cancelled). Anant reads the state field each workflow
   names for itself, so it never assumes a `workflow_state` column exists.
-- **Existing tasks come in automatically.** After install, after `bench migrate`, after the wizard
-  and whenever a workflow map goes live, a background job gives older tasks their stage and builds
+- **Existing tasks come in automatically.** After install, after `bench migrate`
+  and whenever a workflow with meanings goes live, a background job gives older tasks their stage and builds
   their task team from Assigned To (first person owns the task). **Anant Setup > Existing
   tasks** shows what is left and has a button to run it again.
 - **The stage board is the standard Kanban.** Dragging a card sets the Stage; Anant turns that into
@@ -164,7 +169,7 @@ bench --site <site> execute anant.legacy.v1_import.lock_v1_records
 | Quality inspections | Carry out quality inspections, Manage quality inspections, Decide |
 | Safety inspections | Carry out safety inspections, Manage safety inspections, Decide |
 | Reports | View reports, Decide, Manage quality / safety inspections |
-| Anant Setup, Setup Wizard | Manage Anant setup |
+| Anant Setup | Manage Anant setup |
 
 The Task form gains a stage track, a **Task** menu (Request collaboration, Ask for more time, Hand
 over task, Leave this task), a primary button for the next workflow step, and **Users** and

@@ -39,7 +39,7 @@ def translate_v1_condition(condition: str | None):
 def repair_v1_copy() -> str | None:
 	"""If the task workflow in use is a working copy made before Anant kept review levels, and its
 	original has v1 review conditions, make a new working copy that keeps the review levels, carry
-	the stage map over and use it. Returns the new workflow's name, or None when nothing changed."""
+	what its states mean over and use it. Returns the new workflow's name, or None when nothing changed."""
 	from anant.services import workflows
 
 	active = workflows.active_workflow()
@@ -58,13 +58,13 @@ def repair_v1_copy() -> str | None:
 	if sig(current) == sig(workflows.copied_transitions(src)):
 		return None
 	new = workflows.working_copy(original)
-	maps = frappe.get_all("Anant Workflow Map", filters={"workflow": active}, fields=["name", "company", "status"])
-	for m in maps:
-		rows = [r.as_dict() for r in frappe.get_doc("Anant Workflow Map", m.name).states]
+	old_map = workflows.build_map(active)
+	if old_map:
+		rows = [r.as_dict() for r in old_map.states]
 		for r in rows:
 			r["review_level"] = 0  # number the levels again for the copy
-		workflows.save_map(new, rows, m.company, activate=m.status == "Active" and not m.company)
-	if not maps:
+		workflows.save_map(new, rows, None, activate=True)
+	else:
 		workflows.save_map(new, workflows.suggested_rows(new), None, activate=True)
 	workflows.set_workflow_active(new)
 	return new

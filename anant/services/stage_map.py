@@ -1,6 +1,7 @@
 """The read model of Anant's stage maps: which workflow is live, the task's state, its map row
-and its stage. It imports no other Anant service, so reviews, levels, checks and step rules can use
-it without import cycles (audit F-15). workflows.py re-exports everything here for older callers.
+and its stage. It imports no other Anant service at module level, so reviews, levels, checks and
+step rules can use it without import cycles (audit F-15). workflows.py re-exports everything here
+for older callers.
 """
 
 import frappe
@@ -46,24 +47,15 @@ def task_state(task) -> str | None:
 	return task.get(field) if field else None
 
 
-def get_map(company: str | None, workflow: str | None = None):
-	"""The Active (or Needs review) map for this workflow and company, else the all-companies map."""
+def get_map(company: str | None = None, workflow: str | None = None):
+	"""Anant's map of the live (or given) Task workflow, read from the meanings set on its states in
+	the Workflow builder; None when it sets none. A workflow means the same for every company."""
 	workflow = workflow or active_workflow()
 	if not workflow:
 		return None
-	for comp in ([company] if company else []) + [None]:
-		name = frappe.db.get_value(
-			"Anant Workflow Map",
-			{
-				"workflow": workflow,
-				"company": comp or ["is", "not set"],
-				"status": ["in", ["Active", "Needs review"]],
-			},
-			"name",
-		)
-		if name:
-			return frappe.get_cached_doc("Anant Workflow Map", name)
-	return None
+	from anant.services.workflows import map_of  # read lazily: workflows imports this module
+
+	return map_of(workflow)
 
 
 def state_row(task, wf_map=None):

@@ -72,7 +72,8 @@ def rename_template_workflow():
 			values["action"] = NEW_ACTION
 		if values:
 			frappe.db.set_value("Workflow Transition", row.name, values, update_modified=False)
-	for m in frappe.get_all("Anant Workflow Map", filters={"workflow": OLD_WF}, pluck="name"):
+	maps = frappe.get_all("Anant Workflow Map", filters={"workflow": OLD_WF}, pluck="name") if frappe.db.table_exists("Anant Workflow Map") else []
+	for m in maps:
 		frappe.db.sql(
 			"update `tabAnant Workflow Map State` set workflow_state = %s where parent = %s and workflow_state = %s",
 			(NEW_STATE, m, OLD_STATE),
@@ -87,12 +88,8 @@ def rename_template_workflow():
 			frappe.db.sql(f"update `tabTask` set `{field}` = %s where `{field}` = %s", (NEW_STATE, OLD_STATE))  # nosec
 	frappe.clear_document_cache("Workflow", OLD_WF)
 	frappe.rename_doc("Workflow", OLD_WF, NEW_WF, force=True, show_alert=False)
-	rename_maps()
-	# the map remembers the workflow as it was mapped; take the renamed one as the mapped one
-	from anant.services.workflows import fingerprint
-
-	for m in frappe.get_all("Anant Workflow Map", filters={"workflow": NEW_WF}, pluck="name"):
-		frappe.db.set_value("Anant Workflow Map", m, "fingerprint", fingerprint(NEW_WF), update_modified=False)
+	if frappe.db.table_exists("Anant Workflow Map"):
+		rename_maps()
 	frappe.cache.hdel("workflow", "Task")
 
 
