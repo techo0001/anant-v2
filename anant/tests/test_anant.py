@@ -3802,3 +3802,50 @@ class TestPr6StructureAndQuality(AnantTestCase):
 		doc.save()
 		frappe.set_user("Administrator")
 		self.assertEqual(frappe.db.get_value("Task", task.name, "company"), company)
+
+
+class TestV1Sidebar(AnantTestCase):
+	"""The sidebar version 16 made from the v1 Anant menu sent the desktop icon to a dead page."""
+
+	def make(self, title, links):
+		frappe.get_doc({"doctype": "Module Def", "module_name": title, "custom": 1, "app_name": "anant"}).db_insert()
+		sb = frappe.get_doc(
+			{"doctype": "Sidebar", "title": title, "module": title, "standard": 0, "merged_from": '["Anant"]'}
+		)
+		sb.name = title
+		sb.db_insert()
+		for i, (link_type, link_to) in enumerate(links, 1):
+			row = frappe.get_doc(
+				{
+					"doctype": "Sidebar Item",
+					"parent": title,
+					"parenttype": "Sidebar",
+					"parentfield": "items",
+					"idx": i,
+					"label": link_to,
+					"type": "Link",
+					"link_type": link_type,
+					"link_to": link_to,
+				}
+			)
+			row.db_insert()
+
+	def test_old_sidebar_with_dead_links_goes(self):
+		from anant.patches.v2_0 import remove_v1_sidebar
+
+		if not frappe.db.has_column("Sidebar", "merged_from"):
+			self.skipTest("no merged sidebars on this version")
+		self.make("Anant Old Test", [("DocType", "Task Exit Request"), ("Page", "anant")])
+		self.make("Anant Kept Test", [("DocType", "Task Exit Request"), ("DocType", "User")])
+		try:
+			remove_v1_sidebar.execute()
+			self.assertFalse(frappe.db.exists("Sidebar", "Anant Old Test"))
+			self.assertFalse(frappe.db.exists("Module Def", "Anant Old Test"))
+			# a live link outside Anant keeps it
+			self.assertTrue(frappe.db.exists("Sidebar", "Anant Kept Test"))
+			self.assertTrue(frappe.db.exists("Sidebar", "Anant"))
+		finally:
+			for name in ("Anant Old Test", "Anant Kept Test"):
+				frappe.db.delete("Sidebar Item", {"parent": name, "parenttype": "Sidebar"})
+				frappe.db.delete("Sidebar", {"name": name})
+				frappe.db.delete("Module Def", {"name": name})
