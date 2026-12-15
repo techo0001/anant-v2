@@ -9,7 +9,7 @@ import frappe
 from frappe.tests import IntegrationTestCase
 from frappe.utils import add_days, getdate, today
 
-from anant.constants import CAN_DECIDE
+from anant.constants import CAN_DECIDE, CAN_REVIEW
 from anant.services import checks, levels, requests, reviews, workflows
 from anant.services.access import clear_cache, grant, has_access, revoke, roles_with
 
@@ -65,6 +65,18 @@ def taken_away(key, *roles):
 		for role in taken:
 			grant(key, role)
 		clear_cache()
+
+
+def clear_meanings(*names):
+	"""Take the Anant meanings off workflows' states, as if never set in the Workflow builder."""
+	frappe.db.sql(
+		"""update `tabWorkflow Document State` set anant_meaning=NULL, anant_level_label=NULL,
+		anant_notify_manager=0 where parent in %(names)s""",
+		{"names": names},
+	)
+	for name in names:
+		frappe.clear_document_cache("Workflow", name)
+	workflows.clear_meta_cache()
 
 
 def take_all_access(*roles):
@@ -251,12 +263,11 @@ class TestTeamAndStages(AnantTestCase):
 		self.assertEqual(task.anant_stage, "In progress")
 
 	def test_map_problems_are_plain(self):
-		wf_map = frappe.new_doc("Anant Workflow Map")
-		wf_map.workflow = WF
-		for r in workflows.suggested_rows(WF):
+		rows = workflows.suggested_rows(WF)
+		for r in rows:
 			r["is_closed"] = 0
 			r["stage"] = "In progress" if r["stage"] == "Done" else r["stage"]
-			wf_map.append("states", r)
+		wf_map = workflows.build_map(WF, rows)
 		# no closed state is advice, not a problem that stops the workflow
 		self.assertFalse(workflows.check_map_fatal(wf_map))
 		self.assertTrue(any("Closed (done)" in p for p in workflows.check_map_flaws(wf_map)))
@@ -780,13 +791,11 @@ class TestOldWorkflowCopy(AnantTestCase):
 
 
 	def test_migrate_never_switches_or_copies_the_live_workflow(self):
-		"""Audit F-01: migrate leaves a broken live workflow in place (marked for review) and
+		"""Audit F-01: migrate leaves a broken live workflow in place (shown as needing review) and
 		makes no working copy; the administrator decides in Anant Setup."""
 		old = self.make_old_workflow()
 		try:
 			workflows.set_workflow_active(old.name)
-			workflows.save_map(old.name, workflows.workflow_rows(old.name), None)
-			frappe.db.set_value("Anant Workflow Map", {"workflow": old.name}, "status", "Active")
 			copies = set(frappe.get_all("Workflow", filters={"name": ["like", f"{old.name} (working copy%"]}, pluck="name"))
 			result = workflows.adopt_workflow()
 			self.assertTrue(result["broken"])
@@ -795,9 +804,10 @@ class TestOldWorkflowCopy(AnantTestCase):
 			self.assertEqual(
 				set(frappe.get_all("Workflow", filters={"name": ["like", f"{old.name} (working copy%"]}, pluck="name")), copies
 			)
-			self.assertEqual(
-				frappe.db.get_value("Anant Workflow Map", {"workflow": old.name}, "status"), "Needs review"
-			)
+			# Anant Setup points the administrator at it
+			from anant.api.setup import state
+
+			self.assertIn(old.name, state()["needs_review"])
 		finally:
 			workflows.set_workflow_active(WF)
 			workflows.save_map(WF, workflows.suggested_rows(WF), None, activate=True)
@@ -1596,7 +1606,6 @@ class TestReviewLevels(AnantTestCase):
 		return self.act("owner", task, "Submit for Review")
 
 	def test_levels_are_found_in_workflow_order(self):
-		from anant.services import levels
 
 		wf_map = workflows.get_map(None)
 		found = levels.describe(wf_map)
@@ -1605,7 +1614,6 @@ class TestReviewLevels(AnantTestCase):
 		self.assertEqual(found[0]["roles"], ["Anant Reviewer"])
 
 	def test_tech_lead_then_team_lead(self):
-		from anant.services import levels
 
 		task = self.submitted()
 		self.assertEqual(task.anant_stage, "In review")
@@ -1642,7 +1650,6 @@ class TestReviewLevels(AnantTestCase):
 		workflow button either (not only from the Review Queue)."""
 		from frappe.model.workflow import apply_workflow
 
-		from anant.services import levels
 
 		task = self.submitted()
 		rnd = reviews.open_round(task.name)
@@ -1669,7 +1676,6 @@ class TestReviewLevels(AnantTestCase):
 
 	def test_owner_sees_tech_lead_changes(self):
 		from anant.api.home import my_work
-		from anant.services import levels
 
 		task = self.submitted()
 		rnd = reviews.open_round(task.name)
@@ -1685,7 +1691,6 @@ class TestReviewLevels(AnantTestCase):
 		self.assertEqual(waiting[0]["reason"], "Fix the cable schedule")
 
 	def test_team_lead_sends_back_with_reason(self):
-		from anant.services import levels
 
 		task = self.submitted()
 		rnd = reviews.open_round(task.name)
@@ -1725,7 +1730,6 @@ class TestReviewLevels(AnantTestCase):
 
 	def test_reviewer_covering_for_pm_decides_at_final_level(self):
 		from anant.api.task import set_delegation
-		from anant.services import levels
 		from anant.services.access import acting_roles, clear_delegation_cache
 
 		frappe.set_user(u("pm"))
@@ -2177,7 +2181,6 @@ class TestCustomWorkflows(AnantTestCase):
 	def tearDownClass(cls):
 		frappe.set_user("Administrator")
 		take_all_access(CLIENT_ROLE, DIRECTOR_ROLE)
-		frappe.db.delete("Anant Workflow Map", {"workflow": CUSTOM_WF})
 		super().tearDownClass()
 
 	def rows(self):
@@ -2193,8 +2196,9 @@ class TestCustomWorkflows(AnantTestCase):
 		frappe.set_user("Administrator")
 		self.wf_map, problems = workflows.save_map(CUSTOM_WF, self.rows(), None, activate=True, changes_actions="")
 		self.assertFalse(problems, problems)
-		# the administrator agrees to the permissions Anant proposes for the review levels
-		levels.give_access(self.wf_map.flags.access_proposed)
+		# the administrator gives the review-level roles "Review" in Role Permission Manager
+		grant(CAN_REVIEW, CLIENT_ROLE)
+		grant(CAN_REVIEW, DIRECTOR_ROLE)
 		frappe.clear_cache()
 
 	def tearDown(self):
@@ -2203,14 +2207,7 @@ class TestCustomWorkflows(AnantTestCase):
 		frappe.local.anant_changes_actions = None
 		frappe.clear_cache()
 
-	def test_map_accepts_approved_state_and_gives_permissions(self):
-		from anant.services.access import access_roles
-
-		held = access_roles()
-		# a final approver gets the Review Queue, not Team Board and Approvals, unless the map asks
-		self.assertNotIn(DIRECTOR_ROLE, held[CAN_DECIDE])
-		self.assertIn(DIRECTOR_ROLE, held["review"])
-		self.assertIn(CLIENT_ROLE, held["review"])
+	def test_map_accepts_approved_state(self):
 		self.assertIn("Approved", workflows.gated_states(frappe.get_doc("Workflow", CUSTOM_WF), self.wf_map))
 		warnings = workflows.check_map_flaws(self.wf_map)
 		self.assertTrue(any("Start Over" in w for w in warnings))
@@ -2247,12 +2244,6 @@ class TestCustomWorkflows(AnantTestCase):
 		workflows.save_map(CUSTOM_WF, self.rows(), None, activate=True, changes_actions="Needs Work")
 		self.assertTrue(workflows.needs_reason("Needs Work", None))
 
-	def test_saving_again_clears_needs_review(self):
-		frappe.db.set_value("Anant Workflow Map", self.wf_map.name, "status", "Needs review")
-		wf_map, problems = workflows.save_map(CUSTOM_WF, self.rows(), None)
-		self.assertFalse(problems)
-		self.assertEqual(wf_map.status, "Active")
-
 	def test_approving_into_an_approved_state_is_an_approval(self):
 		task = self.make_task()
 		task = self.act("owner", task, "Start")
@@ -2286,20 +2277,31 @@ class TestCustomWorkflows(AnantTestCase):
 			)
 		)
 
-	def test_changes_actions_come_from_live_maps_only(self):
+	def test_workflow_builder_changes_are_read_at_once(self):
+		"""Anant keeps no copy of the workflow: a change made in the Workflow builder is what
+		Anant uses next."""
 		workflows.save_map(CUSTOM_WF, self.rows(), None, activate=True, changes_actions="Needs Work")
 		self.assertTrue(workflows.needs_reason("Needs Work", None))
-		frappe.db.set_value("Anant Workflow Map", self.wf_map.name, "status", "Draft")
-		# both per-request caches: the map's list and the reason flags written onto the workflow
-		frappe.local.anant_changes_actions = None
-		frappe.local.anant_reason_overrides = None
+		wf = frappe.get_doc("Workflow", CUSTOM_WF)
+		for t in wf.transitions:
+			if t.action == "Needs Work":
+				t.anant_reason = ""
+		for st in wf.states:
+			if st.state == "Approved":
+				st.anant_meaning = "Done"
+		wf.save()
 		self.assertFalse(workflows.needs_reason("Needs Work", None))
+		row = next(r for r in workflows.get_map(None, CUSTOM_WF).states if r.workflow_state == "Approved")
+		self.assertEqual(row.stage, "Done")
+		self.assertFalse(frappe.db.exists("DocType", "Anant Workflow Map"))
 
 	def test_saving_a_live_map_with_problems_returns_them(self):
 		rows = [r for r in self.rows() if r["workflow_state"] != "Approved"]
-		wf_map, problems = workflows.save_map(CUSTOM_WF, rows, None)
+		_probe, problems = workflows.save_map(CUSTOM_WF, rows, None)
 		self.assertTrue(any("Approved" in p for p in problems))
-		self.assertEqual(wf_map.status, "Draft")
+		# nothing was written onto the workflow
+		saved = {r.workflow_state: r.stage for r in workflows.build_map(CUSTOM_WF).states}
+		self.assertEqual(saved["Approved"], "In progress")
 
 
 class TestSafetyFollowUp(AnantTestCase):
@@ -2433,10 +2435,13 @@ class TestAuditFollowUp(AnantTestCase):
 			"Changes Needed": "Changes needed",
 			"Completed": "Done",
 		}
-		wf_map = frappe.new_doc("Anant Workflow Map")
-		wf_map.workflow = GATE_WF
-		for st, stage in stages.items():
-			wf_map.append("states", {"workflow_state": st, "stage": stage, "open_review": int(st == "Under Review")})
+		wf_map = workflows.build_map(
+			GATE_WF,
+			[
+				{"workflow_state": st, "stage": stage, "open_review": int(st == "Under Review")}
+				for st, stage in stages.items()
+			],
+		)
 		wf = frappe.get_doc("Workflow", GATE_WF)
 		self.assertEqual(workflows.gated_states(wf, wf_map), {"Under Review"})
 		flaws = workflows.check_map_flaws(wf_map)
@@ -2632,7 +2637,7 @@ class TestNativeWorkflows(AnantTestCase):
 					"transitions": trs,
 				}
 			).insert()
-		frappe.db.delete("Anant Workflow Map", {"workflow": ["in", [NATIVE_A, NATIVE_B, NATIVE_BROKEN]]})
+		clear_meanings(NATIVE_A, NATIVE_B, NATIVE_BROKEN)
 		frappe.clear_cache()
 
 	@classmethod
@@ -2641,7 +2646,7 @@ class TestNativeWorkflows(AnantTestCase):
 		frappe.db.delete("Anant Delegation", {"from_user": "anant.depthead@example.com"})
 		_switch(WF)
 		take_all_access(SITE_LEAD, DEPT_HEAD)
-		frappe.db.delete("Anant Workflow Map", {"workflow": ["in", [NATIVE_A, NATIVE_B, NATIVE_BROKEN]]})
+		clear_meanings(NATIVE_A, NATIVE_B, NATIVE_BROKEN)
 		frappe.clear_cache()
 		super().tearDownClass()
 
@@ -2667,7 +2672,7 @@ class TestNativeWorkflows(AnantTestCase):
 	def test_setup_shows_live_states_and_roles(self):
 		from anant.api import setup
 
-		frappe.db.delete("Anant Workflow Map", {"workflow": NATIVE_B})
+		clear_meanings(NATIVE_B)
 		state = setup.state()
 		wf = next(w for w in state["workflows"] if w.name == NATIVE_B)
 		self.assertFalse(wf.loaded)
@@ -2702,7 +2707,6 @@ class TestNativeWorkflows(AnantTestCase):
 
 	def test_custom_roles_review_and_approve_without_anant_duty(self):
 		from anant.api import home
-		from anant.services import levels
 
 		task = self.submitted()
 		self.assertEqual(task.workflow_state, "Site Lead Review")
@@ -2730,7 +2734,6 @@ class TestNativeWorkflows(AnantTestCase):
 
 	def test_delegate_for_a_custom_approver_role(self):
 		from anant.api.task import set_delegation
-		from anant.services import levels
 		from anant.services.access import clear_delegation_cache
 
 		task = self.submitted()
@@ -2792,24 +2795,7 @@ class TestNativeWorkflows(AnantTestCase):
 
 
 class TestNativeUpgrade(AnantTestCase):
-	"""Maps made before the behaviour ticks get them from their old stages on migrate."""
-
-	def test_patch_ticks_rows_from_stages(self):
-		from anant.patches.v2_0 import native_workflow_states
-
-		name = workflows.get_map(None).name
-		frappe.db.sql(
-			"update `tabAnant Workflow Map State` set is_closed=0, is_cancelled=0, is_rework=0 where parent=%s", name
-		)
-		native_workflow_states.execute()
-		native_workflow_states.execute()  # safe to run again
-		rows = {r.workflow_state: r for r in frappe.get_all(
-			"Anant Workflow Map State", filters={"parent": name},
-			fields=["workflow_state", "stage", "is_closed", "is_cancelled", "is_rework"])}
-		self.assertEqual(rows["Completed"].is_closed, 1)
-		self.assertEqual(rows["Cancelled"].is_cancelled, 1)
-		self.assertEqual(rows["Changes Needed"].is_rework, 1)
-		self.assertEqual(rows["Working"].is_closed + rows["Working"].is_rework, 0)
+	def test_rework_states_are_changes_needed(self):
 		self.assertEqual(workflows.derive_stage(frappe._dict(is_rework=1)), "Changes needed")
 
 
@@ -2969,6 +2955,7 @@ class TestMeaningsOnWorkflow(AnantTestCase):
 		row = next(r for r in wf_map.states if r.workflow_state == "Working")
 		self.assertEqual(row.notify_manager, 1)
 		self.assertEqual(wf_map.status, "Active")
+		self.assertFalse(frappe.db.exists("DocType", "Anant Workflow Map"))
 
 	def test_a_state_left_without_a_meaning_flags_the_map(self):
 		if not workflows.meanings_supported():
@@ -2976,8 +2963,9 @@ class TestMeaningsOnWorkflow(AnantTestCase):
 		wf = frappe.get_doc("Workflow", WF)
 		self._state(wf, "Working").anant_meaning = None
 		wf.save()
-		name = frappe.db.get_value("Anant Workflow Map", {"workflow": WF, "company": ["is", "not set"]}, "name")
-		self.assertEqual(frappe.db.get_value("Anant Workflow Map", name, "status"), "Needs review")
+		from anant.api.setup import state
+
+		self.assertIn(WF, state()["needs_review"])
 
 	def test_step_reason_set_in_the_builder_comes_first(self):
 		if not frappe.get_meta("Workflow Transition").has_field("anant_reason"):
@@ -3036,17 +3024,16 @@ class TestSetupScreen(AnantTestCase):
 		self.assertGreater(flow["Template"][0], flow["Done"][0])
 
 	def test_copy_of_a_template_is_the_customers_own(self):
-		from anant.api.setup import copy_workflow
-
+		"""Duplicate in the Workflow form makes the customer's own copy, not another template."""
 		name = f"Our flow {frappe.generate_hash(length=5)}"
 		try:
-			self.assertEqual(copy_workflow(WF, name), name)
-			copy = frappe.get_doc("Workflow", name)
-			self.assertFalse(copy.is_active)
+			copy = frappe.copy_doc(frappe.get_doc("Workflow", WF), ignore_no_copy=False)
+			copy.workflow_name = name
+			copy.is_active = 0
+			copy.insert()
 			if frappe.get_meta("Workflow").has_field("anant_template"):
 				self.assertFalse(copy.get("anant_template"))
 			self.assertEqual([s.state for s in copy.states], [s.state for s in frappe.get_doc("Workflow", WF).states])
-			self.assertRaises(frappe.ValidationError, copy_workflow, WF, name)
 		finally:
 			if frappe.db.exists("Workflow", name):
 				frappe.delete_doc("Workflow", name, force=True)
@@ -3357,7 +3344,7 @@ class TestPr3ListsReportsWording(AnantTestCase):
 		frappe.set_user(u("pm"))
 		self.assertRaises(frappe.PermissionError, state)
 		frappe.set_user("Administrator")
-		self.assertTrue(state()["access"])
+		self.assertTrue(state()["workflows"])
 
 
 class TestPr4SecurityAndDataSafety(AnantTestCase):
@@ -3372,61 +3359,26 @@ class TestPr4SecurityAndDataSafety(AnantTestCase):
 		clear_delegation_cache()
 
 	# F-10 ---------------------------------------------------------------------------------------
-	def test_saving_a_map_proposes_permissions_and_gives_none(self):
+	def test_saving_a_map_gives_no_permissions(self):
 		from anant.constants import CAN_REVIEW
-		from anant.services import levels
 
-		wf_map = workflows.get_map(None, WF)
-		roles = {r for row in levels.level_rows(wf_map) for r in levels.roles_at(WF, row.workflow_state, wf_map)}
-		roles -= set(levels.NEVER_AUTO_ACCESS)
-		# take review and decide away from the level roles, so the save has something to propose
-		taken = [(key, role) for key in (CAN_REVIEW, CAN_DECIDE) for role in roles if revoke(key, role)]
-
-		def put_back():
-			for key, role in taken:
-				grant(key, role)
-			clear_cache()
-			frappe.db.commit()  # save_map runs the backfill, which commits; the rows must come back for good
-
-		self.addCleanup(put_back)
 		before = {key: roles_with(key) for key in (CAN_REVIEW, CAN_DECIDE)}
-		wf_map, problems = workflows.save_map(WF, workflows.suggested_rows(WF), None, activate=True)
+		_wf_map, problems = workflows.save_map(WF, workflows.suggested_rows(WF), None, activate=True)
 		self.assertFalse(problems)
 		clear_cache()
 		self.assertEqual(before, {key: roles_with(key) for key in (CAN_REVIEW, CAN_DECIDE)})
-		proposed = wf_map.flags.access_proposed
-		self.assertTrue(proposed)
-		self.assertTrue(all(p["role"] in roles for p in proposed))
 
 	# F-06 ---------------------------------------------------------------------------------------
 	def test_guest_and_all_cannot_get_permissions(self):
-		from anant.api.setup import save_access
 		from anant.constants import CAN_WORK
 		from anant.install import setup_project_access
-		from anant.services import levels
 
 		for role in ("Guest", "All", "Desk User"):
-			self.assertRaises(frappe.PermissionError, save_access, [{"access": CAN_WORK, "role": role}])
-			self.assertRaises(frappe.PermissionError, levels.give_access, [{"access": CAN_WORK, "role": role}])
 			self.assertRaises(frappe.PermissionError, grant, CAN_WORK, role)
 		setup_project_access()
 		self.assertFalse(frappe.db.exists("Custom DocPerm", {"parent": "Project", "role": ["in", ["Guest", "All"]]}))
 		# a permission given to "All" by hand in Role Permission Manager still counts for nobody
 		self.assertNotIn("All", roles_with(CAN_WORK))
-
-	def test_wizard_does_not_narrow_people_who_see_every_company(self):
-		from anant.api.setup import _apply_people
-
-		company = _company()
-		if not company:
-			self.skipTest("needs a company")
-		frappe.db.delete("User Permission", {"user": u("helper"), "allow": "Company"})
-		left = _apply_people([{"user": u("helper")}], [company])
-		self.assertEqual(left, [u("helper")])
-		self.assertFalse(frappe.db.exists("User Permission", {"user": u("helper"), "allow": "Company"}))
-		self.assertEqual(_apply_people([{"user": u("helper")}], [company], limit_new_users=True), [])
-		self.assertTrue(frappe.db.exists("User Permission", {"user": u("helper"), "allow": "Company"}))
-		frappe.db.delete("User Permission", {"user": u("helper"), "allow": "Company"})
 
 	# F-03 ---------------------------------------------------------------------------------------
 	def test_contributor_cannot_switch_off_the_team_guard(self):
@@ -3728,9 +3680,10 @@ class TestPr6StructureAndQuality(AnantTestCase):
 
 		from anant.services import stage_map
 
+		# at module level: a function may import lazily (no import cycle at load time)
 		tree = ast.parse(inspect.getsource(stage_map))
-		imported = {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)} | {
-			a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names
+		imported = {n.module for n in tree.body if isinstance(n, ast.ImportFrom)} | {
+			a.name for n in tree.body if isinstance(n, ast.Import) for a in n.names
 		}
 		self.assertFalse([m for m in imported if m and m.startswith("anant.services")])
 		# older callers still find everything through workflows
@@ -3818,26 +3771,6 @@ class TestPr6StructureAndQuality(AnantTestCase):
 				self.assertRaises(frappe.PermissionError, bulk_assign_owner, [task.name], u("helper"))
 			finally:
 				frappe.set_user("Administrator")
-
-	# F-25 ---------------------------------------------------------------------------------------
-	def test_a_failed_map_update_from_the_workflow_leaves_nothing_half_written(self):
-		wf = frappe.get_doc("Workflow", WF)
-		wf_map = workflows.get_map(None, WF)
-		before = (wf_map.modified, [r.stage for r in wf_map.states])
-		real = workflows.save_map
-
-		def half_then_fail(*args, **kwargs):
-			frappe.db.set_value("Anant Workflow Map", wf_map.name, "problems", "half written", update_modified=False)
-			raise RuntimeError("boom")
-
-		workflows.save_map = half_then_fail
-		try:
-			self.assertFalse(workflows.sync_map_from_workflow(wf))
-		finally:
-			workflows.save_map = real
-		self.assertNotEqual(frappe.db.get_value("Anant Workflow Map", wf_map.name, "problems"), "half written")
-		after = frappe.get_doc("Anant Workflow Map", wf_map.name)
-		self.assertEqual((after.modified, [r.stage for r in after.states]), before)
 
 	# F-26 ---------------------------------------------------------------------------------------
 	def test_migrate_logs_the_permission_rows_it_reverts(self):

@@ -1,31 +1,30 @@
-// Anant Setup: home for administrators. Workflows, roles and permissions, features, checks and companies.
+// Anant Setup: what only Anant knows (which workflow is in use and how Anant reads it, features,
+// companies, existing tasks, sample data), with links to the standard screens for everything else:
+// workflows are built in the Workflow builder, permissions in Role Permission Manager, inspection
+// templates in Quality Inspection Template, service levels in Service Level Agreement.
 anant.ui.register("anant-setup", __("Anant Setup"), (page) => {
 	let tab = "workflows";
-	page.set_primary_action(__("Run setup wizard"), () => frappe.set_route("anant-setup-wizard"), "es-line-arrow-up-right");
 	const TABS = [
 		["workflows", __("Workflows")],
-		["access", __("Roles and permissions")],
 		["features", __("Features")],
-		["checks", __("Inspection templates")],
 		["companies", __("Companies")],
 		["existing", __("Existing tasks")],
 		["data", __("Sample data")],
+		["elsewhere", __("Set in standard screens")],
 	];
 
 	const render = () =>
 		anant.ui.load(page, "setup.state", {}, (s) => {
 			const banner = s.needs_review.length
-				? `<div class="anant-banner" role="status">${__("The workflow {0} was changed in the Workflow builder. Check its settings.", [
-						s.needs_review.map((m) => `<strong>${anant.esc(m.workflow)}</strong>`).join(", ")])}</div>`
+				? `<div class="anant-banner" role="status">${__("The workflow {0} has states with no meaning in Anant. Set them in the Workflow builder.", [
+						s.needs_review.map((w) => `<a href="/app/workflow/${encodeURIComponent(w)}"><strong>${anant.esc(w)}</strong></a>`).join(", ")])}</div>`
 				: "";
-			const setup_note = s.setup_complete ? "" : `<div class="anant-banner">${__("Setup is not finished yet.")}
-				<a href="/app/anant-setup-wizard">${__("Open the setup wizard")}</a></div>`;
 			const pending = s.existing_tasks.no_stage + s.existing_tasks.no_team;
 			const tasks_note = pending && tab !== "existing"
 				? `<div class="anant-banner" role="status">${__("Some tasks are not in Anant yet.")}
 					<a href="#" data-goto-existing>${__("Bring them in")}</a></div>`
 				: "";
-			page.$body.html(`${setup_note}${banner}${tasks_note}
+			page.$body.html(`${banner}${tasks_note}
 				<div class="anant-tabs" role="tablist">${TABS.map(([k, l]) =>
 					`<button class="anant-tab ${k === tab ? "active" : ""}" role="tab" aria-selected="${k === tab}" data-tab="${k}">${l}</button>`).join("")}</div>
 				<div class="anant-tab-panel" role="tabpanel"></div>`);
@@ -39,7 +38,7 @@ anant.ui.register("anant-setup", __("Anant Setup"), (page) => {
 				render();
 			});
 			const $panel = page.$body.find(".anant-tab-panel");
-			({ workflows, access, features, checks, companies, existing, data })[tab]($panel, s);
+			({ workflows, features, companies, existing, data, elsewhere })[tab]($panel, s);
 		});
 
 	const workflows = ($p, s) => {
@@ -49,8 +48,7 @@ anant.ui.register("anant-setup", __("Anant Setup"), (page) => {
 			return `<span class="indicator-pill gray">${__("Not loaded")}</span>`;
 		};
 		const flags = (w) => {
-			const m = w.maps[0];
-			return `${m && m.status === "Needs review" ? `<span class="indicator-pill orange">${__("Changed in the Workflow builder")}</span>` : ""}
+			return `${w.unset ? `<span class="indicator-pill orange">${__("{0} states not set up", [w.unset])}</span>` : ""}
 				${w.flaw_count ? `<span class="indicator-pill orange">${__("{0} advice", [w.flaw_count])}</span>` : ""}
 				${w.broken.length ? `<span class="indicator-pill red">${__("Cannot run here")}</span>` : ""}`;
 		};
@@ -62,8 +60,6 @@ anant.ui.register("anant-setup", __("Anant Setup"), (page) => {
 			if (levels) parts.push(levels === 1 ? __("1 review level") : __("{0} review levels", [levels]));
 			const checks = st.filter((x) => x.checks_must_pass).length;
 			if (checks) parts.push(checks === 1 ? __("inspections at 1 state") : __("inspections at {0} states", [checks]));
-			const unset = w.loaded ? st.filter((x) => !x.meaning).length : 0;
-			if (unset) parts.push(`<span class="text-warning">${__("{0} not set up", [unset])}</span>`);
 			return parts.join(" · ");
 		};
 		// the states in the order work moves through them, with what each means and who acts
@@ -75,7 +71,7 @@ anant.ui.register("anant-setup", __("Anant Setup"), (page) => {
 					<td><span class="indicator-pill ${anant.esc(x.color || "gray")}">${anant.esc(x.name)}</span>
 						${x.reachable === false ? `<div class="small text-muted">${__("No step leads here")}</div>` : ""}</td>
 					<td>${x.meaning ? anant.esc(__(x.meaning)) + (w.loaded ? "" : ` <span class="text-muted small">(${__("suggested")})</span>`)
-						: `<span class="text-warning">${__("Not set up")}</span>`}</td>
+						: `<span class="text-warning">${__("Not set: Meaning in Anant")}</span>`}</td>
 					<td>${(x.roles || []).length && !x.is_closed && !x.is_cancelled ? anant.ui.role_badges(x.roles) : `<span class="text-muted">—</span>`}</td>
 					<td class="small">${(x.leads_to || []).length ? (x.leads_to || []).map((n) => anant.esc(n)).join(" · ") : `<span class="text-muted">—</span>`}</td>
 				</tr>`).join("")}</tbody></table></div>`;
@@ -90,7 +86,6 @@ anant.ui.register("anant-setup", __("Anant Setup"), (page) => {
 			const n = anant.esc(w.name);
 			const items = [
 				...extra,
-				`<li><a class="dropdown-item" href="#" data-map="${n}">${__("Configure")}</a></li>`,
 				`<li><a class="dropdown-item" href="#" data-flaws="${n}">${__("Check flaws")}</a></li>`,
 				`<li><a class="dropdown-item" href="/app/workflow/${encodeURIComponent(w.name)}">${__("Edit in Workflow builder")}</a></li>`,
 				...(w.broken.length ? [`<li><a class="dropdown-item" href="#" data-copy="${n}">${__("Make a working copy")}</a></li>`] : []),
@@ -111,10 +106,10 @@ anant.ui.register("anant-setup", __("Anant Setup"), (page) => {
 					<div class="anant-item-meta">${source(in_use)} · ${summary(in_use)}</div></div>
 					<div class="anant-item-actions">
 						${in_use.broken.length ? `<button class="btn btn-xs btn-primary" data-copy="${anant.esc(in_use.name)}">${__("Make a working copy")}</button>` : ""}
-						<button class="btn btn-xs ${in_use.broken.length ? "btn-default" : "btn-primary"}" data-map="${anant.esc(in_use.name)}">${__("Configure")}</button>
 						<button class="btn btn-xs btn-default" data-flaws="${anant.esc(in_use.name)}">${__("Check flaws")}</button>
-						<a class="btn btn-xs btn-default" href="/app/workflow/${encodeURIComponent(in_use.name)}">${__("Edit in Workflow builder")}</a></div></div>
+						<a class="btn btn-xs ${in_use.broken.length ? "btn-default" : "btn-primary"}" href="/app/workflow/${encodeURIComponent(in_use.name)}">${__("Edit in Workflow builder")}</a></div></div>
 				${broken_note(in_use)}
+				<p class="text-muted small">${__("What each state means to Anant, the name of each review level, who is told and which steps ask for a reason are set on the workflow itself in the Workflow builder (Meaning in Anant, Review level name, Tell managers, Reason needed). Anant reads them from there.")}</p>
 				<details class="anant-wf-states"><summary>${__("Show states ({0})", [(in_use.states || []).length])}</summary>${states_table(in_use)}</details>
 			</div>`
 			: anant.ui.empty(__("No task workflow is in use yet. Enable one below, or use a ready-made template."));
@@ -137,12 +132,12 @@ anant.ui.register("anant-setup", __("Anant Setup"), (page) => {
 
 		const templates_html = templates.length
 			? `<details class="anant-wf-templates"><summary>${__("Ready-made templates ({0})", [templates.length])}</summary>
-				<p class="text-muted small">${__("Starting points that come with Anant. Make your own copy to change it in the Workflow builder; the original stays as it is.")}</p>
+				<p class="text-muted small">${__("Starting points that come with Anant. To change one, open it in the Workflow builder and use Duplicate; the original stays as it is.")}</p>
 				<div class="anant-table-wrap"><table class="table table-sm anant-wf-table"><tbody>${templates.map((w) => `<tr data-wf-row="${anant.esc(w.name)}">
 					<td><a href="#" data-toggle-states="${anant.esc(w.name)}" class="anant-wf-name">${anant.esc(w.name)}</a>
 						<div class="anant-item-meta">${summary(w)}</div></td>
 					<td class="text-right"><div class="anant-row-actions">
-						<button class="btn btn-xs btn-default" data-use-template="${anant.esc(w.name)}">${__("Use this template")}</button>
+						<a class="btn btn-xs btn-default" href="/app/workflow/${encodeURIComponent(w.name)}">${__("Open to duplicate")}</a>
 						${more_menu(w, [`<li><a class="dropdown-item" href="#" data-enable="${anant.esc(w.name)}">${__("Enable as it is")}</a></li>`])}</div></td>
 				</tr>
 				<tr class="anant-wf-states-row" data-states-for="${anant.esc(w.name)}" hidden><td colspan="2">${states_table(w)}</td></tr>`).join("")}</tbody></table></div>
@@ -152,8 +147,7 @@ anant.ui.register("anant-setup", __("Anant Setup"), (page) => {
 		$p.html(
 			anant.ui.section(__("Workflow in use"), current,
 				`<a class="btn btn-xs btn-default" href="/app/workflow/new?document_type=Task">${__("Create new workflow")}</a>`) +
-			anant.ui.section(__("Other task workflows"), others_html + templates_html) +
-			`<div class="anant-map-host"></div>`
+			anant.ui.section(__("Other task workflows"), others_html + templates_html)
 		);
 		// links in the menus that stand for an action must not change the page address
 		$p.on("click", "a[href='#']", (e) => e.preventDefault());
@@ -170,22 +164,10 @@ anant.ui.register("anant-setup", __("Anant Setup"), (page) => {
 				if (!hit) $(this).next("[data-states-for]").attr("hidden", true);
 			});
 		});
-		$p.find("[data-use-template]").on("click", function () {
-			const wf = String($(this).data("use-template"));
-			frappe.prompt(
-				[{ fieldtype: "Data", fieldname: "name", label: __("Name of your workflow"), reqd: 1, default: wf.replace(/^Anant /, "") + " " + __("(our copy)") }],
-				(v) => anant.call("setup.copy_workflow", { workflow: wf, name: v.name }).then((name) => {
-					frappe.show_alert({ message: __("Created {0}. Change it in the Workflow builder, then Configure and Enable it here.", [anant.esc(name)]), indicator: "green" }, 8);
-					render();
-				}),
-				__("Use {0}", [wf]),
-				__("Make my copy")
-			);
-		});
 		const make_copy = (wf, btn) =>
 			frappe.confirm(__("Make an inactive copy of {0} without the steps that cannot run here? The original is not changed.", [anant.esc(wf)]),
 				() => anant.call("setup.make_working_copy", { workflow: wf }, btn).then((name) => {
-					frappe.show_alert({ message: __("Created {0}. Configure it and press Enable.", [anant.esc(name)]), indicator: "green" }, 8);
+					frappe.show_alert({ message: __("Created {0}. Check its meanings in the Workflow builder, then press Enable.", [anant.esc(name)]), indicator: "green" }, 8);
 					render();
 				}));
 		$p.find("[data-copy]").on("click", function () { make_copy(String($(this).data("copy")), this); });
@@ -230,7 +212,7 @@ anant.ui.register("anant-setup", __("Anant Setup"), (page) => {
 							.then((r) => {
 								d.hide();
 								frappe.show_alert({ message: __("{0} is now the task workflow. {1} open tasks moved.", [anant.esc(wf), r.migrated || 0]), indicator: "green" }, 8);
-								anant.setup.offer_access(r.access_proposed, render);
+								render();
 							});
 					},
 				});
@@ -239,53 +221,6 @@ anant.ui.register("anant-setup", __("Anant Setup"), (page) => {
 					${pv.conflicts.length ? `<p><b>${__("Move open tasks")}</b>: ${__("these states are not in {0}. Pick where their tasks go.", [anant.esc(wf)])}</p>` : ""}`);
 				if (pv.flaws.length) anant.setup.show_flaws(d.get_field("flaws").$wrapper, pv.flaws);
 				d.show();
-			});
-		});
-		const open_map = (wf, company) => {
-			const $host = $p.find(".anant-map-host").html(anant.ui.loading(3));
-			anant.get("setup.workflow_preview", { workflow: wf, company: company || null }).then((pv) => {
-				const companies = pv.companies || [];
-				const picker = companies.length > 1
-					? `<label class="anant-map-company">${__("Settings for")}
-						<select class="form-control input-sm" data-company aria-label="${__("Company")}">
-							<option value="">${__("All companies")}</option>
-							${companies.map((c) => `<option value="${anant.esc(c)}" ${c === company ? "selected" : ""}>${anant.esc(c)}</option>`).join("")}
-						</select></label>
-						<p class="text-muted small">${__("Only one task workflow runs at a time. Company settings give that workflow different review steps and inspections for one company; put company conditions on the workflow's steps for different paths.")}</p>`
-					: "";
-				$host.html(anant.ui.section(__("Workflow: {0}", [wf]), `${picker}<div class="anant-map"></div>`,
-					`<div class="anant-item-actions"><button class="btn btn-xs btn-default" data-save="0">${__("Save")}</button>
-					${pv.is_active ? `<button class="btn btn-xs btn-primary" data-save="1">${__("Save and keep using")}</button>` : ""}</div>`));
-				$host.find("[data-company]").on("change", function () { open_map(wf, $(this).val() || null); });
-				const read = anant.setup.map_editor($host.find(".anant-map"), pv);
-				$host[0].scrollIntoView({ block: "start" }); // the editor opens below the list of workflows
-				$host.find("[data-save]").on("click", function () {
-					const activate = $(this).data("save");
-					const args = { workflow: wf, rows: read(), activate, company: company || null, ...read.settings() };
-					anant.call("setup.save_workflow_map", args, this).then((r) => {
-						if (r.problems.length) return anant.setup.show_problems($host.find(".anant-problems"), r.problems);
-						frappe.show_alert({ message: __("Saved"), indicator: "green" });
-						const flaws = (r.warnings || []).length && read.settings().flaw_check_enabled;
-						anant.setup.offer_access(r.access_proposed, () => {
-							if (flaws) anant.setup.show_flaws($host.find(".anant-flaws"), r.warnings);
-							else render();
-						});
-					});
-				});
-			});
-		};
-		$p.find("[data-map]").on("click", function () { open_map(String($(this).data("map")), null); });
-	};
-
-	const access = ($p, s) => {
-		$p.html(anant.ui.section(__("Roles and permissions"), `<div class="anant-access"></div>`,
-			`<a class="btn btn-xs btn-default" href="/app/permission-manager">${__("Role Permission Manager")}</a>
-			<button class="btn btn-xs btn-primary" data-save>${__("Save")}</button>`));
-		const read = anant.setup.access_editor($p.find(".anant-access"), s);
-		$p.find("[data-save]").on("click", function () {
-			anant.call("setup.save_access", { rows: JSON.stringify(read()) }, this).then((rows) => {
-				s.access = rows;
-				frappe.show_alert({ message: __("Permissions saved. People see the new screens after they reload."), indicator: "green" });
 			});
 		});
 	};
@@ -299,37 +234,6 @@ anant.ui.register("anant-setup", __("Anant Setup"), (page) => {
 			const out = {};
 			$p.find("[data-k]").each(function () { out[$(this).data("k")] = this.checked ? 1 : 0; });
 			anant.call("setup.save_features", { features: out }, this).then(() => frappe.show_alert({ message: __("Saved"), indicator: "green" }));
-		});
-	};
-
-	let check_filter = "";
-	const checks = ($p, s) => {
-		const list = s.templates.filter((t) => !check_filter || t.check_type === check_filter);
-		const type_btn = (v, l) => `<button class="btn btn-xs ${check_filter === v ? "btn-primary" : "btn-default"}" data-type="${v}">${l}</button>`;
-		const rows = list.map((t) => `<div class="anant-item"><div class="anant-item-main">
-			<div class="anant-item-title"><a href="/app/quality-inspection-template/${encodeURIComponent(t.name)}">${anant.esc(t.name)}</a>
-			<span class="indicator-pill ${t.check_type === "Safety" ? "orange" : "blue"}">${__(t.check_type)}</span>
-			${t.enabled ? "" : `<span class="indicator-pill gray">${__("Switched off")}</span>`}</div>
-			<div class="anant-item-meta">${__("{0} points to inspect", [t.points])} · ${t.rules ? __("{0} rules pick it for tasks", [t.rules]) : __("Picked by hand")}
-			${t.description ? " · " + anant.esc(t.description) : ""}</div></div>
-			<div class="anant-item-actions"><button class="btn btn-xs btn-default" data-toggle="${anant.esc(t.name)}" data-on="${t.enabled ? 0 : 1}">${t.enabled ? __("Switch off") : __("Switch on")}</button>
-			<a class="btn btn-xs btn-default" href="/app/quality-inspection-template/${encodeURIComponent(t.name)}">${__("Edit")}</a></div></div>`).join("");
-		$p.html(anant.ui.section(__("Inspection templates"),
-			`<p class="text-muted">${__("A template is the list of points an inspector goes through. Rules pick templates for tasks by task type, project type or project.")}</p>
-			<div class="anant-item-actions" style="margin-bottom: var(--margin-sm)">${type_btn("", __("All"))}${type_btn("Quality", __("Quality"))}${type_btn("Safety", __("Safety"))}</div>
-			${rows || anant.ui.empty(__("No inspection templates yet."))}`,
-			`<div class="anant-item-actions"><button class="btn btn-xs btn-default" data-sample>${__("Load samples")}</button>
-			<button class="btn btn-xs btn-primary" data-new>${__("New template")}</button></div>`));
-		$p.find("[data-type]").on("click", function () {
-			check_filter = $(this).data("type") || "";
-			checks($p, s);
-		});
-		$p.find("[data-new]").on("click", () => frappe.new_doc("Quality Inspection Template", { anant_inspection_type: check_filter || "Quality" }));
-		$p.find("[data-toggle]").on("click", function () {
-			anant.call("setup.set_template_enabled", { name: $(this).data("toggle"), enabled: $(this).data("on") }, this).then(render);
-		});
-		$p.find("[data-sample]").on("click", function () {
-			anant.call("setup.load_sample_templates", {}, this).then(render);
 		});
 	};
 
@@ -373,6 +277,28 @@ anant.ui.register("anant-setup", __("Anant Setup"), (page) => {
 		$p.find("[data-make]").on("click", function () { anant.call("setup.create_demo", {}, this).then(render); });
 		$p.find("[data-del]").on("click", function () {
 			frappe.confirm(__("Delete the sample project and its tasks?"), () => anant.call("setup.delete_demo", {}, this).then(render));
+		});
+	};
+	// Everything else is set where it is set for the rest of the site.
+	const elsewhere = ($p, s) => {
+		const link = (href, title, text) => `<div class="anant-item"><div class="anant-item-main">
+			<div class="anant-item-title"><a href="${href}">${title}</a></div><div class="anant-item-meta">${text}</div></div>
+			<div class="anant-item-actions"><a class="btn btn-xs btn-default" href="${href}">${__("Open")}</a></div></div>`;
+		$p.html(anant.ui.section(__("Set in standard screens"), [
+			link("/app/workflow?document_type=Task", __("Workflow"), __("Task workflows: their states, steps and who takes them, and what each state means to Anant.")),
+			link("/app/permission-manager/Anant%20Review%20Round", __("Role Permission Manager"),
+				__("Who may do what in Anant: decide and review (Anant Review Round), inspect and manage (the inspections), work and assign users (Task), nominate (Anant Handover), set up Anant (Anant Settings) and view reports (Anant Activity).")),
+			link("/app/role-profile", __("Role Profile"), __("Sets of roles to give people, such as the Anant role profiles.")),
+			link("/app/user", __("User"), __("People, their roles and, under User Permissions, the companies and projects they may see.")),
+			link("/app/quality-inspection-template?anant_inspection_type=%5B%22is%22%2C%22set%22%5D", __("Quality Inspection Template"),
+				__("Inspection templates: the points to check, what passes, and the rules that plan them on tasks. Mark a template Quality or Safety under Anant.")),
+			link("/app/service-level-agreement", __("Service Level Agreement"), __("How long reviews, approvals and inspections may wait, on which days and hours.")),
+			link("/app/notification", __("Notification"), __("Who is told when something runs late, and the task reminders.")),
+		].join("") + `<div class="anant-item-actions" style="margin-top: var(--margin-sm)">
+			<button class="btn btn-xs btn-default" data-sample>${__("Load sample inspection templates")}</button></div>`));
+		$p.find("[data-sample]").on("click", function () {
+			anant.call("setup.load_sample_templates", {}, this).then((made) =>
+				frappe.show_alert({ message: __("{0} sample templates added", [(made || []).length]), indicator: "green" }));
 		});
 	};
 	return render;

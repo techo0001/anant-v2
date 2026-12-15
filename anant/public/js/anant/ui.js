@@ -26,6 +26,7 @@ anant.ACCESS = {
 	MANAGE_SAFETY: "manage_safety",
 	ASSIGN: "assign",
 	HANDOVER: "handover",
+	LEVEL_REVIEW: "level_review", // a role that takes a review step in the live workflow
 };
 anant.ACCESS_LABELS = {
 	SETUP: __("Set up Anant"),
@@ -39,6 +40,7 @@ anant.ACCESS_LABELS = {
 	MANAGE_SAFETY: __("Manage safety inspections"),
 	ASSIGN: __("Assign task users"),
 	HANDOVER: __("Nominate hand over"),
+	LEVEL_REVIEW: __("A review step in the task workflow"),
 };
 
 // Screens in sidebar order, with the permissions that show them.
@@ -46,7 +48,7 @@ anant.SCREENS = [
 	{ route: "anant-my-work", label: __("My Work"), icon: "house", access: ["WORK"] },
 	{ route: "anant-team-board", label: __("Team Board"), icon: "layout-dashboard", access: ["DECIDE"] },
 	{ route: "anant-approvals", label: __("Approvals"), icon: "inbox", access: ["DECIDE"] },
-	{ route: "anant-review-queue", label: __("Review Queue"), icon: "clipboard-check", access: ["REVIEW", "DECIDE"] },
+	{ route: "anant-review-queue", label: __("Review Queue"), icon: "clipboard-check", access: ["REVIEW", "DECIDE", "LEVEL_REVIEW"] },
 	{ route: "anant-quality-inspections", label: __("Quality inspections"), icon: "badge-check", access: ["QUALITY", "MANAGE_QUALITY", "DECIDE"] },
 	{ route: "anant-safety-inspections", label: __("Safety inspections"), icon: "shield-check", access: ["SAFETY", "MANAGE_SAFETY", "DECIDE"] },
 	{ route: "anant-reports", label: __("Reports"), icon: "chart-column", access: ["REPORTS", "DECIDE", "MANAGE_QUALITY", "MANAGE_SAFETY"] },
@@ -610,10 +612,9 @@ anant.ui.load = (page, method, args, render) => {
 		});
 };
 
-// Send people to the setup wizard on first visit, otherwise to their home screen.
+// Send people to their home screen.
 anant.go_home = () => {
 	const b = anant.boot();
-	if (!b.setup_complete && anant.can("SETUP")) return frappe.set_route("anant-setup-wizard");
 	if (b.home) return frappe.set_route(b.home);
 	frappe.msgprint(__("You have no Anant permissions yet. Ask your Anant administrator."));
 };

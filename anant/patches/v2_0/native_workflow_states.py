@@ -8,7 +8,7 @@ STAGE_FLAGS = {"Done": "is_closed", "Cancelled": "is_cancelled", "Changes needed
 
 
 def execute():
-	if not frappe.db.has_column("Anant Workflow Map State", "is_closed"):
+	if not frappe.db.table_exists("Anant Workflow Map State") or not frappe.db.has_column("Anant Workflow Map State", "is_closed"):
 		return
 	rows = frappe.get_all(
 		"Anant Workflow Map State",

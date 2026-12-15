@@ -461,12 +461,9 @@ def _review_roles(user: str) -> tuple[set, set]:
 	if not workflow or not workflows.state_field():
 		return set(), set()
 	roles = set()
-	for name in frappe.get_all(
-		"Anant Workflow Map", filters={"workflow": workflow, "status": ["in", ["Active", "Needs review"]]}, pluck="name"
-	):
-		wf_map = frappe.get_cached_doc("Anant Workflow Map", name)
-		for row in levels.level_rows(wf_map):
-			roles |= set(levels.roles_at(workflow, row.workflow_state, wf_map))
+	wf_map = workflows.get_map(None, workflow)
+	for row in levels.level_rows(wf_map) if wf_map else []:
+		roles |= set(levels.roles_at(workflow, row.workflow_state, wf_map))
 	import frappe.permissions as perms
 
 	from anant.services.access import delegations_to

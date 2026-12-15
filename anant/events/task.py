@@ -249,7 +249,7 @@ def _check_mapped_state(doc, old_state, wf_map):
 		return
 	if workflows.state_row(doc, wf_map) is None:
 		frappe.throw(
-			_("The workflow state '{0}' is not set up in Anant yet. An Anant administrator has to set it up in Anant Setup > Workflows > Configure before tasks can move there.").format(new_state),
+			_("The workflow state '{0}' is not set up in Anant yet. An administrator has to set its Meaning in Anant in the Workflow builder before tasks can move there.").format(new_state),
 			title=_("State not set up"),
 		)
 
