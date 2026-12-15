@@ -25,3 +25,4 @@ anant.patches.v2_0.service_levels_to_sla
 anant.patches.v2_0.extension_approvals_to_workflow
 anant.patches.v2_0.handover_files_as_attachments
 anant.patches.v2_0.workflow_maps_onto_workflows
+anant.patches.v2_0.remove_v1_sidebar
