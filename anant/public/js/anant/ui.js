@@ -1,5 +1,5 @@
-// Anant shared UI: stage pills and track, page shell with duty-based sidebar, states and helpers.
-// Uses Frappe's own controls, indicator colours and dialogs so Anant looks like the rest of ERPNext.
+// Anant shared UI: stage pills and track, page shell with a sidebar that follows permissions, states and helpers.
+// Uses Frappe's own controls, indicator colours and dialogs so Anant looks like the rest of the desk.
 
 frappe.provide("anant.ui");
 
@@ -12,36 +12,51 @@ anant.STAGES = [
 	{ key: "Cancelled", color: "light-gray", css: "cx" },
 ];
 
-anant.DUTY = {
-	SETUP: "Manage Anant setup",
-	DECIDE: "Decide on reviews and approve requests",
-	REVIEW: "Review submitted work",
-	QUALITY: "Carry out quality inspections",
-	SAFETY: "Carry out safety inspections",
-	WORK: "Work on tasks",
-	REPORTS: "View reports",
-	MANAGE_QUALITY: "Manage quality inspections",
-	MANAGE_SAFETY: "Manage safety inspections",
-	ASSIGN: "Assign task users",
-	HANDOVER: "Nominate hand over",
+// What a person may do in Anant: role permissions on Anant's records (see Role Permission
+// Manager). The boot info carries the keys the signed-in person has.
+anant.ACCESS = {
+	SETUP: "setup",
+	DECIDE: "decide",
+	REVIEW: "review",
+	QUALITY: "inspect_quality",
+	SAFETY: "inspect_safety",
+	WORK: "work",
+	REPORTS: "reports",
+	MANAGE_QUALITY: "manage_quality",
+	MANAGE_SAFETY: "manage_safety",
+	ASSIGN: "assign",
+	HANDOVER: "handover",
+};
+anant.ACCESS_LABELS = {
+	SETUP: __("Set up Anant"),
+	DECIDE: __("Decide on reviews and approve requests"),
+	REVIEW: __("Review submitted work"),
+	QUALITY: __("Carry out quality inspections"),
+	SAFETY: __("Carry out safety inspections"),
+	WORK: __("Work on tasks"),
+	REPORTS: __("View reports"),
+	MANAGE_QUALITY: __("Manage quality inspections"),
+	MANAGE_SAFETY: __("Manage safety inspections"),
+	ASSIGN: __("Assign task users"),
+	HANDOVER: __("Nominate hand over"),
 };
 
-// Screens in sidebar order, with the duties that show them.
+// Screens in sidebar order, with the permissions that show them.
 anant.SCREENS = [
-	{ route: "anant-my-work", label: __("My Work"), icon: "house", duties: ["WORK"] },
-	{ route: "anant-team-board", label: __("Team Board"), icon: "layout-dashboard", duties: ["DECIDE"] },
-	{ route: "anant-approvals", label: __("Approvals"), icon: "inbox", duties: ["DECIDE"] },
-	{ route: "anant-review-queue", label: __("Review Queue"), icon: "clipboard-check", duties: ["REVIEW", "DECIDE"] },
-	{ route: "anant-quality-inspections", label: __("Quality inspections"), icon: "badge-check", duties: ["QUALITY", "MANAGE_QUALITY", "DECIDE"] },
-	{ route: "anant-safety-inspections", label: __("Safety inspections"), icon: "shield-check", duties: ["SAFETY", "MANAGE_SAFETY", "DECIDE"] },
-	{ route: "anant-reports", label: __("Reports"), icon: "chart-column", duties: ["REPORTS", "DECIDE", "MANAGE_QUALITY", "MANAGE_SAFETY"] },
-	{ route: "anant-setup", label: __("Anant Setup"), icon: "settings", duties: ["SETUP"] },
-	{ route: "anant-settings", label: __("Settings"), icon: "sliders-horizontal", duties: ["SETUP"] },
-	{ route: "anant-help", label: __("Help"), icon: "circle-question-mark", duties: Object.keys(anant.DUTY) },
+	{ route: "anant-my-work", label: __("My Work"), icon: "house", access: ["WORK"] },
+	{ route: "anant-team-board", label: __("Team Board"), icon: "layout-dashboard", access: ["DECIDE"] },
+	{ route: "anant-approvals", label: __("Approvals"), icon: "inbox", access: ["DECIDE"] },
+	{ route: "anant-review-queue", label: __("Review Queue"), icon: "clipboard-check", access: ["REVIEW", "DECIDE"] },
+	{ route: "anant-quality-inspections", label: __("Quality inspections"), icon: "badge-check", access: ["QUALITY", "MANAGE_QUALITY", "DECIDE"] },
+	{ route: "anant-safety-inspections", label: __("Safety inspections"), icon: "shield-check", access: ["SAFETY", "MANAGE_SAFETY", "DECIDE"] },
+	{ route: "anant-reports", label: __("Reports"), icon: "chart-column", access: ["REPORTS", "DECIDE", "MANAGE_QUALITY", "MANAGE_SAFETY"] },
+	{ route: "anant-setup", label: __("Anant Setup"), icon: "settings", access: ["SETUP"] },
+	{ route: "anant-settings", label: __("Settings"), icon: "sliders-horizontal", access: ["SETUP"] },
+	{ route: "anant-help", label: __("Help"), icon: "circle-question-mark", access: Object.keys(anant.ACCESS) },
 ];
 
-anant.boot = () => frappe.boot.anant || { duties: [], features: {} };
-anant.has_duty = (key) => (anant.boot().duties || []).includes(anant.DUTY[key] || key);
+anant.boot = () => frappe.boot.anant || { access: [], features: {} };
+anant.can = (key) => (anant.boot().access || []).includes(anant.ACCESS[key] || key);
 anant.feature = (key) => !!(anant.boot().features || {})[key];
 
 anant.esc = (v) => frappe.utils.escape_html(v == null ? "" : String(v));
@@ -53,7 +68,7 @@ anant.ui.pill = (stage) => {
 	return `<span class="indicator-pill ${s.color} anant-pill">${__(s.key)}</span>`;
 };
 
-// A workflow state pill in its ERPNext colour (Workflow State style). Falls back to the stage
+// A workflow state pill in its colour (Workflow State style). Falls back to the stage
 // pill for older data.
 anant.ui.state_meta = (name, states) => (states || []).find((s) => s.name === name);
 anant.ui.state_pill = (name, states) => {
@@ -130,7 +145,7 @@ anant.ui.date = (d) => (d ? frappe.datetime.str_to_user(String(d).slice(0, 10)) 
 anant.ui.ago = (d) => (d ? comment_when(d) : "");
 
 // A task title. A plain click opens the task drawer on the same screen; Ctrl/Cmd-click (or a
-// middle click) still opens ERPNext's own form in a new tab.
+// middle click) still opens the standard form in a new tab.
 anant.ui.task_link = (name, subject) =>
 	`<a href="/app/task/${encodeURIComponent(name)}" class="anant-task-link" data-anant-task="${anant.esc(name)}">${anant.esc(subject || name)}</a>`;
 
@@ -168,7 +183,7 @@ anant.ui.delegation_banner = (info) => {
 // "Out of office" on every home screen of someone whose work can be delegated (reviewers, managers,
 // quality and safety managers), so they need not open My Work to set it.
 anant.ui.out_of_office_button = (page, refresh) => {
-	if (!["DECIDE", "REVIEW", "MANAGE_QUALITY", "MANAGE_SAFETY"].some((k) => anant.has_duty(k))) return;
+	if (!["DECIDE", "REVIEW", "MANAGE_QUALITY", "MANAGE_SAFETY"].some((k) => anant.can(k))) return;
 	page.add_inner_button(__("Out of office"), () => anant.dialogs.out_of_office().then(() => refresh()));
 };
 anant.ui.bind_delegation = ($el, refresh) =>
@@ -310,8 +325,8 @@ anant.call = (method, args = {}, btn = null, type = "POST") => {
 };
 anant.get = (method, args = {}) => anant.call(method, args, null, "GET");
 
-// Page shell: a full-width Frappe page. Navigation comes from the Anant sidebar, which ERPNext
-// filters by page permission, so each person only sees the screens their duties allow.
+// Page shell: a full-width Frappe page. Navigation comes from the Anant sidebar, which the desk
+// filters by permission, so each person only sees the screens their permissions allow.
 anant.ui.page = (wrapper, title, opts = {}) => {
 	const page = frappe.ui.make_app_page({ parent: wrapper, title, single_column: true });
 	page.$body = $(`<div class="anant-page" id="anant-main"></div>`).appendTo(page.main);
@@ -341,7 +356,7 @@ anant.ui.task_actions = (t, opts = {}) => {
 	if (opts.help && open && anant.feature("enable_collaboration")) {
 		menu.push(`<li><a class="dropdown-item" href="#" data-help="${anant.esc(t.name)}" data-share="${t.my_share || 0}">${__("Request collaboration")}</a></li>`);
 	}
-	if (opts.handover && open && anant.feature("enable_handover") && anant.has_duty("HANDOVER")) {
+	if (opts.handover && open && anant.feature("enable_handover") && anant.can("HANDOVER")) {
 		menu.push(`<li><a class="dropdown-item" href="#" data-handover="${anant.esc(t.name)}">${__("Hand over task")}</a></li>`);
 	}
 	if (menu.length) {
@@ -393,7 +408,7 @@ $(document).on("click.anant-drawer", "#anant-main a[data-anant-task], .anant-dra
 });
 
 // Render a list of task rows.
-// The unfinished tasks a task waits for, and the unfinished ones waiting for it (ERPNext "Depends
+// The unfinished tasks a task waits for, and the unfinished ones waiting for it (the standard "Depends
 // on"), as links under a task row. Long lists show the first two and a count.
 anant.ui.dependency_line = (t) => {
 	const list = (rows) => {
@@ -598,9 +613,9 @@ anant.ui.load = (page, method, args, render) => {
 // Send people to the setup wizard on first visit, otherwise to their home screen.
 anant.go_home = () => {
 	const b = anant.boot();
-	if (!b.setup_complete && anant.has_duty("SETUP")) return frappe.set_route("anant-setup-wizard");
+	if (!b.setup_complete && anant.can("SETUP")) return frappe.set_route("anant-setup-wizard");
 	if (b.home) return frappe.set_route(b.home);
-	frappe.msgprint(__("You have no Anant duties yet. Ask your Anant administrator."));
+	frappe.msgprint(__("You have no Anant permissions yet. Ask your Anant administrator."));
 };
 
 // Register an Anant desk page. build(page) draws the screen and returns a render function,
@@ -639,12 +654,12 @@ anant.ui.take_params = (...keys) => {
 	return out;
 };
 
-// A screen someone opens without the duty behind it (an old link, a bookmark) says so in plain
+// A screen someone opens without the permission behind it (an old link, a bookmark) says so in plain
 // words, instead of failing on its first data call.
-anant.ui.missing_duty = (name) => {
+anant.ui.missing_access = (name) => {
 	const screen = anant.SCREENS.find((s) => s.route === name);
-	if (!screen || screen.duties.some((d) => anant.has_duty(d))) return null;
-	return screen.duties.map((d) => anant.DUTY[d] || d);
+	if (!screen || screen.access.some((d) => anant.can(d))) return null;
+	return screen.access.map((d) => anant.ACCESS_LABELS[d] || d);
 };
 
 // opts.needs: script bundles only this page uses (setup, inspections), loaded when it opens, so
@@ -653,11 +668,11 @@ anant.ui.register = (name, title, build, opts = {}) => {
 	frappe.pages[name].on_page_load = function (wrapper) {
 		let render = () => {};
 		const page = anant.ui.page(wrapper, title, { on_refresh: () => render() });
-		const missing = anant.ui.missing_duty(name);
+		const missing = anant.ui.missing_access(name);
 		if (missing) {
 			page.$body.html(anant.ui.empty(
-				__("{0} needs one of these duties: {1}. Ask your Anant administrator to give one of them to one of your roles in Anant Setup > Duties.",
-					[title, missing.map((d) => __(d)).join(", ")])
+				__("{0} needs one of these permissions: {1}. Ask your Anant administrator to give one of them to one of your roles in Anant Setup > Roles and permissions.",
+					[title, missing.join(", ")])
 			));
 			return;
 		}

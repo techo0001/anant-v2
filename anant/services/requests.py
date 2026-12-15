@@ -1,7 +1,9 @@
 """Requests from the task users: more time, hand over, leave a task, collaboration.
 
-Each request is its own record, so ERPNext permissions, the activity log and notifications work
-on them like any other document. Approvals are listed together on the Approvals screen.
+Each request is its own record, so role permissions, the activity log and notifications work
+on them like any other document. Approvals are listed together on the Approvals screen. Who
+approves a request for more time, and in how many steps, is a standard Workflow (see
+extension_flow).
 """
 
 from urllib.parse import quote
@@ -10,19 +12,19 @@ import frappe
 from frappe import _
 from frappe.utils import cint, date_diff, flt, get_datetime, getdate, now_datetime
 
-from anant.constants import DUTY_DECIDE, DUTY_HANDOVER, DUTY_SETUP, DUTY_WORK
-from anant.services import activity
-from anant.services.common import approvers_for, deciders_for, full_name, get_task, not_on_own_task, pct
-from anant.services.duties import (
+from anant.constants import CAN_DECIDE, CAN_HANDOVER, CAN_SETUP, CAN_WORK
+from anant.services import activity, extension_flow
+from anant.services.access import (
 	acting_for,
 	check_delegation,
 	clears_acting_for,
 	delegations_to,
-	has_duty,
+	has_access,
 	require_access,
-	require_duty,
+	require_any_access,
 	user_can_access_project,
 )
+from anant.services.common import approvers_for, deciders_for, full_name, get_task, not_on_own_task, pct
 from anant.services.settings import company_settings, get_settings, require_feature
 from anant.services.team import (
 	add_member,
@@ -51,7 +53,7 @@ def approval_link(doc) -> str:
 
 def request_extension(task_name: str, new_end_date: str, reason: str, evidence: str | None = None):
 	require_feature("enable_extensions", "Deadline extensions")
-	require_duty(DUTY_WORK)
+	require_any_access(CAN_WORK)
 	frappe.db.get_value("Task", task_name, "name", for_update=True)  # one request at a time
 	task = get_task(task_name)
 	if not is_member(task):
@@ -73,27 +75,8 @@ def request_extension(task_name: str, new_end_date: str, reason: str, evidence: 
 			"reason": reason,
 			"evidence": evidence,
 			"status": "Waiting for approval",
-			"current_step": 1,
 		}
 	)
-	cs = company_settings(task.company)
-	steps = cs.extension_steps if cs and cs.extension_steps else []
-	if not steps:
-		ext.append(
-			"approval_steps",
-			{"step_no": 1, "label": _("Project manager"), "approver_type": "Project manager"},
-		)
-	for idx, s in enumerate(steps, 1):
-		ext.append(
-			"approval_steps",
-			{
-				"step_no": idx,
-				"label": s.label or s.approver_role or s.approver_user or _("Project manager"),
-				"approver_type": s.approver_type,
-				"approver_role": s.approver_role,
-				"approver_user": s.approver_user,
-			},
-		)
 	ext.insert(ignore_permissions=True)
 	activity.log(
 		task,
@@ -112,54 +95,46 @@ def request_extension(task_name: str, new_end_date: str, reason: str, evidence: 
 
 
 def step_approvers(ext, task=None, cache: dict | None = None) -> list[str]:
-	"""Who may decide the request's current step. `cache` (one dict for a whole list) keeps the
-	people for each kind of step and project, so a list of requests does not look them up again
-	for every row (audit F-09)."""
+	"""Who the request's current workflow step waits on, minus anyone on the task. `cache` (one
+	dict for a whole list) keeps the people for each step and project, so a list of requests does
+	not look them up again for every row (audit F-09)."""
 	task = task or frappe.get_doc("Task", ext.task)
-	step = _current_step(ext)
-	if not step:
-		return []
 	from anant.services.team import involved_users
 
 	# separation of duties: nobody approves a request on a task they are on, or were on (audit F-18)
 	exclude = {ext.requested_by, *involved_users(task)}
-	key = (step.approver_type, step.approver_role, step.approver_user, task.get("project"), task.get("company"))
+	key = (ext.get(extension_flow.STATE_FIELD), task.get("project"), task.get("company"))
 	if cache is not None and key in cache:
 		users = cache[key]
 	else:
-		if step.approver_type == "User":
-			users = [step.approver_user] if step.approver_user else []
-		elif step.approver_type == "Role":
-			users = frappe.get_all(
-				"Has Role",
-				filters={"parenttype": "User", "role": step.approver_role},
-				pluck="parent",
-				distinct=True,
-			)
-			users = [u for u in users if user_can_access_project(u, task.project, task.company)]
-		else:
-			users = deciders_for(task)
+		users = [
+			u for u in extension_flow.users_who_can_act(ext) if user_can_access_project(u, task.project, task.company)
+		]
 		if cache is not None:
 			cache[key] = users
 	return [u for u in users if u not in exclude]
 
 
-def _delegated_approver(user, approvers, task) -> str | None:
-	"""The approver `user` acts for on this task, if any (never someone on the task)."""
+def _step_for(user, ext, task, approve: bool = True):
+	"""The workflow step `user` may take on the request now, and who they act for (None when it
+	is their own role). A delegate takes the step of the person they cover for, never someone on
+	the task."""
+	import frappe.permissions as perms
+
 	from anant.services.team import is_involved
 
+	step = extension_flow.pick(ext, perms.get_roles(user), approve)
+	if step or user == "Administrator":
+		return step, None
 	for row in delegations_to(user):
-		if row.from_user in approvers and (not row.company or row.company == task.get("company")):
-			if not is_involved(task, row.from_user):
-				return row.from_user
-	return None
-
-
-def _current_step(ext):
-	for s in ext.approval_steps:
-		if s.step_no == ext.current_step:
-			return s
-	return None
+		if row.company and row.company != task.get("company"):
+			continue
+		if is_involved(task, row.from_user):
+			continue
+		step = extension_flow.pick(ext, perms.get_roles(row.from_user), approve)
+		if step:
+			return step, row.from_user
+	return None, None
 
 
 def _lock(doctype: str, name: str):
@@ -179,25 +154,20 @@ def decide_extension(name: str, approve: bool, notes: str | None = None):
 	if not approve and not (notes or "").strip():
 		frappe.throw(_("Say why you are rejecting this request."))
 	me = frappe.session.user
-	approvers = step_approvers(ext, task)
 	frappe.flags.anant_acting_for = None
-	if me != "Administrator" and me not in approvers:
-		boss = _delegated_approver(me, approvers, task)
-		if not boss:
-			frappe.throw(_("This step is waiting on someone else."), frappe.PermissionError)
-		frappe.flags.anant_acting_for = boss
-	step = _current_step(ext)
-	step.decision = "Approved" if approve else "Rejected"
-	step.decided_by = frappe.session.user
-	step.decided_on = now_datetime()
-	step.notes = notes
-	if not approve:
-		ext.status = "Rejected"
-	elif ext.current_step >= max(s.step_no for s in ext.approval_steps):
-		ext.status = "Approved"
-	else:
-		ext.current_step += 1
-	ext.save(ignore_permissions=True)
+	step, boss = _step_for(me, ext, task, approve)
+	if not step and me == "Administrator":
+		step = extension_flow.pick(ext, [t.allowed for t in extension_flow.workflow().transitions], approve)
+	if not step:
+		frappe.throw(_("This step is waiting on someone else."), frappe.PermissionError)
+	frappe.flags.anant_acting_for = boss
+	if extension_flow._final_status(extension_flow.workflow(), step.next_state) != extension_flow.WAITING:
+		ext.decided_by = me
+	ext.decision_notes = "\n".join(x for x in (ext.decision_notes, (notes or "").strip()) if x) or None
+	from anant.services.access import acting_roles
+
+	with acting_roles(boss):
+		extension_flow.run(ext, step)
 	if ext.status == "Approved":
 		old_end = get_datetime(task.exp_end_date) if task.exp_end_date else None
 		new_end = get_datetime(ext.new_end_date)
@@ -205,7 +175,7 @@ def decide_extension(name: str, approve: bool, notes: str | None = None):
 			new_end = new_end.replace(hour=old_end.hour, minute=old_end.minute, second=old_end.second)
 		task.exp_end_date = new_end
 		task.flags.anant_internal = True
-		# ERPNext moves the dates of tasks that depend on this one in the same save; those saves
+		# saving the task moves the dates of tasks that depend on this one in the same save; those saves
 		# carry no Anant flag of their own, so mark the approved extension for the whole request
 		frappe.flags.anant_extension_in_progress = True
 		try:
@@ -244,6 +214,15 @@ def withdraw(doctype: str, name: str):
 		frappe.throw(_("Only the person who asked can withdraw this."), frappe.PermissionError)
 	if doc.status in ("Approved", "Accepted", "Done", "Rejected", "Declined", "Withdrawn"):
 		frappe.throw(_("This request is already closed."))
+	if doctype == "Anant Deadline Extension" and extension_flow.workflow():
+		step = next(
+			(t for t in extension_flow.transitions_for(doc, frappe.get_roles()) if t.action == extension_flow.WITHDRAW),
+			None,
+		)
+		if not step:
+			frappe.throw(_("This request cannot be withdrawn now."))
+		extension_flow.run(doc, step)
+		return doc
 	doc.status = "Withdrawn"
 	doc.save(ignore_permissions=True)
 	if doctype == "Anant Collaboration Request":
@@ -264,7 +243,7 @@ def start_handover(
 	instructions: str | None = None,
 	files: list | None = None,
 ):
-	"""Hand over (people with the "Nominate hand over" duty) or Leave this task (anyone on the task).
+	"""Hand over (people with the "Nominate hand over" permission) or Leave this task (anyone on the task).
 
 	Hand over: the nominator moves the task from its owner (or from_user) to to_user, with hand over
 	instructions and documents or images. to_user accepts, and that completes it: the nominator is
@@ -319,7 +298,8 @@ def start_handover(
 
 def _attach_files(ho, files: list | None):
 	"""Files the nominator uploaded for this hand over (private, not attached to anything yet)
-	become the hand over's documents and images."""
+	become the hand over's attachments, its documents and images."""
+	ho.flags.anant_files = []
 	for url in files or []:
 		url = url.get("file_url") if isinstance(url, dict) else url
 		name = frappe.db.get_value(
@@ -329,22 +309,32 @@ def _attach_files(ho, files: list | None):
 			frappe.throw(_("The file {0} was not found. Upload it again.").format(url or ""))
 		if name.attached_to_name:
 			frappe.throw(_("{0} is already attached to another record. Upload it again.").format(name.file_name))
-		ho.append("files", {"file": url, "file_name": name.file_name})
+		ho.flags.anant_files.append(url)
 
 
 def _link_files(ho):
-	for row in ho.files:
+	for url in ho.flags.get("anant_files") or []:
 		frappe.db.set_value(
 			"File",
-			{"file_url": row.file, "owner": ho.owner, "attached_to_name": ["is", "not set"]},
-			{"attached_to_doctype": "Anant Handover", "attached_to_name": ho.name, "attached_to_field": "files"},
+			{"file_url": url, "owner": ho.owner, "attached_to_name": ["is", "not set"]},
+			{"attached_to_doctype": "Anant Handover", "attached_to_name": ho.name},
 		)
+
+
+def handover_files(name: str) -> list:
+	"""A hand over's documents and images: the files attached to it."""
+	return frappe.get_all(
+		"File",
+		filters={"attached_to_doctype": "Anant Handover", "attached_to_name": name, "is_folder": 0},
+		fields=["file_url as file", "file_name"],
+		order_by="creation asc",
+	)
 
 
 @clears_acting_for
 def _manager_handover(task, reason, to_user, from_user, instructions=None, files=None):
-	require_duty(DUTY_HANDOVER)
-	check_delegation(task, DUTY_HANDOVER)  # a delegate must be covered for this company
+	require_any_access(CAN_HANDOVER)
+	check_delegation(task, CAN_HANDOVER)  # a delegate must be covered for this company
 	me = frappe.session.user
 	from_user = from_user or task_owner(task)
 	if not from_user or not is_member(task, from_user):
@@ -459,7 +449,7 @@ def respond_handover(name: str, accept: bool, notes: str | None = None):
 def decide_handover(name: str, approve: bool, notes: str | None = None, to_user: str | None = None):
 	"""A project manager approves or rejects a request. When the owner is leaving, the manager
 	picks the new owner (to_user)."""
-	require_duty(DUTY_DECIDE)
+	require_any_access(CAN_DECIDE)
 	ho = _lock("Anant Handover", name)
 	if ho.status != "Waiting for approval":
 		frappe.throw(_("This request is not waiting for approval."))
@@ -468,7 +458,7 @@ def decide_handover(name: str, approve: bool, notes: str | None = None, to_user:
 	task = frappe.get_doc("Task", ho.task)
 	require_access(task)
 	not_on_own_task(task, "approve a request on", frappe.PermissionError)
-	boss = check_delegation(task, DUTY_DECIDE)
+	boss = check_delegation(task, CAN_DECIDE)
 	if boss and boss in (ho.from_user, ho.to_user):
 		frappe.throw(_("You cannot approve a hand over that the person you act for is part of."))
 	if not approve and not (notes or "").strip():
@@ -554,8 +544,8 @@ def _is_manager(user: str | None = None, company: str | None = None) -> bool:
 	user = user or frappe.session.user
 	return (
 		user == "Administrator"
-		or has_duty(DUTY_DECIDE, user, company=company)
-		or has_duty(DUTY_SETUP, user, own_only=True)
+		or has_access(CAN_DECIDE, user, company=company)
+		or has_access(CAN_SETUP, user, own_only=True)
 	)
 
 
@@ -613,7 +603,7 @@ def ask_for_help(
 					_("You") if giver == me else full_name(giver), flt(max(free, 0), 2)
 				)
 			)
-	from anant.services.duties import user_can_access_company
+	from anant.services.access import user_can_access_company
 
 	if not user_can_access_company(ask_user, task.company):
 		frappe.throw(_("{0} works in another company and cannot join this task.").format(full_name(ask_user)))
@@ -706,7 +696,7 @@ def _let_collaborator_in(task, user: str):
 @clears_acting_for
 def decide_help(name: str, approve: bool, notes: str | None = None):
 	"""A manager lets someone who cannot see the project be asked to collaborate (or not)."""
-	require_duty(DUTY_DECIDE)
+	require_any_access(CAN_DECIDE)
 	req = _lock("Anant Collaboration Request", name)
 	if req.status != "Waiting for approval":
 		frappe.throw(_("This request is not waiting for approval."))
@@ -716,7 +706,7 @@ def decide_help(name: str, approve: bool, notes: str | None = None):
 	task = frappe.get_doc("Task", req.task)
 	require_access(task)
 	not_on_own_task(task, "approve a request on", frappe.PermissionError)
-	boss = check_delegation(task, DUTY_DECIDE)
+	boss = check_delegation(task, CAN_DECIDE)
 	if boss and boss in (req.requested_by, req.ask_user):
 		frappe.throw(_("You cannot approve a collaboration request that the person you act for is part of."))
 	if not approve and not (notes or "").strip():
@@ -864,12 +854,7 @@ def pending_for(user: str | None = None) -> list[dict]:
 			title=_("Take over {0}").format(r.task_subject),
 			from_name=full_name(r.from_user),
 			nominated_by=full_name(r.decided_by) if r.decided_by else None,
-			files=frappe.get_all(
-				"Anant Handover File",
-				filters={"parenttype": "Anant Handover", "parent": r.name},
-				fields=["file", "file_name"],
-				order_by="idx asc",
-			),
+			files=handover_files(r.name),
 		)
 		out.append(r)
 	out.sort(key=lambda r: str(r.get("creation") or ""), reverse=True)  # newest first
@@ -897,7 +882,6 @@ def approvals_for(user: str | None = None) -> list[dict]:
 		):
 			if user in (t.anant_former_members or "").splitlines():
 				mine.add(t.name)
-	cache = {}
 	# every open request is read (a few fields), then filtered, so none is cut off before the
 	# filter (audit F-17); only the ones this person may see are loaded in full
 	for row in frappe.get_all(
@@ -910,12 +894,9 @@ def approvals_for(user: str | None = None) -> list[dict]:
 		if row.task in mine or not _can_see(user, row):
 			continue
 		ext = frappe.get_doc("Anant Deadline Extension", row.name)
-		approvers = step_approvers(ext, cache=cache)
-		boss = None
-		if user not in approvers and user != "Administrator":
-			boss = _delegated_approver(user, approvers, frappe._dict(name=ext.task, company=ext.company))
-		if user in approvers or user == "Administrator" or boss:
-			step = _current_step(ext)
+		task_row = frappe._dict(name=ext.task, company=ext.company)
+		step, boss = _step_for(user, ext, task_row)
+		if step or user == "Administrator":
 			out.append(
 				{
 					"kind": "extension",
@@ -934,14 +915,14 @@ def approvals_for(user: str | None = None) -> list[dict]:
 					"current_end_date": ext.current_end_date,
 					"new_end_date": ext.new_end_date,
 					"evidence": ext.evidence,
-					"step": f"{ext.current_step} / {len(ext.approval_steps)}",
-					"step_label": step.label if step else "",
+					"step": ext.get(extension_flow.STATE_FIELD) or "",
+					"step_label": extension_flow.step_label(ext),
 					"status": ext.status,
 					"creation": ext.creation,
 				}
 			)
-	own_decide = user == "Administrator" or has_duty(DUTY_DECIDE, user, own_only=True)
-	if has_duty(DUTY_DECIDE, user):
+	own_decide = user == "Administrator" or has_access(CAN_DECIDE, user, own_only=True)
+	if has_access(CAN_DECIDE, user):
 		handovers = frappe.get_all(
 			"Anant Handover",
 			filters={"status": "Waiting for approval"},
@@ -981,7 +962,7 @@ def approvals_for(user: str | None = None) -> list[dict]:
 		for ho in handovers:
 			if user in (ho.from_user, ho.to_user) or ho.task in mine or not _can_see(user, ho):
 				continue
-			boss = None if own_decide else acting_for(DUTY_DECIDE, ho.company, user)
+			boss = None if own_decide else acting_for(CAN_DECIDE, ho.company, user)
 			if not own_decide and (not boss or boss in (ho.from_user, ho.to_user)):
 				continue
 			owner = owner_of.get(ho.task)
@@ -1017,7 +998,7 @@ def approvals_for(user: str | None = None) -> list[dict]:
 		):
 			if req.task in mine or not _can_see(user, req):
 				continue
-			boss = None if own_decide else acting_for(DUTY_DECIDE, req.company, user)
+			boss = None if own_decide else acting_for(CAN_DECIDE, req.company, user)
 			if not own_decide and (not boss or boss in (req.requested_by, req.ask_user)):
 				continue
 			waiting_on_me = req.status == "Waiting for approval" and user not in (req.requested_by, req.ask_user)
@@ -1034,5 +1015,5 @@ def approvals_for(user: str | None = None) -> list[dict]:
 			out.append(req)
 	from anant.services import sla
 
-	sla.annotate(out, "approval", "creation")
+	sla.annotate(out, None, "creation")
 	return sorted(out, key=lambda r: str(r.get("creation")), reverse=True)  # newest first

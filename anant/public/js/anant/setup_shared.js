@@ -1,4 +1,4 @@
-// Pieces shared by Anant Setup and the Setup Wizard: the workflow state editor and the duties editor.
+// Pieces shared by Anant Setup and the Setup Wizard: the workflow state editor and the permissions editor.
 frappe.provide("anant.setup");
 
 anant.setup.FLAGS = [
@@ -10,7 +10,7 @@ anant.setup.FLAGS = [
 	{ key: "notify_manager", label: __("Tell managers"), help: __("Managers get a notification when a task gets here.") },
 ];
 
-// The workflow's own states in workflow order, with the ERPNext roles that act in each (read live
+// The workflow's own states in workflow order, with the roles that act in each (read live
 // from the workflow's steps) and what each state means to Anant. Returns a function that reads the
 // rows back; read.settings() gives the map's other settings.
 anant.setup.map_editor = ($el, preview) => {
@@ -33,9 +33,9 @@ anant.setup.map_editor = ($el, preview) => {
 	const draw = () => {
 		const multi = rows.filter((r) => r.open_review).length > 1;
 		$el.html(`
-			<p class="text-muted small">${__("You can also set these in ERPNext's Workflow builder: each state's \"Meaning in Anant\" and each step's \"Reason needed (Anant)\". Saving here writes them back to the workflow, so both always agree.")}</p>
+			<p class="text-muted small">${__("You can also set these in the Workflow builder: each state's \"Meaning in Anant\" and each step's \"Reason needed (Anant)\". Saving here writes them back to the workflow, so both always agree.")}</p>
 			<div class="anant-table-wrap"><table class="table table-sm anant-map-table">
-				<thead><tr><th>${__("Workflow state")}</th><th>${__("Who acts (from ERPNext)")}</th><th>${__("Review")}</th>
+				<thead><tr><th>${__("Workflow state")}</th><th>${__("Who acts (from the workflow)")}</th><th>${__("Review")}</th>
 				${anant.setup.FLAGS.map((a) => `<th class="text-center" title="${anant.esc(a.help)}">${a.label}</th>`).join("")}</tr></thead>
 				<tbody>${rows
 					.map(
@@ -112,26 +112,26 @@ anant.setup.map_editor = ($el, preview) => {
 	return read;
 };
 
-// Duties the review chain needs, proposed after a workflow map is saved. Nothing is given until
-// the administrator agrees (saving a map or running migrate never widens permissions).
-anant.setup.offer_duties = (rows, done) => {
+// Permissions the review chain needs, proposed after a workflow map is saved. Nothing is given
+// until the administrator agrees (saving a map or running migrate never widens permissions).
+anant.setup.offer_access = (rows, done) => {
 	if (!(rows || []).length) return done && done();
 	const d = new frappe.ui.Dialog({
-		title: __("Give these duties?"),
+		title: __("Give these permissions?"),
 		fields: [{ fieldtype: "HTML", fieldname: "list" }],
-		primary_action_label: __("Give duties"),
+		primary_action_label: __("Give permissions"),
 		primary_action() {
-			anant.call("setup.give_duties", { rows: JSON.stringify(rows) }, d.get_primary_btn()).then((added) => {
+			anant.call("setup.give_access", { rows: JSON.stringify(rows) }, d.get_primary_btn()).then((added) => {
 				d.hide();
-				frappe.show_alert({ message: __("{0} duties given", [(added || []).length]), indicator: "green" });
+				frappe.show_alert({ message: __("{0} permissions given", [(added || []).length]), indicator: "green" });
 				done && done();
 			});
 		},
 		secondary_action_label: __("Not now"),
 		secondary_action() { d.hide(); done && done(); },
 	});
-	d.get_field("list").$wrapper.html(`<p>${__("The roles at this workflow's review levels need these duties to see the Review Queue and act. You can change them later under Duties and roles.")}</p>
-		<ul>${rows.map((r) => `<li>${anant.esc(__(r.duty))}: <b>${anant.esc(r.role)}</b></li>`).join("")}</ul>`);
+	d.get_field("list").$wrapper.html(`<p>${__("The roles at this workflow's review levels need these permissions to see the Review Queue and act. They are role permissions like any other: change them later under Roles and permissions, or in Role Permission Manager.")}</p>
+		<ul>${rows.map((r) => `<li>${anant.esc(r.label || r.access)}: <b>${anant.esc(r.role)}</b></li>`).join("")}</ul>`);
 	d.show();
 };
 
@@ -159,27 +159,23 @@ anant.setup.show_problems = ($el, problems) => {
 	);
 };
 
-// Duties editor: one multi-select of roles per duty. Returns a reader for [{duty, role}].
-anant.setup.duties_editor = ($el, state) => {
-	const by_duty = {};
-	state.all_duties.forEach((d) => (by_duty[d] = []));
-	state.duties.forEach((d) => by_duty[d.duty] && by_duty[d.duty].push(d.role));
+// Roles and permissions: one multi-select of roles per Anant permission. Saving writes role
+// permissions (the same rows Role Permission Manager shows). Returns a reader for
+// [{access, roles}].
+anant.setup.access_editor = ($el, state) => {
 	const controls = {};
 	$el.empty();
-	$el.append(`<p class="text-muted">${__("Anant checks duties, never role names. Pick which roles hold each duty. Your own roles (for example Site Head) work the same way as the built-in ones.")}</p>`);
-	state.all_duties.forEach((duty) => {
-		const $row = $(`<div class="anant-duty-row"></div>`).appendTo($el);
-		controls[duty] = frappe.ui.form.make_control({
+	$el.append(`<p class="text-muted">${__("Each line is a role permission on an Anant record. Pick the roles that have it; your own roles (for example Site Head) work the same way as the built-in ones. You can also change these in Role Permission Manager.")}</p>`);
+	(state.access || []).forEach((row) => {
+		const $row = $(`<div class="anant-access-row"></div>`).appendTo($el);
+		controls[row.access] = frappe.ui.form.make_control({
 			parent: $row,
-			df: { fieldtype: "MultiSelectPills", fieldname: frappe.scrub(duty), label: __(duty),
+			df: { fieldtype: "MultiSelectPills", fieldname: row.access, label: __(row.label),
+				description: `<a href="/app/permission-manager/${encodeURIComponent(row.doctype)}">${__("{0} on {1}", [__(frappe.unscrub(row.ptype)), __(row.doctype)])}</a>`,
 				get_data: (txt) => state.roles.filter((r) => !txt || r.toLowerCase().includes(txt.toLowerCase())).map((r) => ({ value: r, description: "" })) },
 			render_input: true,
 		});
-		controls[duty].set_value(by_duty[duty]);
+		controls[row.access].set_value(row.roles || []);
 	});
-	return () => {
-		const out = [];
-		Object.entries(controls).forEach(([duty, c]) => (c.get_value() || []).forEach((role) => out.push({ duty, role })));
-		return out;
-	};
+	return () => Object.entries(controls).map(([access, c]) => ({ access, roles: c.get_value() || [] }));
 };

@@ -38,4 +38,4 @@ def execute():
 				if new.get(field) is not None:
 					r.db_set(field, new[field], update_modified=False)
 		if wf_map.status == "Active":
-			levels.ensure_review_duty(frappe.get_doc("Anant Workflow Map", name))
+			levels.ensure_review_access(frappe.get_doc("Anant Workflow Map", name))

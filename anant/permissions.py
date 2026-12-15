@@ -7,32 +7,32 @@ viewers, and reviewers or inspectors for their own kind of record) see everythin
 could; everyone else sees only records of tasks they are on or that are shared with them, and
 records that name them.
 
-Anant's own screens read with frappe.get_all and check duties themselves, so they are not
+Anant's own screens read with frappe.get_all and check Anant permissions themselves, so they are not
 affected.
 """
 
 import frappe
 
 from anant.constants import (
-	DUTY_DECIDE,
-	DUTY_MANAGE_QUALITY,
-	DUTY_MANAGE_SAFETY,
-	DUTY_QUALITY,
-	DUTY_REPORTS,
-	DUTY_REVIEW,
-	DUTY_SAFETY,
-	DUTY_SETUP,
+	CAN_DECIDE,
+	CAN_MANAGE_QUALITY,
+	CAN_MANAGE_SAFETY,
+	CAN_QUALITY,
+	CAN_REPORTS,
+	CAN_REVIEW,
+	CAN_SAFETY,
+	CAN_SETUP,
 )
 
 ADMIN_ROLES = {"System Manager", "Anant Administrator"}
-SEE_ALL = (DUTY_DECIDE, DUTY_SETUP, DUTY_REPORTS)
+SEE_ALL = (CAN_DECIDE, CAN_SETUP, CAN_REPORTS)
 
-# For each doctype: the duties that see every record, and the fields that name the people a
+# For each doctype: the Anant permissions that see every record, and the fields that name the people a
 # record belongs to.
 RULES = {
-	"Anant Quality Inspection": ((DUTY_QUALITY, DUTY_MANAGE_QUALITY), ("inspector",)),
-	"Anant Safety Inspection": ((DUTY_SAFETY, DUTY_MANAGE_SAFETY), ("inspector", "stopped_by")),
-	"Anant Review Round": ((DUTY_REVIEW,), ("submitted_by", "reviewer", "decided_by")),
+	"Anant Quality Inspection": ((CAN_QUALITY, CAN_MANAGE_QUALITY), ("inspector",)),
+	"Anant Safety Inspection": ((CAN_SAFETY, CAN_MANAGE_SAFETY), ("inspector", "stopped_by")),
+	"Anant Review Round": ((CAN_REVIEW,), ("submitted_by", "reviewer", "decided_by")),
 	"Anant Deadline Extension": ((), ("requested_by",)),
 	"Anant Handover": ((), ("from_user", "to_user", "decided_by")),
 	"Anant Collaboration Request": ((), ("requested_by", "ask_user", "approved_by")),
@@ -42,12 +42,12 @@ RULES = {
 
 
 def _sees_all(doctype: str, user: str) -> bool:
-	from anant.services.duties import get_user_duties
+	from anant.services.access import access_list
 
 	if user == "Administrator" or ADMIN_ROLES & set(frappe.get_roles(user)):
 		return True
-	duties = set(get_user_duties(user))
-	return bool(duties.intersection(SEE_ALL + RULES[doctype][0]))
+	held = set(access_list(user))
+	return bool(held.intersection(SEE_ALL + RULES[doctype][0]))
 
 
 def _query(doctype: str, user: str | None = None) -> str:

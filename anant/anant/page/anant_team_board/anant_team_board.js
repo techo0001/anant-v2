@@ -164,7 +164,7 @@ anant.ui.register("anant-team-board", __("Team Board"), (page) => {
 		if (frappe.get_route_str() !== "anant-team-board") $(".anant-bulk-bar").remove();
 	});
 
-	// Quick create: the fields a task needs to start, Task Owner included. "Full form" opens ERPNext's own.
+	// Quick create: the fields a task needs to start, Task Owner included. "Full form" opens the standard form.
 	const quick_create = () => {
 		const d = new frappe.ui.Dialog({
 			title: __("New task"),

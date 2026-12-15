@@ -1,16 +1,17 @@
-"""End-to-end tests of Anant's rules, run against a real site with ERPNext installed.
+"""End-to-end tests of Anant's rules, run against a real site with the Projects app installed.
 
 bench --site <test-site> run-tests --app anant
 """
+
+from contextlib import contextmanager
 
 import frappe
 from frappe.tests import IntegrationTestCase
 from frappe.utils import add_days, getdate, today
 
-from anant.constants import DUTY_DECIDE
-from anant.install import sync_page_roles
+from anant.constants import CAN_DECIDE
 from anant.services import checks, levels, requests, reviews, workflows
-from anant.services.duties import clear_cache, has_duty
+from anant.services.access import clear_cache, grant, has_access, revoke, roles_with
 
 PW = "Anant-test-1!"
 USERS = {
@@ -39,6 +40,41 @@ def _exit_list(done=1):
 		frappe.clear_cache(doctype="Anant Settings")
 		lines = ["Notes written"]
 	return [{"item": x, "done": done} for x in lines]
+
+
+@contextmanager
+def granted(key, *roles):
+	"""Give roles an Anant permission (a Custom DocPerm row, as Role Permission Manager does) for
+	the length of the block, then take back what was given."""
+	given = [role for role in roles if grant(key, role)]
+	try:
+		yield
+	finally:
+		for role in given:
+			revoke(key, role)
+		clear_cache()
+
+
+@contextmanager
+def taken_away(key, *roles):
+	"""Take an Anant permission from roles for the length of the block, then give it back."""
+	taken = [role for role in roles if revoke(key, role)]
+	try:
+		yield
+	finally:
+		for role in taken:
+			grant(key, role)
+		clear_cache()
+
+
+def take_all_access(*roles):
+	"""Take every Anant permission from roles a test gave them."""
+	from anant.constants import ACCESS_KEYS
+
+	for key in ACCESS_KEYS:
+		for role in roles:
+			revoke(key, role)
+	clear_cache()
 
 
 def u(key):
@@ -81,24 +117,23 @@ class AnantTestCase(IntegrationTestCase):
 		_map, problems = workflows.save_map(WF, rows, None, activate=True)
 		assert not problems, problems
 		frappe.clear_cache()
+		from anant.services import templates
+
 		for tpl in ("Test panel check", "Test height check"):
-			if not frappe.db.exists("Anant Inspection Template", tpl):
+			if not frappe.db.exists("Quality Inspection Template", tpl):
 				safety = "height" in tpl
-				frappe.get_doc(
-					{
-						"doctype": "Anant Inspection Template",
-						"template_name": tpl,
-						"check_type": "Safety" if safety else "Quality",
-						"items": [
-							{
-								"check_point": "Harness worn" if safety else "Earth continuity",
-								"answer_type": "Safe or not safe" if safety else "Reading",
-								"max_value": 0 if safety else 1,
-								"required": 1,
-							},
-						],
-					}
-				).insert()
+				templates.make_template(
+					tpl,
+					"Safety" if safety else "Quality",
+					[
+						{
+							"check_point": "Harness worn" if safety else "Earth continuity",
+							"answer_type": "Safe or not safe" if safety else "Reading",
+							"max_value": 0 if safety else 1,
+							"required": 1,
+						},
+					],
+				)
 
 	def tearDown(self):
 		frappe.set_user("Administrator")
@@ -161,7 +196,8 @@ class TestInstall(AnantTestCase):
 				"Custom DocPerm", {"parent": "Quality Action", "role": "Anant Safety Officer", "create": 1}
 			)
 		)
-		self.assertTrue(frappe.get_doc("Anant Settings").duties)
+		self.assertIn("Anant Project Manager", roles_with(CAN_DECIDE))
+		self.assertTrue(frappe.db.exists("Permission Type", "anant_review_round_decide"))
 
 	def test_no_site_name_in_code(self):
 		"""v1 hard-coded a site name in 88 files. v2 must not check the site name anywhere."""
@@ -176,22 +212,23 @@ class TestInstall(AnantTestCase):
 					self.assertNotIn("frappe.local.site ==", text, name)
 
 
-class TestDuties(AnantTestCase):
-	def test_custom_role_gets_duty_and_screens(self):
-		self.assertFalse(has_duty(DUTY_DECIDE, u("sitehead")))
-		settings = frappe.get_doc("Anant Settings")
-		settings.append("duties", {"duty": DUTY_DECIDE, "role": "Anant Site Head (test)"})
-		settings.save()
-		self.assertTrue(has_duty(DUTY_DECIDE, u("sitehead")))
-		roles = frappe.get_all(
-			"Has Role", filters={"parenttype": "Page", "parent": "anant-team-board"}, pluck="role"
-		)
-		self.assertIn("Anant Site Head (test)", roles)
-		settings.set("duties", [d for d in settings.duties if d.role != "Anant Site Head (test)"])
-		settings.save()
-		clear_cache()
-		sync_page_roles()
-		self.assertFalse(has_duty(DUTY_DECIDE, u("sitehead")))
+class TestAccess(AnantTestCase):
+	def test_custom_role_gets_permission_and_screens(self):
+		self.assertFalse(has_access(CAN_DECIDE, u("sitehead")))
+		with granted(CAN_DECIDE, "Anant Site Head (test)"):
+			self.assertTrue(has_access(CAN_DECIDE, u("sitehead")))
+			# it is an ordinary role permission, visible in Role Permission Manager
+			self.assertTrue(
+				frappe.db.exists(
+					"Custom DocPerm",
+					{"parent": "Anant Review Round", "role": "Anant Site Head (test)", "permlevel": 0, "decide": 1},
+				)
+			)
+			self.assertTrue(frappe.has_permission("Anant Review Round", "decide", user=u("sitehead")))
+		self.assertFalse(has_access(CAN_DECIDE, u("sitehead")))
+		# the screens open for every desk user and show what their permissions allow
+		roles = frappe.get_all("Has Role", filters={"parenttype": "Page", "parent": "anant-team-board"}, pluck="role")
+		self.assertEqual(roles, ["Desk User"])
 
 
 class TestTeamAndStages(AnantTestCase):
@@ -319,6 +356,47 @@ class TestRequests(AnantTestCase):
 		requests.decide_extension(ext.name, True, "OK")
 		frappe.set_user("Administrator")
 		self.assertEqual(getdate(frappe.db.get_value("Task", task.name, "exp_end_date")), getdate(new_end))
+		ext.reload()
+		self.assertEqual((ext.status, ext.workflow_state, ext.decided_by), ("Approved", "Approved", u("pm")))
+		self.assertTrue(frappe.db.exists("Comment", {"reference_name": ext.name, "comment_type": "Workflow"}))
+
+	def test_more_approval_steps_come_from_the_workflow(self):
+		from anant.services import extension_flow
+
+		wf = frappe.get_doc("Workflow", extension_flow.WORKFLOW)
+		before = ([s.as_dict() for s in wf.states], [t.as_dict() for t in wf.transitions])
+		step = "Safety manager check (test)"
+		if not frappe.db.exists("Workflow State", step):
+			frappe.get_doc({"doctype": "Workflow State", "workflow_state_name": step}).insert()
+		wf.append("states", {"state": step, "doc_status": "0", "allow_edit": "System Manager", "update_field": "status", "update_value": "Waiting for approval"})
+		for t in wf.transitions:
+			if t.state == "Waiting for approval" and t.action == "Approve":
+				t.next_state = step
+		for action, nxt in (("Approve", "Approved"), ("Reject", "Rejected")):
+			wf.append("transitions", {"state": step, "action": action, "next_state": nxt, "allowed": "Anant Safety Manager", "allow_self_approval": 1})
+		wf.save()
+
+		def put_back():
+			frappe.set_user("Administrator")
+			wf.reload()
+			wf.set("states", [{k: v for k, v in s.items() if k not in ("name", "parent")} for s in before[0]])
+			wf.set("transitions", [{k: v for k, v in t.items() if k not in ("name", "parent")} for t in before[1]])
+			wf.save()
+
+		self.addCleanup(put_back)
+		task = self.make_task()
+		frappe.set_user(u("owner"))
+		ext = requests.request_extension(task.name, add_days(today(), 12), "Crane delayed")
+		frappe.set_user(u("pm"))
+		ext = requests.decide_extension(ext.name, True, "Fine by me")
+		self.assertEqual((ext.status, ext.workflow_state), ("Waiting for approval", step))
+		self.assertIn(u("sm"), requests.step_approvers(ext))
+		self.assertNotIn(u("pm"), requests.step_approvers(ext))
+		self.assertRaises(frappe.PermissionError, requests.decide_extension, ext.name, True)
+		frappe.set_user(u("sm"))
+		ext = requests.decide_extension(ext.name, True)
+		self.assertEqual(ext.status, "Approved")
+		self.assertEqual(getdate(frappe.db.get_value("Task", task.name, "exp_end_date")), getdate(add_days(today(), 12)))
 
 	def test_only_a_manager_hands_over(self):
 		task = self.make_task(helpers=["helper"])
@@ -404,10 +482,10 @@ class TestRequests(AnantTestCase):
 
 class TestProjectAccess(AnantTestCase):
 	def test_team_member_moves_task_in_a_project(self):
-		"""ERPNext checks Project select permission on status changes; Anant ships it for its roles."""
+		"""Changing a task's status checks Project select permission; Anant ships it for its roles."""
 		company = frappe.db.get_value("Company", {}, "name")
 		if not company:
-			self.skipTest("needs a company (run the ERPNext setup wizard on the test site)")
+			self.skipTest("needs a company (run the setup wizard on the test site)")
 		project = frappe.get_doc(
 			{
 				"doctype": "Project",
@@ -475,7 +553,7 @@ class TestNoWorkflow(AnantTestCase):
 		from anant.services import backfill
 
 		task = self.make_task()
-		# a task made before Anant: no stage and no team, only ERPNext's Assigned To
+		# a task made before Anant: no stage and no team, only Assigned To
 		old = self.legacy_task(subject="Made before Anant", status="Working")
 		frappe.db.set_value(
 			"Task", old.name, {"anant_stage": None, "_assign": f'["{u("helper")}"]'}, update_modified=False
@@ -726,14 +804,13 @@ class TestOldWorkflowCopy(AnantTestCase):
 
 
 class TestOutOfTheBox(AnantTestCase):
-	def test_erpnext_project_roles_get_duties(self):
-		from anant.patches.v2_0 import out_of_box_defaults
-		from anant.services.duties import get_duty_roles
+	def test_project_roles_get_permissions(self):
+		from anant.constants import CAN_WORK
+		from anant.services.access import access_roles
 
-		out_of_box_defaults.execute()
-		roles = get_duty_roles()
-		self.assertIn("Projects User", roles["Work on tasks"])
-		self.assertIn("Projects Manager", roles["Decide on reviews and approve requests"])
+		roles = access_roles()
+		self.assertIn("Projects User", roles[CAN_WORK])
+		self.assertIn("Projects Manager", roles[CAN_DECIDE])
 
 
 class TestTeamFromAssignment(AnantTestCase):
@@ -790,21 +867,13 @@ def _unlimit(*users):
 
 
 class TestAssuranceManagers(AnantTestCase):
-	@classmethod
-	def setUpClass(cls):
-		super().setUpClass()
-		from anant.patches.v2_0 import assurance_managers
+	def test_permissions_and_doc_permissions(self):
+		from anant.constants import CAN_MANAGE_QUALITY, CAN_MANAGE_SAFETY
 
-		assurance_managers.execute()
-		clear_cache()
-
-	def test_duties_and_doc_permissions(self):
-		from anant.constants import DUTY_MANAGE_QUALITY, DUTY_MANAGE_SAFETY
-
-		self.assertTrue(has_duty(DUTY_MANAGE_QUALITY, u("qm")))
-		self.assertFalse(has_duty(DUTY_MANAGE_SAFETY, u("qm")))
-		self.assertTrue(has_duty(DUTY_MANAGE_SAFETY, u("sm")))
-		for doctype in ("Anant Inspection Template", "Quality Action"):
+		self.assertTrue(has_access(CAN_MANAGE_QUALITY, u("qm")))
+		self.assertFalse(has_access(CAN_MANAGE_SAFETY, u("qm")))
+		self.assertTrue(has_access(CAN_MANAGE_SAFETY, u("sm")))
+		for doctype in ("Quality Inspection Template", "Quality Action"):
 			self.assertTrue(frappe.has_permission(doctype, "write", user=u("qm")), doctype)
 		# checks themselves change only through Anant's screens, never by hand
 		self.assertTrue(frappe.has_permission("Anant Quality Inspection", "read", user=u("qm")))
@@ -870,14 +939,28 @@ class TestAssuranceManagers(AnantTestCase):
 		self.assertRaises(frappe.PermissionError, checks.open_planned, check.doctype, check.name)
 
 
+def _reading_row(reading, low=0, high=0, answer="Reading", expected=None):
+	"""A standard Quality Inspection Reading row for a point, answered with `reading`."""
+	from anant.services import templates
+
+	point = {"check_point": "Test point", "answer_type": answer, "expected_value": expected, "min_value": low, "max_value": high}
+	return frappe._dict(templates.point_row(point), reading_value=reading)
+
+
+def _judge(row):
+	"""Pass, Fail, Not applicable or None, as the screens show it."""
+	from anant.services import templates
+
+	checks.evaluate(row)
+	return templates.result_label(row) or None
+
+
 class TestEvaluate(AnantTestCase):
 	def row(self, reading, low=0, high=0, answer="Reading", expected=None):
-		return frappe._dict(
-			reading=reading, min_value=low, max_value=high, answer_type=answer, expected_value=expected
-		)
+		return _reading_row(reading, low, high, answer, expected)
 
 	def test_readings(self):
-		ev = checks.evaluate
+		ev = _judge
 		self.assertIsNone(ev(self.row("")))
 		self.assertEqual(ev(self.row("N/A", 0, 1)), "Not applicable")
 		self.assertEqual(ev(self.row("broken", 0, 1)), "Fail")
@@ -1080,7 +1163,7 @@ class TestAmendmentAndRework(AnantTestCase):
 		frappe.set_user(u("pm"))
 		# Anant's own button
 		self.assertRaises(frappe.ValidationError, task_api.move, task.name, "Send Back", "")
-		# ERPNext's own Actions menu, with no remarks filled in
+		# the standard Actions menu, with no remarks filled in
 		self.assertRaises(frappe.ValidationError, self.act, "pm", task, "Send Back")
 		frappe.set_user(u("pm"))
 		task_api.move(task.name, "Send Back", "Joints not sealed")
@@ -1252,7 +1335,7 @@ class TestDelegation(AnantTestCase):
 	def tearDown(self):
 		super().tearDown()
 		frappe.db.delete("Anant Delegation", {"from_user": u("pm")})
-		from anant.services.duties import clear_delegation_cache
+		from anant.services.access import clear_delegation_cache
 
 		clear_delegation_cache()
 		frappe.flags.anant_acting_for = None
@@ -1262,17 +1345,17 @@ class TestDelegation(AnantTestCase):
 		from anant.api.task import set_delegation
 
 		set_delegation(u("so"), add_days(today(), -1), add_days(today(), 3), "Leave")
-		from anant.services.duties import clear_delegation_cache
+		from anant.services.access import clear_delegation_cache
 
 		clear_delegation_cache()
 		frappe.set_user("Administrator")
 
 	def test_delegate_decides_and_log_says_so(self):
-		from anant.services.duties import has_duty
+		from anant.services.access import has_access
 
-		self.assertFalse(has_duty(DUTY_DECIDE, u("so")))
+		self.assertFalse(has_access(CAN_DECIDE, u("so")))
 		self._delegate()
-		self.assertTrue(has_duty(DUTY_DECIDE, u("so")))
+		self.assertTrue(has_access(CAN_DECIDE, u("so")))
 		task = self.make_task()
 		task = self.act("owner", task, "Start")
 		task = self.act("owner", task, "Submit for Review")
@@ -1306,28 +1389,60 @@ class TestDelegation(AnantTestCase):
 
 
 class TestSla(AnantTestCase):
-	def test_aging_and_one_alert_per_item(self):
+	def test_service_level_is_a_standard_agreement(self):
 		from anant.services import sla
 
+		sla.setup_service_levels()  # a new site gets these on install
 		task = self.make_task()
 		task = self.act("owner", task, "Start")
 		task = self.act("owner", task, "Submit for Review")
 		rnd = reviews.open_round(task.name)
-		frappe.db.set_value("Anant Review Round", rnd, "submitted_on", frappe.utils.add_to_date(None, hours=-30))
+		doc = frappe.get_doc("Anant Review Round", rnd)
+		self.assertEqual(doc.service_level_agreement, sla.agreement("Anant Review Round"))
+		self.assertEqual(doc.agreement_status, "First Response Due")
+		self.assertTrue(doc.sla_resolution_by)
+		self.assertEqual(sla.sla_hours("Anant Review Round"), 24)
+
+	def test_aging_and_one_alert_per_item(self):
+		from erpnext.support.doctype.service_level_agreement.service_level_agreement import (
+			fail_overdue_agreements,
+		)
+
+		from anant.services import sla
+
+		sla.setup_service_levels()
+		task = self.make_task()
+		task = self.act("owner", task, "Start")
+		task = self.act("owner", task, "Submit for Review")
+		rnd = reviews.open_round(task.name)
+		late = frappe.utils.add_to_date(None, hours=-30)
+		frappe.db.set_value(
+			"Anant Review Round", rnd, {"submitted_on": late, "response_by": late, "sla_resolution_by": late}
+		)
 		frappe.set_user(u("pm"))
 		row = next(r for r in reviews.queue() if r.name == rnd)
 		self.assertEqual(row.sla_breached, 1)
 		self.assertGreaterEqual(row.age_hours, 29)
 		frappe.set_user("Administrator")
-		sla.check_breaches()
-		self.assertEqual(
-			frappe.db.count("Anant Activity", {"activity_type": "Escalation", "reference_name": rnd}), 1
-		)
-		sla.check_breaches()
-		self.assertEqual(
-			frappe.db.count("Anant Activity", {"activity_type": "Escalation", "reference_name": rnd}), 1
-		)
+		# the standard hourly job fails the agreement, and the Notification tells the managers once
+		fail_overdue_agreements()
+		self.assertEqual(frappe.db.get_value("Anant Review Round", rnd, "agreement_status"), "Failed")
+		told = {"document_type": "Anant Review Round", "document_name": rnd, "for_user": u("pm")}
+		self.assertEqual(frappe.db.count("Notification Log", told), 1)
+		fail_overdue_agreements()
+		self.assertEqual(frappe.db.count("Notification Log", told), 1)
 
+	def test_task_reminders_go_to_the_task_users(self):
+		from anant.services import sla
+
+		sla.setup_task_reminders()
+		note = frappe.get_doc("Notification", "Anant task due today")
+		self.assertEqual((note.document_type, note.event, note.date_changed), ("Task", "Days Before", "exp_end_date"))
+		task = self.make_task(helpers=("helper",))
+		frappe.db.set_value("Task", task.name, "exp_end_date", frappe.utils.now_datetime())
+		self.assertIn(task.name, [d.name for d in note.get_documents_for_today()])
+		recipients = note.get_list_of_recipients(frappe.get_doc("Task", task.name), {})[0]
+		self.assertEqual(set(recipients), {u("owner"), u("helper")})
 
 class TestDependencies(AnantTestCase):
 	def test_blocked_until_predecessor_done(self):
@@ -1522,8 +1637,8 @@ class TestReviewLevels(AnantTestCase):
 		self.assertEqual([s.outcome for s in doc.steps], ["Recommended approval", "Approved"])
 		self.assertFalse(task.anant_review_via)
 
-	def test_one_level_per_round_with_erpnext_buttons_too(self):
-		"""The person who recommended at level 1 cannot approve at level 2 with ERPNext's own
+	def test_one_level_per_round_with_the_standard_buttons_too(self):
+		"""The person who recommended at level 1 cannot approve at level 2 with the standard
 		workflow button either (not only from the Review Queue)."""
 		from frappe.model.workflow import apply_workflow
 
@@ -1588,7 +1703,7 @@ class TestReviewLevels(AnantTestCase):
 		self.assertEqual(doc.status, "Sent back")
 		self.assertEqual(doc.steps[-1].outcome, "Sent back")
 
-	def test_erpnext_buttons_are_recorded(self):
+	def test_standard_workflow_buttons_are_recorded(self):
 		task = self.submitted()
 		rnd = reviews.open_round(task.name)
 		frappe.set_user("anant.techlead@example.com")
@@ -1611,7 +1726,7 @@ class TestReviewLevels(AnantTestCase):
 	def test_reviewer_covering_for_pm_decides_at_final_level(self):
 		from anant.api.task import set_delegation
 		from anant.services import levels
-		from anant.services.duties import acting_roles, clear_delegation_cache
+		from anant.services.access import acting_roles, clear_delegation_cache
 
 		frappe.set_user(u("pm"))
 		set_delegation(u("reviewer"), add_days(today(), -1), add_days(today(), 3), "Leave")
@@ -1712,11 +1827,11 @@ class TestStepRules(AnantTestCase):
 
 class TestAssignAndHandoverDuties(AnantTestCase):
 	def test_without_assign_duty_you_own_what_you_make(self):
-		from anant.constants import DUTY_ASSIGN
-		from anant.services.duties import has_duty
+		from anant.constants import CAN_ASSIGN
+		from anant.services.access import has_access
 
-		self.assertFalse(has_duty(DUTY_ASSIGN, u("owner")))
-		self.assertTrue(has_duty(DUTY_ASSIGN, u("pm")))
+		self.assertFalse(has_access(CAN_ASSIGN, u("owner")))
+		self.assertTrue(has_access(CAN_ASSIGN, u("pm")))
 		frappe.set_user(u("owner"))
 		task = frappe.get_doc({"doctype": "Task", "subject": "Own task", "exp_end_date": add_days(today(), 3)})
 		task.insert(ignore_permissions=True)
@@ -1734,7 +1849,7 @@ class TestAssignAndHandoverDuties(AnantTestCase):
 		frappe.set_user("Administrator")
 		self.assertEqual(len(task.anant_team), 2)
 
-	def test_handover_needs_duty_and_carries_instructions_and_files(self):
+	def test_handover_needs_permission_and_carries_instructions_and_files(self):
 		from anant.services import requests
 
 		task = self.make_task()
@@ -1750,7 +1865,7 @@ class TestAssignAndHandoverDuties(AnantTestCase):
 		)
 		frappe.set_user("Administrator")
 		self.assertEqual(ho.instructions, "Panel B is half wired. Talk to the site head.")
-		self.assertEqual([r.file for r in ho.files], [f.file_url])
+		self.assertEqual([r.file for r in requests.handover_files(ho.name)], [f.file_url])
 		self.assertEqual(frappe.db.get_value("File", f.name, "attached_to_name"), ho.name)
 		frappe.set_user(u("helper"))
 		row = next(r for r in requests.pending_for() if r.name == ho.name)
@@ -1829,7 +1944,7 @@ class TestAuditPermissions(AnantTestCase):
 			_company_settings(company, hide_inspector_from_team=0)
 
 	def test_setting_anant_up_is_never_delegated(self):
-		from anant.services.duties import clear_delegation_cache, has_duty
+		from anant.services.access import clear_delegation_cache, has_access
 
 		d = frappe.get_doc(
 			{"doctype": "Anant Delegation", "from_user": "Administrator", "to_user": u("so"),
@@ -1837,8 +1952,8 @@ class TestAuditPermissions(AnantTestCase):
 		).insert(ignore_permissions=True)
 		try:
 			clear_delegation_cache()
-			self.assertTrue(has_duty(DUTY_DECIDE, u("so")))
-			self.assertFalse(has_duty("Manage Anant setup", u("so")))
+			self.assertTrue(has_access(CAN_DECIDE, u("so")))
+			self.assertFalse(has_access("setup", u("so")))
 		finally:
 			frappe.delete_doc("Anant Delegation", d.name, ignore_permissions=True, force=True)
 			clear_delegation_cache()
@@ -1860,7 +1975,7 @@ class TestAuditStateMachine(AnantTestCase):
 	def tearDown(self):
 		super().tearDown()
 		frappe.db.delete("Anant Delegation", {"from_user": u("pm")})
-		from anant.services.duties import clear_delegation_cache
+		from anant.services.access import clear_delegation_cache
 
 		clear_delegation_cache()
 		frappe.flags.anant_acting_for = None
@@ -1896,16 +2011,28 @@ class TestAuditStateMachine(AnantTestCase):
 		self.assertRaises(frappe.PermissionError, checks.add_planned, task.name, "Test height check")
 
 	def test_reading_with_unit_and_text(self):
-		row = frappe._dict(reading="", min_value=0, max_value=1, answer_type="Reading", expected_value=None)
-		row.reading = "0.4mm"
-		self.assertEqual(checks.evaluate(row), "Pass")
-		row.reading = "1.2 mm (top)"
-		self.assertEqual(checks.evaluate(row), "Fail")
+		row = _reading_row("0.4mm", 0, 1)
+		self.assertEqual(_judge(row), "Pass")
+		row.reading_value = "1.2 mm (top)"
+		self.assertEqual(_judge(row), "Fail")
+
+	def test_templates_are_standard_quality_inspection_templates(self):
+		from anant.services import templates
+
+		tpl = frappe.get_doc("Quality Inspection Template", "Test panel check")
+		self.assertEqual(tpl.anant_inspection_type, "Quality")
+		point = tpl.item_quality_inspection_parameter[0]
+		self.assertEqual((point.specification, point.numeric, point.min_value, point.max_value), ("Earth continuity", 1, 0, 1))
+		self.assertTrue(frappe.db.exists("Quality Inspection Parameter", "Earth continuity"))
+		# a one-sided limit becomes the standard acceptance formula
+		row = templates.point_row({"check_point": "Insulation", "answer_type": "Reading", "min_value": 1})
+		self.assertEqual((row["formula_based_criteria"], row["acceptance_formula"]), (1, "reading_1 >= 1.0"))
+		self.assertEqual(templates.expected_text(frappe._dict(row, anant_unit="megohm")), "At least 1 megohm")
 
 	def test_delegate_approval_moves_the_task(self):
 		frappe.set_user(u("pm"))
 		from anant.api.task import set_delegation
-		from anant.services.duties import clear_delegation_cache
+		from anant.services.access import clear_delegation_cache
 
 		set_delegation(u("so"), add_days(today(), -1), add_days(today(), 3), "Leave")
 		clear_delegation_cache()
@@ -1964,22 +2091,24 @@ class TestAuditPackaging(AnantTestCase):
 			self.assertTrue(frappe.db.has_index("tabAnant Activity", name))
 
 	def test_breach_job_skips_deleted_tasks(self):
+		from erpnext.support.doctype.service_level_agreement.service_level_agreement import (
+			fail_overdue_agreements,
+		)
 		from frappe.utils import add_to_date, now_datetime
 
 		from anant.services import sla
 
+		sla.setup_service_levels()
 		task = self.make_task()
 		task = self.act("owner", task, "Start")
 		task = self.act("owner", task, "Submit for Review")
 		rnd = reviews.open_round(task.name)
-		frappe.db.set_value("Anant Review Round", rnd, "submitted_on", add_to_date(now_datetime(), days=-10))
+		late = add_to_date(now_datetime(), days=-10)
+		frappe.db.set_value("Anant Review Round", rnd, {"submitted_on": late, "sla_resolution_by": late, "response_by": late})
 		frappe.db.delete("Task", task.name)  # an orphan left behind by a direct delete
-		sla.check_breaches()  # must not fail
-		self.assertFalse(
-			frappe.db.exists("Anant Activity", {"activity_type": "Escalation", "reference_name": rnd})
-		)
+		fail_overdue_agreements()  # must not fail
 
-	def test_queue_is_empty_without_a_review_duty(self):
+	def test_queue_is_empty_without_the_review_permission(self):
 		frappe.set_user(u("owner"))
 		self.assertEqual(reviews.queue(), [])
 
@@ -2047,9 +2176,7 @@ class TestCustomWorkflows(AnantTestCase):
 	@classmethod
 	def tearDownClass(cls):
 		frappe.set_user("Administrator")
-		settings = frappe.get_doc("Anant Settings")
-		settings.set("duties", [r for r in settings.duties if r.role not in (CLIENT_ROLE, DIRECTOR_ROLE)])
-		settings.save()
+		take_all_access(CLIENT_ROLE, DIRECTOR_ROLE)
 		frappe.db.delete("Anant Workflow Map", {"workflow": CUSTOM_WF})
 		super().tearDownClass()
 
@@ -2066,8 +2193,8 @@ class TestCustomWorkflows(AnantTestCase):
 		frappe.set_user("Administrator")
 		self.wf_map, problems = workflows.save_map(CUSTOM_WF, self.rows(), None, activate=True, changes_actions="")
 		self.assertFalse(problems, problems)
-		# the administrator agrees to the duties Anant proposes for the review levels
-		levels.give_duties(self.wf_map.flags.duties_proposed)
+		# the administrator agrees to the permissions Anant proposes for the review levels
+		levels.give_access(self.wf_map.flags.access_proposed)
 		frappe.clear_cache()
 
 	def tearDown(self):
@@ -2076,14 +2203,14 @@ class TestCustomWorkflows(AnantTestCase):
 		frappe.local.anant_changes_actions = None
 		frappe.clear_cache()
 
-	def test_map_accepts_approved_state_and_gives_duties(self):
-		from anant.services.duties import get_duty_roles
+	def test_map_accepts_approved_state_and_gives_permissions(self):
+		from anant.services.access import access_roles
 
-		held = get_duty_roles()
+		held = access_roles()
 		# a final approver gets the Review Queue, not Team Board and Approvals, unless the map asks
-		self.assertNotIn(DIRECTOR_ROLE, held[DUTY_DECIDE])
-		self.assertIn(DIRECTOR_ROLE, held["Review submitted work"])
-		self.assertIn(CLIENT_ROLE, held["Review submitted work"])
+		self.assertNotIn(DIRECTOR_ROLE, held[CAN_DECIDE])
+		self.assertIn(DIRECTOR_ROLE, held["review"])
+		self.assertIn(CLIENT_ROLE, held["review"])
 		self.assertIn("Approved", workflows.gated_states(frappe.get_doc("Workflow", CUSTOM_WF), self.wf_map))
 		warnings = workflows.check_map_flaws(self.wf_map)
 		self.assertTrue(any("Start Over" in w for w in warnings))
@@ -2134,7 +2261,7 @@ class TestCustomWorkflows(AnantTestCase):
 
 		frappe.set_user("anant.client@example.com")
 		move(task.name, "Looks Good", "Fine by us")
-		# the director uses ERPNext's own workflow button, not Anant's screens (which needs Task write)
+		# the director uses the standard workflow button, not Anant's screens (which needs Task write)
 		from frappe.model.workflow import apply_workflow
 
 		from anant.services.activity import forget_notified
@@ -2192,7 +2319,7 @@ class TestSafetyFollowUp(AnantTestCase):
 			frappe.set_user(u("sm"))
 			check = checks.add_planned(task.name, "Test height check")
 			self.assertEqual(frappe.db.get_value(check.doctype, check.name, "status"), "Open")
-			self.assertTrue(frappe.db.get_all("Anant Inspection Reading", filters={"parent": check.name}))
+			self.assertTrue(frappe.db.get_all("Quality Inspection Reading", filters={"parent": check.name}))
 		finally:
 			frappe.set_user("Administrator")
 			workflows.save_map(WF, workflows.suggested_rows(WF), None, activate=True)
@@ -2260,7 +2387,7 @@ class TestAuditFollowUp(AnantTestCase):
 	def tearDown(self):
 		super().tearDown()
 		frappe.db.delete("Anant Delegation", {"from_user": u("sm")})
-		from anant.services.duties import clear_delegation_cache
+		from anant.services.access import clear_delegation_cache
 
 		clear_delegation_cache()
 		frappe.flags.anant_acting_for = None
@@ -2368,7 +2495,7 @@ class TestAuditFollowUp(AnantTestCase):
 
 	def test_planned_checks_follow_delegation_company(self):
 		from anant.api.task import set_delegation
-		from anant.services.duties import clear_delegation_cache
+		from anant.services.access import clear_delegation_cache
 
 		company_a, company_b = _other_company()
 		if not company_a:
@@ -2422,7 +2549,7 @@ def _switch(workflow, moves=None, default="Working"):
 
 
 class TestNativeWorkflows(AnantTestCase):
-	"""Any number of the company's own ERPNext workflows: their states, colours and roles shown as
+	"""Any number of the company's own workflows: their states, colours and roles shown as
 	they are, switching between them, and custom approver roles that need no Anant duty."""
 
 	@classmethod
@@ -2513,9 +2640,7 @@ class TestNativeWorkflows(AnantTestCase):
 		frappe.set_user("Administrator")
 		frappe.db.delete("Anant Delegation", {"from_user": "anant.depthead@example.com"})
 		_switch(WF)
-		settings = frappe.get_doc("Anant Settings")
-		settings.set("duties", [r for r in settings.duties if r.role not in (SITE_LEAD, DEPT_HEAD)])
-		settings.save()
+		take_all_access(SITE_LEAD, DEPT_HEAD)
 		frappe.db.delete("Anant Workflow Map", {"workflow": ["in", [NATIVE_A, NATIVE_B, NATIVE_BROKEN]]})
 		frappe.clear_cache()
 		super().tearDownClass()
@@ -2529,7 +2654,7 @@ class TestNativeWorkflows(AnantTestCase):
 
 	def tearDown(self):
 		super().tearDown()
-		from anant.services.duties import clear_delegation_cache
+		from anant.services.access import clear_delegation_cache
 
 		frappe.db.delete("Anant Delegation", {"from_user": "anant.depthead@example.com"})
 		clear_delegation_cache()
@@ -2552,7 +2677,7 @@ class TestNativeWorkflows(AnantTestCase):
 		self.assertEqual(roles["Director Sign-off"], [DEPT_HEAD])
 		a = next(w for w in state["workflows"] if w.name == NATIVE_A)
 		meta = {s["name"]: s for s in a.states}
-		self.assertEqual(meta["Site Lead Review"]["color"], "purple")  # the state's own ERPNext style (Info)
+		self.assertEqual(meta["Site Lead Review"]["color"], "purple")  # the state's own style (Info)
 		self.assertTrue(meta["Changes Needed"]["is_rework"])
 		self.assertTrue(meta["Completed"]["is_closed"])
 		self.assertFalse(meta["Approved"]["is_closed"])  # a hop on to Completed
@@ -2585,7 +2710,7 @@ class TestNativeWorkflows(AnantTestCase):
 		frappe.set_user("anant.sitelead@example.com")
 		levels.act(rnd, "Recommend", "Looks fine")
 		frappe.set_user("anant.depthead@example.com")
-		self.assertFalse(has_duty(DUTY_DECIDE))
+		self.assertFalse(has_access(CAN_DECIDE))
 		self.assertRaises(frappe.PermissionError, home.team_board)
 		row = next(r for r in reviews.queue() if r.task == task.name)
 		self.assertEqual(row.current_roles, [DEPT_HEAD])
@@ -2606,7 +2731,7 @@ class TestNativeWorkflows(AnantTestCase):
 	def test_delegate_for_a_custom_approver_role(self):
 		from anant.api.task import set_delegation
 		from anant.services import levels
-		from anant.services.duties import clear_delegation_cache
+		from anant.services.access import clear_delegation_cache
 
 		task = self.submitted()
 		rnd = reviews.open_round(task.name)
@@ -2694,7 +2819,7 @@ class TestSecurityFollowUp(AnantTestCase):
 	def tearDown(self):
 		super().tearDown()
 		frappe.db.delete("Anant Delegation", {"from_user": u("pm")})
-		from anant.services.duties import clear_delegation_cache
+		from anant.services.access import clear_delegation_cache
 
 		clear_delegation_cache()
 
@@ -2766,11 +2891,11 @@ class TestSecurityFollowUp(AnantTestCase):
 				"active": 1,
 			}
 		).insert()
-		from anant.services.duties import clear_delegation_cache
+		from anant.services.access import clear_delegation_cache
 
 		clear_delegation_cache()
-		self.assertTrue(has_duty(DUTY_DECIDE, u("helper"), company=first))
-		self.assertFalse(has_duty(DUTY_DECIDE, u("helper"), company=other))
+		self.assertTrue(has_access(CAN_DECIDE, u("helper"), company=first))
+		self.assertFalse(has_access(CAN_DECIDE, u("helper"), company=other))
 
 	def test_expression_values_are_not_written_as_text(self):
 		wf = frappe.get_doc("Workflow", WF)
@@ -2797,7 +2922,7 @@ class TestSecurityFollowUp(AnantTestCase):
 
 
 class TestMeaningsOnWorkflow(AnantTestCase):
-	"""Patch 2: what each state and step means lives on ERPNext's own workflow."""
+	"""Patch 2: what each state and step means lives on the standard workflow."""
 
 	def _state(self, wf, name):
 		return next(s for s in wf.states if s.state == name)
@@ -2833,7 +2958,7 @@ class TestMeaningsOnWorkflow(AnantTestCase):
 		frappe.clear_document_cache("Workflow", WF)
 		self.assertNotIn("Working", {r["workflow_state"] for r in workflows.workflow_rows(WF)})
 
-	def test_editing_the_workflow_in_erpnext_updates_the_map(self):
+	def test_editing_the_workflow_in_the_builder_updates_the_map(self):
 		if not workflows.meanings_supported():
 			self.skipTest("custom fields not installed")
 		wf = frappe.get_doc("Workflow", WF)
@@ -2854,7 +2979,7 @@ class TestMeaningsOnWorkflow(AnantTestCase):
 		name = frappe.db.get_value("Anant Workflow Map", {"workflow": WF, "company": ["is", "not set"]}, "name")
 		self.assertEqual(frappe.db.get_value("Anant Workflow Map", name, "status"), "Needs review")
 
-	def test_step_reason_set_in_erpnext_comes_first(self):
+	def test_step_reason_set_in_the_builder_comes_first(self):
 		if not frappe.get_meta("Workflow Transition").has_field("anant_reason"):
 			self.skipTest("custom fields not installed")
 		self.assertFalse(workflows.needs_reason("Start", None))
@@ -3097,7 +3222,7 @@ class TestAdministratorsDecide(AnantTestCase):
 	def test_system_manager_holds_decide_and_opens_the_team_board(self):
 		from anant.api.home import team_board
 
-		self.assertTrue(has_duty(DUTY_DECIDE, self.EMAIL))
+		self.assertTrue(has_access(CAN_DECIDE, self.EMAIL))
 		frappe.set_user(self.EMAIL)
 		self.assertIn("by_state", team_board())
 
@@ -3133,13 +3258,15 @@ class TestPr2PermissionsAndTaskForm(AnantTestCase):
 		task = self.act("pm", task, "Start")
 		self.assertEqual(task.anant_stage, "In progress")
 
-	def test_pages_get_only_the_roles_of_their_duties(self):
-		from anant.install import sync_page_roles
-		from anant.services.duties import get_duty_roles
+	def test_screens_follow_permissions(self):
+		from anant.api.home import my_work
 
-		sync_page_roles()
+		# every desk user may open the page; what it loads needs the permission
 		page_roles = set(frappe.get_all("Has Role", filters={"parenttype": "Page", "parent": "anant-my-work"}, pluck="role"))
-		self.assertEqual(page_roles, {r for r in get_duty_roles()["Work on tasks"] if frappe.db.exists("Role", r)})
+		self.assertEqual(page_roles, {"Desk User"})
+		frappe.set_user(u("qi"))
+		self.assertRaises(frappe.PermissionError, my_work)
+		frappe.set_user("Administrator")
 
 	def test_reason_is_named_after_the_step(self):
 		self.assertIn("rejection", workflows.reason_needed_message("Reject"))
@@ -3176,10 +3303,12 @@ class TestPr2PermissionsAndTaskForm(AnantTestCase):
 
 class TestPr3ListsReportsWording(AnantTestCase):
 	def test_inspection_names(self):
-		from anant.constants import CHECK_DOCTYPES, DUTY_MANAGE_QUALITY, DUTY_QUALITY
+		from anant.constants import CAN_MANAGE_QUALITY, CAN_QUALITY, CHECK_DOCTYPES
 
 		self.assertEqual(CHECK_DOCTYPES, {"Quality": "Anant Quality Inspection", "Safety": "Anant Safety Inspection"})
-		self.assertEqual((DUTY_QUALITY, DUTY_MANAGE_QUALITY), ("Carry out quality inspections", "Manage quality inspections"))
+		from anant.constants import ACCESS_LABELS
+
+		self.assertEqual((ACCESS_LABELS[CAN_QUALITY], ACCESS_LABELS[CAN_MANAGE_QUALITY]), ("Carry out quality inspections", "Manage quality inspections"))
 		self.assertIn("Inspections", workflows.MEANINGS)
 		self.assertNotIn("Checks", workflows.MEANINGS)
 		for old in ("Anant Quality Check", "Anant Safety Check", "Anant Check Template"):
@@ -3220,16 +3349,15 @@ class TestPr3ListsReportsWording(AnantTestCase):
 		self.assertFalse(row["done"])
 		self.assertIn("first_inspections", row)
 
-	def test_settings_and_help_pages_follow_duties(self):
-		from anant.install import sync_page_roles
-		from anant.services.duties import get_duty_roles
+	def test_setup_needs_write_on_anant_settings(self):
+		from anant.api.setup import state
 
-		sync_page_roles()
-		roles = lambda page: set(frappe.get_all("Has Role", filters={"parenttype": "Page", "parent": page}, pluck="role"))  # noqa: E731
-		duty_roles = get_duty_roles()
-		self.assertEqual(roles("anant-settings"), {r for r in duty_roles["Manage Anant setup"] if frappe.db.exists("Role", r)})
-		self.assertIn("Anant Team Member", roles("anant-help"))
-		self.assertNotIn("Anant Team Member", roles("anant-settings"))
+		frappe.set_user(u("owner"))
+		self.assertRaises(frappe.PermissionError, state)
+		frappe.set_user(u("pm"))
+		self.assertRaises(frappe.PermissionError, state)
+		frappe.set_user("Administrator")
+		self.assertTrue(state()["access"])
 
 
 class TestPr4SecurityAndDataSafety(AnantTestCase):
@@ -3239,61 +3367,52 @@ class TestPr4SecurityAndDataSafety(AnantTestCase):
 		super().tearDown()
 		frappe.flags.in_import = False
 		frappe.db.delete("Anant Delegation", {"from_user": ["in", [u("pm"), u("owner")]]})
-		from anant.services.duties import clear_delegation_cache
+		from anant.services.access import clear_delegation_cache
 
 		clear_delegation_cache()
 
 	# F-10 ---------------------------------------------------------------------------------------
-	def test_saving_a_map_proposes_duties_and_gives_none(self):
-		from anant.constants import DUTY_REVIEW
+	def test_saving_a_map_proposes_permissions_and_gives_none(self):
+		from anant.constants import CAN_REVIEW
 		from anant.services import levels
 
 		wf_map = workflows.get_map(None, WF)
 		roles = {r for row in levels.level_rows(wf_map) for r in levels.roles_at(WF, row.workflow_state, wf_map)}
-		roles -= set(levels.NEVER_AUTO_DUTY)
-		# take review and decide away from the level roles, so the save has something to propose.
-		# Rows are changed directly: saving Anant Settings commits (page roles, Project access),
-		# which a test must not do to the site's duties
-		taken = frappe.get_all(
-			"Anant Duty Role",
-			filters={"parent": "Anant Settings", "duty": ["in", [DUTY_REVIEW, DUTY_DECIDE]], "role": ["in", list(roles)]},
-			fields=["name", "duty", "role", "idx"],
-		)
-		frappe.db.delete("Anant Duty Role", {"name": ["in", [t.name for t in taken] or [""]]})
-		clear_cache()
+		roles -= set(levels.NEVER_AUTO_ACCESS)
+		# take review and decide away from the level roles, so the save has something to propose
+		taken = [(key, role) for key in (CAN_REVIEW, CAN_DECIDE) for role in roles if revoke(key, role)]
 
 		def put_back():
-			frappe.db.delete("Anant Duty Role", {"parent": "Anant Settings", "duty": ["in", [DUTY_REVIEW, DUTY_DECIDE]], "role": ["in", list(roles)]})
-			for t in taken:
-				frappe.get_doc(
-					{"doctype": "Anant Duty Role", "parent": "Anant Settings", "parenttype": "Anant Settings", "parentfield": "duties", "duty": t.duty, "role": t.role, "idx": t.idx}
-				).db_insert()
+			for key, role in taken:
+				grant(key, role)
 			clear_cache()
 			frappe.db.commit()  # save_map runs the backfill, which commits; the rows must come back for good
 
 		self.addCleanup(put_back)
-		before = sorted((d.duty, d.role) for d in frappe.get_doc("Anant Settings").duties)
+		before = {key: roles_with(key) for key in (CAN_REVIEW, CAN_DECIDE)}
 		wf_map, problems = workflows.save_map(WF, workflows.suggested_rows(WF), None, activate=True)
 		self.assertFalse(problems)
-		after = sorted((d.duty, d.role) for d in frappe.get_doc("Anant Settings").duties)
-		self.assertEqual(before, after)
-		proposed = wf_map.flags.duties_proposed
+		clear_cache()
+		self.assertEqual(before, {key: roles_with(key) for key in (CAN_REVIEW, CAN_DECIDE)})
+		proposed = wf_map.flags.access_proposed
 		self.assertTrue(proposed)
 		self.assertTrue(all(p["role"] in roles for p in proposed))
 
 	# F-06 ---------------------------------------------------------------------------------------
-	def test_guest_and_all_cannot_hold_duties(self):
-		from anant.api.setup import save_duties
-		from anant.constants import DUTY_WORK
+	def test_guest_and_all_cannot_get_permissions(self):
+		from anant.api.setup import save_access
+		from anant.constants import CAN_WORK
 		from anant.install import setup_project_access
 		from anant.services import levels
 
-		keep = [{"duty": d.duty, "role": d.role} for d in frappe.get_doc("Anant Settings").duties]
 		for role in ("Guest", "All", "Desk User"):
-			self.assertRaises(frappe.PermissionError, save_duties, keep + [{"duty": DUTY_WORK, "role": role}])
-			self.assertRaises(frappe.PermissionError, levels.give_duties, [{"duty": DUTY_WORK, "role": role}])
+			self.assertRaises(frappe.PermissionError, save_access, [{"access": CAN_WORK, "role": role}])
+			self.assertRaises(frappe.PermissionError, levels.give_access, [{"access": CAN_WORK, "role": role}])
+			self.assertRaises(frappe.PermissionError, grant, CAN_WORK, role)
 		setup_project_access()
 		self.assertFalse(frappe.db.exists("Custom DocPerm", {"parent": "Project", "role": ["in", ["Guest", "All"]]}))
+		# a permission given to "All" by hand in Role Permission Manager still counts for nobody
+		self.assertNotIn("All", roles_with(CAN_WORK))
 
 	def test_wizard_does_not_narrow_people_who_see_every_company(self):
 		from anant.api.setup import _apply_people
@@ -3460,7 +3579,7 @@ class TestPr5CorrectnessAndScale(AnantTestCase):
 	def test_borrowed_roles_stay_in_their_request(self):
 		import threading
 
-		from anant.services.duties import acting_roles
+		from anant.services.access import acting_roles
 
 		frappe.set_user(u("owner"))
 		seen = {}
@@ -3535,18 +3654,18 @@ class TestPr5CorrectnessAndScale(AnantTestCase):
 		for _i in range(3):
 			self._extension(self.make_task())
 		calls = []
-		real = common.people_with_duty_on
+		real = common.people_with_access_on
 
 		def counting(*args, **kwargs):
 			calls.append(1)
 			return real(*args, **kwargs)
 
-		common.people_with_duty_on = counting
+		common.people_with_access_on = counting
 		try:
 			frappe.set_user(u("pm"))
 			rows = [r for r in requests.approvals_for() if r["kind"] == "extension"]
 		finally:
-			common.people_with_duty_on = real
+			common.people_with_access_on = real
 			frappe.set_user("Administrator")
 		self.assertGreaterEqual(len(rows), 3)
 		# one look-up per project and company (these tasks share one), not one per request
@@ -3633,7 +3752,7 @@ class TestPr6StructureAndQuality(AnantTestCase):
 
 	# F-16 ---------------------------------------------------------------------------------------
 	def test_a_failed_action_leaves_no_flags_for_the_next(self):
-		from anant.services.duties import ACTION_FLAGS, clears_acting_for
+		from anant.services.access import ACTION_FLAGS, clears_acting_for
 
 		@clears_acting_for
 		def fails_early():
@@ -3645,7 +3764,7 @@ class TestPr6StructureAndQuality(AnantTestCase):
 		self.assertFalse([f for f in ACTION_FLAGS if frappe.flags.get(f)])
 
 	def test_an_inner_action_leaves_the_outer_ones_flags(self):
-		from anant.services.duties import clears_acting_for
+		from anant.services.access import clears_acting_for
 
 		@clears_acting_for
 		def inner():
@@ -3688,26 +3807,17 @@ class TestPr6StructureAndQuality(AnantTestCase):
 			frappe.db.set_single_value("Anant Settings", "enable_reviews", 1)
 
 	# F-24 ---------------------------------------------------------------------------------------
-	def test_bulk_owner_change_needs_the_assign_duty(self):
+	def test_bulk_owner_change_needs_the_assign_permission(self):
 		from anant.api.task import bulk_assign_owner
-		from anant.constants import DUTY_ASSIGN
+		from anant.constants import CAN_ASSIGN
 
 		task = self.make_task(helpers=("helper",))
-		rows = frappe.get_all(
-			"Anant Duty Role", filters={"parent": "Anant Settings", "duty": DUTY_ASSIGN, "role": "Anant Project Manager"}, fields=["name", "idx"]
-		)
-		frappe.db.delete("Anant Duty Role", {"name": ["in", [r.name for r in rows] or [""]]})
-		clear_cache()
-		try:
-			frappe.set_user(u("pm"))  # decides, but cannot assign task users now
-			self.assertRaises(frappe.PermissionError, bulk_assign_owner, [task.name], u("helper"))
-		finally:
-			frappe.set_user("Administrator")
-			for r in rows:
-				frappe.get_doc(
-					{"doctype": "Anant Duty Role", "parent": "Anant Settings", "parenttype": "Anant Settings", "parentfield": "duties", "duty": DUTY_ASSIGN, "role": "Anant Project Manager", "idx": r.idx}
-				).db_insert()
-			clear_cache()
+		with taken_away(CAN_ASSIGN, "Anant Project Manager"):
+			try:
+				frappe.set_user(u("pm"))  # decides, but cannot assign task users now
+				self.assertRaises(frappe.PermissionError, bulk_assign_owner, [task.name], u("helper"))
+			finally:
+				frappe.set_user("Administrator")
 
 	# F-25 ---------------------------------------------------------------------------------------
 	def test_a_failed_map_update_from_the_workflow_leaves_nothing_half_written(self):
@@ -3745,7 +3855,7 @@ class TestPr6StructureAndQuality(AnantTestCase):
 		self.assertTrue(frappe.db.exists("Error Log", {"method": "Anant set its service records back to read only"}))
 
 	def test_company_filled_in_from_the_project_does_not_block_the_team(self):
-		"""A task whose company ERPNext fills in from its project can still be saved by its own users
+		"""A task whose company is filled in from its project can still be saved by its own users
 		(the company is protected only against someone choosing another one)."""
 		company = _company()
 		if not company:

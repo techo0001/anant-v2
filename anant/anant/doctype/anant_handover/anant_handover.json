@@ -18,7 +18,6 @@
   "reason_section",
   "reason",
   "instructions",
-  "files",
   "checklist_section",
   "checklist",
   "outcome_section",
@@ -131,12 +130,6 @@
    "label": "Hand over instructions"
   },
   {
-   "fieldname": "files",
-   "fieldtype": "Table",
-   "label": "Documents and images",
-   "options": "Anant Handover File"
-  },
-  {
    "depends_on": "eval:doc.handover_type=='Leave this task'",
    "fieldname": "checklist_section",
    "fieldtype": "Section Break",
@@ -185,7 +178,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-10 10:00:00.000000",
+ "modified": "2026-12-14 22:00:00.000000",
  "modified_by": "Administrator",
  "module": "Anant",
  "name": "Anant Handover",
@@ -217,6 +210,7 @@
   },
   {
    "email": 1,
+   "nominate": 1,
    "print": 1,
    "read": 1,
    "report": 1,
@@ -234,6 +228,12 @@
    "read": 1,
    "report": 1,
    "role": "Anant Viewer"
+  },
+  {
+   "nominate": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Projects Manager"
   }
  ],
  "row_format": "Dynamic",

@@ -1,4 +1,4 @@
-// Show the Anant stage on ERPNext's Task list.
+// Show the Anant stage on the standard Task list.
 frappe.listview_settings["Task"] = frappe.listview_settings["Task"] || {};
 (() => {
 	const settings = frappe.listview_settings["Task"];

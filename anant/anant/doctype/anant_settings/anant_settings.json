@@ -23,9 +23,6 @@
   "exit_checklist",
   "protected_task_fields",
   "max_delegation_days",
-  "duties_tab",
-  "duties_help",
-  "duties",
   "companies_tab",
   "company_settings_html"
  ],
@@ -67,44 +64,44 @@
    "label": "Features"
   },
   {
+   "default": "1",
    "fieldname": "enable_reviews",
    "fieldtype": "Check",
-   "label": "Reviews",
-   "default": "1"
+   "label": "Reviews"
   },
   {
+   "default": "1",
    "fieldname": "enable_quality_checks",
    "fieldtype": "Check",
-   "label": "Quality inspections",
-   "default": "1"
+   "label": "Quality inspections"
   },
   {
+   "default": "1",
    "fieldname": "enable_safety_checks",
    "fieldtype": "Check",
-   "label": "Safety inspections",
-   "default": "1"
+   "label": "Safety inspections"
   },
   {
    "fieldname": "cb_modules",
    "fieldtype": "Column Break"
   },
   {
+   "default": "1",
    "fieldname": "enable_extensions",
    "fieldtype": "Check",
-   "label": "Deadline extensions",
-   "default": "1"
+   "label": "Deadline extensions"
   },
   {
+   "default": "1",
    "fieldname": "enable_handover",
    "fieldtype": "Check",
-   "label": "Hand over and leave a task",
-   "default": "1"
+   "label": "Hand over and leave a task"
   },
   {
+   "default": "1",
    "fieldname": "enable_collaboration",
    "fieldtype": "Check",
-   "label": "Collaboration",
-   "default": "1"
+   "label": "Collaboration"
   },
   {
    "fieldname": "defaults_section",
@@ -129,10 +126,10 @@
    "label": "Leave-task checklist"
   },
   {
+   "description": "Extra Task fields (one fieldname per line) that only project managers may change, for example custom_anant_qc_required. Anant's own counters, and the due date while deadline extensions are on, are always protected.",
    "fieldname": "protected_task_fields",
    "fieldtype": "Small Text",
-   "label": "Protected task fields",
-   "description": "Extra Task fields (one fieldname per line) that only project managers may change, for example custom_anant_qc_required. Anant's own counters, and the due date while deadline extensions are on, are always protected."
+   "label": "Protected task fields"
   },
   {
    "default": "30",
@@ -141,22 +138,6 @@
    "fieldtype": "Int",
    "label": "Longest out-of-office period (days)",
    "non_negative": 1
-  },
-  {
-   "fieldname": "duties_tab",
-   "fieldtype": "Tab Break",
-   "label": "Duties and roles"
-  },
-  {
-   "fieldname": "duties_help",
-   "fieldtype": "HTML",
-   "options": "<p class='text-muted'>Anant never checks role names. Each duty below is held by the roles listed against it. Add your own roles here (for example Site Head) and they get the screens and actions of that duty.</p>"
-  },
-  {
-   "fieldname": "duties",
-   "fieldtype": "Table",
-   "label": "Duties",
-   "options": "Anant Duty Role"
   },
   {
    "fieldname": "companies_tab",
@@ -172,7 +153,7 @@
  "index_web_pages_for_search": 0,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-11 17:00:00.000000",
+ "modified": "2026-12-14 19:00:00.000000",
  "modified_by": "Administrator",
  "module": "Anant",
  "name": "Anant Settings",

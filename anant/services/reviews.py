@@ -1,7 +1,7 @@
 """Reviews: the owner submits, a reviewer recommends, the project manager decides.
 
 A round opens when the task enters a workflow state ticked "Open a review round". The manager's
-decision moves the task on through the workflow. If someone uses ERPNext's own workflow buttons
+decision moves the task on through the workflow. If someone uses the standard workflow buttons
 instead, the open round is closed with the same decision, so both paths stay in step.
 """
 
@@ -10,8 +10,8 @@ from frappe import _
 from frappe.utils import cint, now_datetime
 
 from anant.constants import (
-	DUTY_DECIDE,
-	DUTY_REVIEW,
+	CAN_DECIDE,
+	CAN_REVIEW,
 	STAGE_CANCELLED,
 	STAGE_CHANGES,
 	STAGE_DONE,
@@ -20,16 +20,16 @@ from anant.constants import (
 	STAGE_NOT_STARTED,
 )
 from anant.services import activity, workflows
-from anant.services.common import deciders_for, full_name, not_on_own_task, people_with_duty_on
-from anant.services.duties import (
+from anant.services.access import (
 	acting_for,
 	check_delegation,
 	clears_acting_for,
-	has_duty,
+	has_access,
 	require_access,
-	require_duty,
+	require_any_access,
 	user_can_access_project,
 )
+from anant.services.common import deciders_for, full_name, not_on_own_task, people_with_access_on
 from anant.services.settings import feature_on
 from anant.services.team import team_users
 
@@ -128,7 +128,7 @@ def on_enter_review_state(task):
 
 	if levels.is_multi(workflows.get_map(task.get("company"))):
 		return rnd  # the levels module tells the people at the first level
-	reviewers = people_with_duty_on(task, DUTY_REVIEW, exclude)
+	reviewers = people_with_access_on(task, CAN_REVIEW, exclude)
 	from anant.services.team import share_read
 
 	for user in reviewers:
@@ -142,7 +142,7 @@ def on_enter_review_state(task):
 
 
 def validate_stage_move(task, old_stage: str, new_stage: str, old_row):
-	"""Run in Task.validate: block approving your own work, and decisions without the duty."""
+	"""Run in Task.validate: block approving your own work, and decisions without the permission."""
 	was_review = old_row.open_review if old_row else old_stage == STAGE_IN_REVIEW
 	if not feature_on("enable_reviews") or not was_review:
 		return
@@ -163,7 +163,7 @@ def validate_stage_move(task, old_stage: str, new_stage: str, old_row):
 		and new_stage == STAGE_CHANGES
 	):
 		return  # a reviewer at an earlier level may send work back when the workflow lets them
-	from anant.services.duties import acting_for_workflow_roles, can_act_on
+	from anant.services.access import acting_for_workflow_roles, can_act_on
 
 	not_on_own_task(task, "decide on")
 	new_state = workflows.task_state(task)
@@ -176,7 +176,7 @@ def validate_stage_move(task, old_stage: str, new_stage: str, old_row):
 			me == "Administrator"
 			or bool(roles & set(frappe.get_roles(me)))
 			or bool(acting_for_workflow_roles(roles, task.get("company"), me))
-			or can_act_on(task, DUTY_DECIDE)
+			or can_act_on(task, CAN_DECIDE)
 		)
 		if not allowed:
 			frappe.throw(
@@ -198,7 +198,7 @@ def validate_stage_move(task, old_stage: str, new_stage: str, old_row):
 					frappe.PermissionError,
 				)
 		return
-	if not can_act_on(task, DUTY_DECIDE):
+	if not can_act_on(task, CAN_DECIDE):
 		frappe.throw(_("Only a project manager can decide on a submitted task."), frappe.PermissionError)
 
 
@@ -214,7 +214,7 @@ def release_review_shares(task):
 
 
 def on_leave_review_state(task, new_stage: str):
-	"""Close the open round to match a move made with ERPNext's own workflow buttons."""
+	"""Close the open round to match a move made with the standard workflow buttons."""
 	if frappe.flags.get("anant_decision_in_progress"):
 		return
 	name = open_round(task.name)
@@ -268,7 +268,7 @@ def tell_owner_to_complete(task):
 
 @clears_acting_for
 def recommend(round_name: str, recommendation: str, notes: str | None = None):
-	require_duty(DUTY_REVIEW, DUTY_DECIDE)
+	require_any_access(CAN_REVIEW, CAN_DECIDE)
 	if recommendation not in ("Approve", "Changes needed"):
 		frappe.throw(_("Pick Approve or Changes needed."))
 	rnd = _lock_round(round_name)
@@ -277,7 +277,7 @@ def recommend(round_name: str, recommendation: str, notes: str | None = None):
 	task = frappe.get_doc("Task", rnd.task)
 	require_access(task)
 	not_on_own_task(task, "review")
-	check_delegation(task, DUTY_REVIEW, DUTY_DECIDE)
+	check_delegation(task, CAN_REVIEW, CAN_DECIDE)
 	if recommendation == "Changes needed" and not (notes or "").strip():
 		frappe.throw(_("Say what needs to change."))
 	from anant.services import levels
@@ -342,10 +342,10 @@ def _decide(round_name: str, decision: str, notes: str | None = None):
 		)
 	me = frappe.session.user
 	# with a workflow, the roles on its steps out of this state decide who may approve (a Director
-	# or Client Approver needs no Anant duty); otherwise the decide duty does
+	# or Client Approver needs no Anant permission); otherwise the decide permission does
 	roles = levels.roles_at(wf_map.workflow, row.workflow_state, wf_map) if (wf_map and row is not None) else []
 	own_role = me == "Administrator" or bool(set(frappe.get_roles(me)) & set(roles))
-	from anant.services.duties import acting_for_workflow_roles
+	from anant.services.access import acting_for_workflow_roles
 
 	role_boss = None if own_role or not roles else acting_for_workflow_roles(roles, task.get("company"), me)
 	if roles and (own_role or role_boss):
@@ -359,8 +359,8 @@ def _decide(round_name: str, decision: str, notes: str | None = None):
 		boss = role_boss
 		frappe.flags.anant_acting_for = boss
 	else:
-		require_duty(DUTY_DECIDE)
-		boss = check_delegation(task, DUTY_DECIDE)
+		require_any_access(CAN_DECIDE)
+		boss = check_delegation(task, CAN_DECIDE)
 	not_on_own_task(task, "decide on")
 	if boss and rnd.reviewer == boss:
 		frappe.throw(
@@ -382,7 +382,7 @@ def _decide(round_name: str, decision: str, notes: str | None = None):
 		if decision == "Approved":
 			moved = _move_forward(task)
 		else:
-			from anant.services.duties import acting_roles
+			from anant.services.access import acting_roles
 
 			with acting_roles(frappe.flags.get("anant_acting_for")):
 				moved = workflows.apply_to_stage(task, STAGE_CHANGES, required=False)
@@ -428,7 +428,7 @@ def _move_forward(task) -> bool:
 	"""Approve: prefer a Done state, else the next state that is not a step back."""
 	if not workflows.task_state(task):
 		return workflows.apply_to_stage(task, STAGE_DONE, required=False)
-	from anant.services.duties import acting_roles
+	from anant.services.access import acting_roles
 
 	with acting_roles(frappe.flags.get("anant_acting_for")):
 		options = workflows.transitions_for(task)
@@ -445,7 +445,7 @@ def _move_forward(task) -> bool:
 def _apply(task, action):
 	"""Take a workflow step. A delegate takes it with the roles of the person they act for, so
 	the workflow lets them take that person's steps."""
-	from anant.services.duties import acting_roles
+	from anant.services.access import acting_roles
 
 	with acting_roles(frappe.flags.get("anant_acting_for")):
 		workflows.run_step(task.name, action)
@@ -469,7 +469,7 @@ def _review_roles(user: str) -> tuple[set, set]:
 			roles |= set(levels.roles_at(workflow, row.workflow_state, wf_map))
 	import frappe.permissions as perms
 
-	from anant.services.duties import delegations_to
+	from anant.services.access import delegations_to
 
 	held = set(perms.get_roles(user))
 	for d in delegations_to(user):
@@ -482,15 +482,15 @@ def queue(user: str | None = None) -> list[dict]:
 	for people who decide, the ones waiting on someone else. Not their own tasks, and only
 	projects they may see."""
 	from anant.services import levels
-	from anant.services.duties import acting_for_workflow_roles, acting_roles
+	from anant.services.access import acting_for_workflow_roles, acting_roles
 
 	user = user or frappe.session.user
-	can_review = user == "Administrator" or has_duty(DUTY_REVIEW, user)
-	can_decide = user == "Administrator" or has_duty(DUTY_DECIDE, user)
+	can_review = user == "Administrator" or has_access(CAN_REVIEW, user)
+	can_decide = user == "Administrator" or has_access(CAN_DECIDE, user)
 	_level_roles, my_level_roles = _review_roles(user)
 	if not (can_review or can_decide or my_level_roles):
 		return []
-	from anant.services.duties import visible_projects
+	from anant.services.access import visible_projects
 
 	# filter in the query, then limit: the person's own tasks and projects they cannot see are left
 	# out first, so a busy site cannot push their rounds past the limit (audit F-17)
@@ -525,8 +525,8 @@ def queue(user: str | None = None) -> list[dict]:
 		order_by="submitted_on desc",
 		limit=500,
 	)
-	own_review = user == "Administrator" or has_duty(DUTY_REVIEW, user, own_only=True)
-	own_decide = user == "Administrator" or has_duty(DUTY_DECIDE, user, own_only=True)
+	own_review = user == "Administrator" or has_access(CAN_REVIEW, user, own_only=True)
+	own_decide = user == "Administrator" or has_access(CAN_DECIDE, user, own_only=True)
 	my_roles = set(frappe.get_roles(user))
 	rounds = [r for r in rounds if user_can_access_project(user, r.project, r.company)]
 	# one query each for the teams, the earlier rounds and the round steps of every task listed
@@ -578,9 +578,9 @@ def queue(user: str | None = None) -> list[dict]:
 		if roles and not holds_role:
 			boss = acting_for_workflow_roles(roles, r.company, user)
 		if not boss and not own_decide and (not levels.is_multi(wf_map) or levels.is_final(row, wf_map)):
-			boss = acting_for(DUTY_DECIDE, r.company, user)
+			boss = acting_for(CAN_DECIDE, r.company, user)
 		if not boss and not (own_review or own_decide or holds_role):
-			boss = acting_for(DUTY_REVIEW, r.company, user)
+			boss = acting_for(CAN_REVIEW, r.company, user)
 		if boss and boss in team:
 			boss = None
 		steps = steps_by_round.get(r.name, [])
@@ -594,7 +594,7 @@ def queue(user: str | None = None) -> list[dict]:
 			needs = bool(actions) and not acted_earlier
 		else:
 			actions = []
-			may_decide = own_decide or bool(boss and acting_for(DUTY_DECIDE, r.company, user) == boss)
+			may_decide = own_decide or bool(boss and acting_for(CAN_DECIDE, r.company, user) == boss)
 			may_recommend = own_review or bool(boss)
 			needs = may_decide or (may_recommend and r.status == "Waiting for review")
 		if not needs and not (can_decide and (own_decide or boss)):
@@ -615,7 +615,7 @@ def queue(user: str | None = None) -> list[dict]:
 		out.append(r)
 	from anant.services import sla
 
-	sla.annotate(out, "review", "submitted_on")
+	sla.annotate(out, "Anant Review Round", "submitted_on")
 	return out
 
 

@@ -1,4 +1,4 @@
-// Shared by the Quality checks and Safety checks screens. Each kind keeps its own records, duty and words.
+// Shared by the Quality checks and Safety checks screens. Each kind keeps its own records, permissions and words.
 frappe.provide("anant.checks");
 
 anant.checks.screen = (page, kind) => {
@@ -6,9 +6,9 @@ anant.checks.screen = (page, kind) => {
 	const doctype = safety ? "Anant Safety Inspection" : "Anant Quality Inspection";
 	// project managers and the quality / safety manager see every open check by default;
 	// inspectors see their own
-	const manager = anant.has_duty("DECIDE") || anant.has_duty(safety ? "MANAGE_SAFETY" : "MANAGE_QUALITY");
-	const can_stop = anant.has_duty("SAFETY") || anant.has_duty("MANAGE_SAFETY");
-	// anyone with the duty carries out any open check on the projects they can see
+	const manager = anant.can("DECIDE") || anant.can(safety ? "MANAGE_SAFETY" : "MANAGE_QUALITY");
+	const can_stop = anant.can("SAFETY") || anant.can("MANAGE_SAFETY");
+	// anyone with the permission carries out any open check on the projects they can see
 	// a check always belongs to a task: pick the task and one of this kind's templates
 	if (manager)
 		page.set_primary_action(__("New inspection"), () =>
@@ -38,7 +38,7 @@ anant.checks.screen = (page, kind) => {
 					<p><b>${safety ? __("No safety inspection templates yet.") : __("No quality inspection templates yet.")}</b>
 					${__("Inspections are made from templates. Add a template with its inspection points, then a project manager adds it to a task (Task form, Reviews and inspections), or a template rule adds it on its own. The inspection opens when the task reaches a workflow step that needs inspections, and the inspector records it here.")}</p>
 					<button class="btn btn-default btn-sm" data-act="new-template">${__("Add a template")}</button>
-					${anant.has_duty("SETUP") ? `<button class="btn btn-default btn-sm" data-act="samples">${__("Load sample templates")}</button>` : ""}
+					${anant.can("SETUP") ? `<button class="btn btn-default btn-sm" data-act="samples">${__("Load sample templates")}</button>` : ""}
 				</div>`;
 			page.$body.html(`
 				${how}
@@ -61,7 +61,7 @@ anant.checks.screen = (page, kind) => {
 				const $b = $(this);
 				const name = $b.data("name");
 				const act = $b.data("act");
-				if (act === "new-template") return frappe.new_doc("Anant Inspection Template", { check_type: kind });
+				if (act === "new-template") return frappe.new_doc("Quality Inspection Template", { anant_inspection_type: kind });
 				if (act === "samples")
 					return anant.call("setup.load_sample_templates", {}, $b).then((made) => {
 						frappe.show_alert({ message: __("{0} sample templates added.", [made.length]), indicator: "green" });
@@ -71,7 +71,7 @@ anant.checks.screen = (page, kind) => {
 				if (act === "stop") return anant.dialogs.stop_work(name).then(render);
 				if (act === "open")
 					return anant.call("task.open_check_now", { doctype, name }, $b).then((r) => {
-						frappe.show_alert({ message: __("Inspection opened. Anyone with the inspection duty can record it now."), indicator: "green" }, 7);
+						frappe.show_alert({ message: __("Inspection opened. Anyone allowed to carry out inspections can record it now."), indicator: "green" }, 7);
 						render();
 					});
 				if (act === "postpone") return anant.dialogs.postpone_check(doctype, name).then(render);
@@ -79,7 +79,7 @@ anant.checks.screen = (page, kind) => {
 				if (act === "fixes") return anant.dialogs.fixes(name).then(render);
 				if (act === "assign")
 					return anant.get("task.inspector_options", { doctype, name }).then((opts) => {
-						if (!opts.length) return frappe.msgprint(__("No one with this duty can see the project."));
+						if (!opts.length) return frappe.msgprint(__("No one with this permission can see the project."));
 						frappe.prompt(
 							[
 								{ fieldtype: "Select", fieldname: "inspector", label: __("Person"), reqd: 1,
@@ -148,12 +148,12 @@ anant.checks.screen = (page, kind) => {
 
 	// a stopped check is answered (open), or re-checked and fixed (failed); the re-check passing
 	// lifts the stop
-	const can_follow = anant.has_duty("SAFETY") || anant.has_duty("MANAGE_SAFETY") || anant.has_duty("DECIDE");
+	const can_follow = anant.can("SAFETY") || anant.can("MANAGE_SAFETY") || anant.can("DECIDE");
 	const stopped_actions = (s) => {
 		const b = [];
 		if (s.on_own_task) return `<span class="text-muted small">${__("You are on this task, so someone else follows it up")}</span>`;
 		const n = anant.esc(s.name);
-		if (["Open", "Postponed"].includes(s.status) && (anant.has_duty("SAFETY") || anant.has_duty("MANAGE_SAFETY")))
+		if (["Open", "Postponed"].includes(s.status) && (anant.can("SAFETY") || anant.can("MANAGE_SAFETY")))
 			b.push(`<button class="btn btn-xs btn-primary" data-act="record" data-name="${n}">${__("Answer")}</button>`);
 		if (s.status === "Failed" && can_follow && !s.recheck_open)
 			b.push(`<button class="btn btn-xs btn-primary" data-act="recheck" data-name="${n}">${__("Re-inspect")}</button>`);

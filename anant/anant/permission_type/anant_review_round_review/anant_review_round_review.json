@@ -1,0 +1,10 @@
+{
+ "creation": "2026-12-14 19:00:00.000000",
+ "doc_type": "Anant Review Round",
+ "doctype": "Permission Type",
+ "modified": "2026-12-14 19:00:00.000000",
+ "modified_by": "Administrator",
+ "name": "anant_review_round_review",
+ "owner": "Administrator",
+ "perm_type": "review"
+}

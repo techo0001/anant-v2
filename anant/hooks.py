@@ -1,11 +1,11 @@
 app_name = "anant"
 app_title = "Anant"
 app_publisher = "Techo ERP"
-app_description = "Task teams, reviews, quality and safety inspections, deadline extensions, hand overs and collaboration on top of ERPNext Projects"
+app_description = "Task teams, reviews, quality and safety inspections, deadline extensions, hand overs and collaboration on top of Projects"
 app_email = "info@techo.net.in"
 app_license = "mit"
 
-# Anant depends only on standard Frappe and ERPNext.
+# Anant depends only on standard Frappe and its Projects app.
 required_apps = ["erpnext"]
 
 add_to_apps_screen = [
@@ -22,7 +22,7 @@ add_to_apps_screen = [
 app_include_js = "anant.bundle.js"
 app_include_css = "anant.bundle.css"
 
-# Extends ERPNext's own Task form (no form override).
+# Extends the standard Task form (no form override).
 doctype_js = {"Task": "public/js/task.js", "Quality Action": "public/js/quality_action.js"}
 doctype_list_js = {"Task": "public/js/task_list.js"}
 
@@ -56,7 +56,19 @@ doc_events = {
 		"on_update": "anant.services.team.on_todo_change",
 	},
 	"Workflow": {
-		"on_update": "anant.services.workflows.on_workflow_update",
+		"on_update": [
+			"anant.services.workflows.on_workflow_update",
+			"anant.services.extension_flow.on_workflow_update",
+		],
+	},
+	# Anant's inspection templates are standard Quality Inspection Templates
+	"Quality Inspection Template": {
+		"validate": "anant.services.templates.validate_template",
+	},
+	# a role given an Anant permission in Role Permission Manager gets the Project access it needs
+	"Custom DocPerm": {
+		"after_insert": "anant.services.access.on_permission_change",
+		"on_update": "anant.services.access.on_permission_change",
 	},
 	"Anant Quality Inspection": {
 		"validate": "anant.services.checks.on_check_validate",
@@ -96,11 +108,8 @@ ignore_links_on_delete = ["Anant Activity", "Anant Task Share"]
 
 # Performance points (EPS) will plug in later by reading the Anant Activity log.
 
-# Scheduled jobs: service-level alerts every hour, the optional morning summary each day.
-scheduler_events = {
-	"hourly": ["anant.services.sla.check_breaches"],
-	"daily": ["anant.services.sla.send_morning_digest"],
-}
+# No scheduled jobs of Anant's own: service levels are standard Service Level Agreements (their
+# hourly job marks late records), and alerts and reminders are standard Notifications.
 
 # Used by the check certificates: the inspector's name, or "Assigned inspector" under blind audit.
-jinja = {"methods": ["anant.services.checks.anant_inspector_name"]}
+jinja = {"methods": ["anant.services.checks.anant_inspector_name", "anant.services.templates.anant_reading"]}

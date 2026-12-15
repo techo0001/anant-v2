@@ -258,7 +258,7 @@ class TestV1Import(AnantTestCase):
 		self.assertEqual(team[0].member_role, "Owner")
 		self.assertEqual(team[1].joined_via, "Collaboration")
 
-		self.assertEqual(frappe.db.get_value("Anant Inspection Template", tpl, "check_type"), "Safety")
+		self.assertEqual(frappe.db.get_value("Quality Inspection Template", tpl, "anant_inspection_type"), "Safety")
 		rounds = frappe.get_all(
 			"Anant Review Round",
 			filters={"task": task.name},

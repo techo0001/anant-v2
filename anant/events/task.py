@@ -23,7 +23,7 @@ from anant.services.settings import company_settings, get_settings
 
 
 def _owner_exempt(doc) -> bool:
-	"""Templates, file imports and migrate, and tasks ERPNext copies from a project template
+	"""Templates, file imports and migrate, and tasks copied from a project template
 	(they get an owner before work starts) do not need an owner when they are created."""
 	return bool(
 		doc.get("is_template")
@@ -90,7 +90,7 @@ def _team_key(task) -> list[tuple]:
 
 
 def _template_exempt(doc) -> bool:
-	"""Template tasks, and tasks ERPNext is copying from a project template with no task users yet,
+	"""Template tasks, and tasks being copied from a project template with no task users yet,
 	are not checked. Judged on the saved task, never on what this save sends: otherwise anyone who
 	can edit a task could set "template task" in the same save and rewrite its team (audit F-03)."""
 	if doc.is_new():
@@ -100,11 +100,11 @@ def _template_exempt(doc) -> bool:
 
 
 def _check_team_change(doc):
-	"""Picking the Task Owner and collaborators takes the "Assign task users" duty. Without it, a
+	"""Picking the Task Owner and collaborators takes the "Assign task users" permission. Without it, a
 	person who makes a task owns it themselves and cannot change the task users. Anant's own flows
 	(hand over, collaboration, Assigned To) and imports are not checked here."""
-	from anant.constants import DUTY_ASSIGN
-	from anant.services.duties import has_duty
+	from anant.constants import CAN_ASSIGN
+	from anant.services.access import has_access
 
 	me = frappe.session.user
 	if (
@@ -112,7 +112,7 @@ def _check_team_change(doc):
 		or doc.flags.get("anant_internal")
 		or _bulk_load()
 		or _template_exempt(doc)
-		or has_duty(DUTY_ASSIGN, company=doc.get("company"))
+		or has_access(CAN_ASSIGN, company=doc.get("company"))
 	):
 		return
 	if doc.is_new():
@@ -131,14 +131,14 @@ def _check_team_change(doc):
 	before = doc.get_doc_before_save()
 	if before is not None and _team_key(before) != _team_key(doc):
 		frappe.throw(
-			_("Only people with the Assign task users duty can change the Task Owner or collaborators. Use Request collaboration to ask someone to join."),
+			_("Only people with the Assign task users permission can change the Task Owner or collaborators. Use Request collaboration to ask someone to join."),
 			frappe.PermissionError,
 			title=_("Not allowed"),
 		)
 
 
 # Task fields that only Anant's own flows (or a project manager) change. People on a task can edit
-# the task through its share, and ERPNext's "read only" only hides a field on the form, so these
+# the task through its share, and the standard "read only" only hides a field on the form, so these
 # are checked on save. Sites can add their own fields in Anant Settings (Protected task fields).
 PROTECTED_FIELDS = (
 	"anant_checks_required",
@@ -170,8 +170,8 @@ def protected_fields() -> list[str]:
 
 def _check_protected_fields(doc, before):
 	"""Block changes to protected Task fields by people who are not project managers."""
-	from anant.constants import DUTY_DECIDE, DUTY_SETUP
-	from anant.services.duties import has_duty
+	from anant.constants import CAN_DECIDE, CAN_SETUP
+	from anant.services.access import has_access
 
 	if (
 		frappe.session.user == "Administrator"
@@ -187,10 +187,10 @@ def _check_protected_fields(doc, before):
 		and doc.get("project")
 		and doc.get("company") == frappe.db.get_value("Project", doc.project, "company")
 	):
-		changed.remove("company")  # ERPNext filled it in from the task's own project, nobody chose it
+		changed.remove("company")  # filled in from the task's own project, nobody chose it
 	if not changed:
 		return
-	if has_duty(DUTY_DECIDE, company=doc.get("company")) or has_duty(DUTY_SETUP, own_only=True):
+	if has_access(CAN_DECIDE, company=doc.get("company")) or has_access(CAN_SETUP, own_only=True):
 		return
 	labels = ", ".join(_(frappe.get_meta("Task").get_label(f)) for f in changed)
 	frappe.throw(
@@ -255,7 +255,7 @@ def _check_mapped_state(doc, old_state, wf_map):
 
 
 def _check_self_approval(doc, before, old_state):
-	"""ERPNext checks "Allow Self Approval" only for its own workflow buttons. A state changed on
+	"""The workflow checks "Allow Self Approval" only for its own workflow buttons. A state changed on
 	the field (the Kanban board, the API) gets the same check here."""
 	new_state = workflows.task_state(doc)
 	if not new_state or new_state == old_state or not old_state:
@@ -275,7 +275,7 @@ def _check_self_approval(doc, before, old_state):
 
 
 def _check_one_level(doc, before, wf_map):
-	"""A move out of a review level taken with ERPNext's own buttons (or the Kanban board) keeps the
+	"""A move out of a review level taken with the standard workflow buttons (or the Kanban board) keeps the
 	rule that nobody acts at two levels of one round, as Anant's own Review Queue does."""
 	old_row = workflows.state_row(before, wf_map) if wf_map else None
 	if old_row is None or not old_row.open_review or not cint(old_row.review_level):
@@ -325,7 +325,7 @@ def _gate(doc, before, old_stage, new_stage, wf_map):
 
 
 def blocked_by(task_names: list[str]) -> dict[str, list[dict]]:
-	"""Unfinished predecessors (ERPNext "Depends on") of each task, in one query."""
+	"""Unfinished predecessors (the standard "Depends on") of each task, in one query."""
 	out = {name: [] for name in task_names}
 	if not task_names:
 		return out
@@ -351,7 +351,7 @@ def blocked_by(task_names: list[str]) -> dict[str, list[dict]]:
 
 
 def dependency_links(task_names: list[str]) -> dict[str, dict]:
-	"""Both directions of ERPNext "Depends on" for each task, in two queries: `waits_for` is every
+	"""Both directions of the standard "Depends on" for each task, in two queries: `waits_for` is every
 	task it depends on (finished ones too, marked done), `needed_by` every task that depends on it."""
 	out = {name: {"waits_for": [], "needed_by": []} for name in task_names}
 	if not task_names:

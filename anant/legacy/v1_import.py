@@ -6,8 +6,8 @@ code is gone, and writes the matching v2 records:
 
     v1                                  v2
     Task.custom_anant_task_users        Task.anant_team (task team)
-    Anant Safety Inspection Template    Anant Inspection Template (Safety)
-    Quality Inspection Template (used)  Anant Inspection Template (Quality)
+    Anant Safety Inspection Template    Quality Inspection Template (marked Safety for Anant)
+    Quality Inspection Template (used)  the same template, marked Quality for Anant
     Anant Task Review Round             Anant Review Round
     Anant Task Quality Inspection       Anant Quality Inspection
     Anant Task Safety Inspection        Anant Safety Inspection (a current Safety Hold stops work)
@@ -390,11 +390,25 @@ class Importer:
 			self.save_template(sec, "Quality Inspection Template", name, name, "Quality", points, None, 1)
 
 	def save_template(self, sec, source, source_name, title, check_type, points, description, enabled):
+		from anant.services import templates
+
+		if source == templates.TEMPLATE:
+			# v1 already used this standard template for quality checks: mark it for Anant
+			if templates.kind_of_template(source_name):
+				sec["already"] += 1
+				self.done[(source, source_name)] = source_name
+				return
+			if not self.dry_run:
+				frappe.db.set_value(templates.TEMPLATE, source_name, templates.KIND_FIELD, check_type)
+				self.done[(source, source_name)] = source_name
+			self.planned_names[(source, source_name)] = source_name
+			sec["new"] += 1
+			return
 		name = title
-		existing = frappe.db.get_value("Anant Inspection Template", name, "check_type")
-		if existing and existing != check_type:
+		existing = templates.kind_of_template(name) if frappe.db.exists(templates.TEMPLATE, name) else None
+		if frappe.db.exists(templates.TEMPLATE, name) and existing != check_type:
 			name = f"{title} ({check_type})"
-			existing = frappe.db.get_value("Anant Inspection Template", name, "check_type")
+			existing = templates.kind_of_template(name)
 		if existing:
 			sec["already"] += 1
 			if not self.dry_run:
@@ -403,7 +417,7 @@ class Importer:
 						"doctype": "Anant Import Record",
 						"source_doctype": source,
 						"source_name": source_name,
-						"target_doctype": "Anant Inspection Template",
+						"target_doctype": templates.TEMPLATE,
 						"target_name": name,
 					}
 				).insert(ignore_permissions=True)
@@ -411,16 +425,7 @@ class Importer:
 			return
 		if not points:
 			self.note(sec, f"{check_type} template {title} has no check points")
-		doc = frappe.get_doc(
-			{
-				"doctype": "Anant Inspection Template",
-				"template_name": name,
-				"check_type": check_type,
-				"enabled": enabled,
-				"description": description,
-				"items": points,
-			}
-		)
+		doc = templates.make_template(name, check_type, points, description, enabled, insert=False)
 		self.save(doc, source, source_name)
 		self.planned_names[(source, source_name)] = name
 		sec["new"] += 1
@@ -585,7 +590,9 @@ class Importer:
 						if x
 					)
 					or None,
-					"readings": [_reading(r, is_safety) for r in readings.get(row.name, []) if r.parameter],
+					"readings": [
+						_reading(r, is_safety, create=not self.dry_run) for r in readings.get(row.name, []) if r.parameter
+					],
 				}
 			)
 			if is_safety and row.inspection_status == "Safety Hold" and latest.get(row.task) == row.name:
@@ -673,25 +680,8 @@ class Importer:
 				self.note(sec, f"{row.name}: {row.approval_status or 'no status'} in v1, not imported")
 				continue
 			status = EXTENSION_STATUS[row.approval_status]
-			steps = [
-				{
-					"step_no": cint(d.step_no) or idx,
-					"label": d.approver_role or "Approver",
-					"approver_type": "Role" if d.approver_role else "Project manager",
-					"approver_role": d.approver_role,
-					"decision": d.decision,
-					"decided_by": self.user(d.decided_by),
-					"decided_on": d.decided_on,
-					"notes": _text(d.decision_note),
-				}
-				for idx, d in enumerate(decisions.get(row.name, []), 1)
-			]
-			current_step = len(steps) or 1
+			decided = [d for d in decisions.get(row.name, []) if d.decision]
 			if status == "Waiting for approval":
-				current_step = len(steps) + 1
-				steps.append(
-					{"step_no": current_step, "label": "Project manager", "approver_type": "Project manager"}
-				)
 				sec["open"] += 1
 			reason = " - ".join(x for x in (row.get("reason_category"), _text(row.get("description"))) if x)
 			doc = frappe.get_doc(
@@ -699,15 +689,16 @@ class Importer:
 					"doctype": "Anant Deadline Extension",
 					**self.base(row),
 					"status": status,
+					"workflow_state": status,
 					"requested_by": self.user(row.get("requester")),
-					"current_step": current_step,
+					"decided_by": self.user(decided[-1].decided_by) if decided else None,
+					"decision_notes": "\n".join(_text(d.decision_note) for d in decided if _text(d.decision_note)) or None,
 					"current_end_date": row.get("current_operational_due_before")
 					or row.get("original_baseline_end"),
 					"new_end_date": row.get("proposed_operational_due"),
 					"extra_days": cint(row.get("requested_days")),
 					"reason": reason or "Imported from v1",
 					"evidence": row.get("evidence"),
-					"approval_steps": steps,
 				}
 			)
 			self.save(doc, source, row.name)
@@ -873,22 +864,28 @@ def _short(value, limit: int = 140) -> str | None:
 	return text[:limit] if text else None
 
 
-def _reading(r, is_safety: bool) -> dict:
-	return {
-		"check_point": r.parameter,
-		"answer_type": "Reading" if r.numeric else ("Safe or not safe" if is_safety else "Yes or no"),
-		"expected_value": _short(r.requirement),
-		"min_value": r.min_value if r.numeric else None,
-		"max_value": r.max_value if r.numeric else None,
-		"required": 1,
-		"reading": _short(r.observed_value),
-		"result": READING_RESULT.get(r.result, ""),
-		"severity": ("Critical" if r.get("critical_control") else "Medium")
+def _reading(r, is_safety: bool, create: bool = True) -> dict:
+	"""A v1 reading as a Quality Inspection Reading row."""
+	from anant.services import templates
+
+	return templates.reading_from_answer(
+		{
+			"check_point": r.parameter,
+			"answer_type": "Reading" if r.numeric else ("Safe or not safe" if is_safety else "Yes or no"),
+			"expected_value": _short(r.requirement),
+			"min_value": r.min_value if r.numeric else None,
+			"max_value": r.max_value if r.numeric else None,
+			"required": 1,
+		},
+		_short(r.observed_value),
+		READING_RESULT.get(r.result, ""),
+		create=create,
+		anant_severity=("Critical" if r.get("critical_control") else "Medium")
 		if is_safety and r.result == "Fail"
 		else None,
-		"photo": r.get("evidence"),
-		"remarks": _text(r.get("remarks")),
-	}
+		anant_photo=r.get("evidence"),
+		anant_remarks=_text(r.get("remarks")),
+	)
 
 
 def _activity_type(event: str) -> str:

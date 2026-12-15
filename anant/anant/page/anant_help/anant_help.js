@@ -1,16 +1,16 @@
-// Help: a guide for people new to Anant. The parts for the person's own duties come first and open;
+// Help: a guide for people new to Anant. The parts for the person's own permissions come first and open;
 // the rest stay folded below, then the words Anant uses.
 anant.ui.register("anant-help", __("Help"), (page) => {
 	const link = (route, label) => `<a href="/app/${route}">${anant.esc(label)}</a>`;
 	const steps = (items) => `<ol class="anant-help-steps">${items.map((s) => `<li>${s}</li>`).join("")}</ol>`;
 
-	// Each guide: who it is for (duties), a one-line purpose and its steps. Steps are written with
+	// Each guide: who it is for (permissions), a one-line purpose and its steps. Steps are written with
 	// __() so they translate; screen names link to the screen.
 	const GUIDES = [
 		{
 			key: "work",
 			title: __("Doing the work"),
-			duties: ["WORK"],
+			access: ["WORK"],
 			lead: __("You are a task user: the Task Owner, or a Contributor with a share of the work."),
 			steps: () => [
 				__("Open {0}. It lists the tasks you are on, what is waiting for you, and your requests.", [link("anant-my-work", __("My Work"))]),
@@ -25,7 +25,7 @@ anant.ui.register("anant-help", __("Help"), (page) => {
 		{
 			key: "review",
 			title: __("Reviewing work"),
-			duties: ["REVIEW"],
+			access: ["REVIEW"],
 			lead: __("You check work that others submit, at one review level of the workflow."),
 			steps: () => [
 				__("Open {0}. It lists tasks waiting at the levels where your role acts.", [link("anant-review-queue", __("Review Queue"))]),
@@ -37,7 +37,7 @@ anant.ui.register("anant-help", __("Help"), (page) => {
 		{
 			key: "decide",
 			title: __("Running projects"),
-			duties: ["DECIDE"],
+			access: ["DECIDE"],
 			lead: __("You assign work, give final decisions and approve requests."),
 			steps: () => [
 				__("Make a task with the Task Owner filled in (the new task pop-up asks for it). The owner is told."),
@@ -51,7 +51,7 @@ anant.ui.register("anant-help", __("Help"), (page) => {
 		{
 			key: "inspect",
 			title: __("Carrying out inspections"),
-			duties: ["QUALITY", "SAFETY", "MANAGE_QUALITY", "MANAGE_SAFETY"],
+			access: ["QUALITY", "SAFETY", "MANAGE_QUALITY", "MANAGE_SAFETY"],
 			lead: __("You inspect tasks against a template's inspection points, with readings and photos."),
 			steps: () => [
 				__("Open {0} or {1}. Inspections assigned to you, and those due today, come first.", [link("anant-quality-inspections", __("Quality inspections")), link("anant-safety-inspections", __("Safety inspections"))]),
@@ -65,13 +65,13 @@ anant.ui.register("anant-help", __("Help"), (page) => {
 		{
 			key: "setup",
 			title: __("Setting Anant up"),
-			duties: ["SETUP"],
+			access: ["SETUP"],
 			lead: __("You decide how Anant works for your company."),
 			steps: () => [
-				__("Run the {0} once: features, the people and their duties, and sample inspection templates.", [link("anant-setup-wizard", __("Setup Wizard"))]),
-				__("Build your Task workflow in ERPNext's Workflow builder, and give each state its Meaning in Anant (To do, Working, Review, Final decision, Inspections, Changes needed, Done or Cancelled)."),
+				__("Run the {0} once: features, the people and their permissions, and sample inspection templates.", [link("anant-setup-wizard", __("Setup Wizard"))]),
+				__("Build your Task workflow in the Workflow builder, and give each state its Meaning in Anant (To do, Working, Review, Final decision, Inspections, Changes needed, Done or Cancelled)."),
 				__("Check it in {0} under Workflows: the flaw check shows problems that would stop tasks saving, and advice.", [link("anant-setup", __("Anant Setup"))]),
-				__("Give duties to your roles under Duties. Anant checks duties, not role names, so your own roles work too."),
+				__("Give your roles their Anant permissions under Roles and permissions (or in Role Permission Manager). Anant checks permissions, not role names, so your own roles work too."),
 				__("Open {0} for the features, the leave checklist and each company's own settings on the Companies tab.", [link("anant-settings", __("Settings"))]),
 			],
 		},
@@ -85,12 +85,12 @@ anant.ui.register("anant-help", __("Help"), (page) => {
 		[__("Amendment Remarks"), __("The reason written when work is sent back, shown to the task users.")],
 		[__("Inspection"), __("A quality or safety inspection from a template, which must pass before the task is done.")],
 		[__("Stop work"), __("A safety stop on a task. Nothing moves until a safety re-inspection passes.")],
-		[__("Duty"), __("What someone may do in Anant, given to roles in Anant Setup > Duties.")],
+		[__("Permission"), __("What someone may do in Anant, given to roles in Anant Setup > Roles and permissions or in Role Permission Manager.")],
 		[__("Out of office"), __("Naming someone to act for you while you are away.")],
 	];
 
 	return () => {
-		const mine = (g) => g.duties.some((d) => anant.has_duty(d));
+		const mine = (g) => g.access.some((d) => anant.can(d));
 		const ordered = [...GUIDES.filter(mine), ...GUIDES.filter((g) => !mine(g))];
 		const guide = (g) => `<details class="anant-help-guide" ${mine(g) ? "open" : ""}>
 			<summary><strong>${anant.esc(g.title)}</strong>${mine(g) ? ` <span class="indicator-pill blue anant-pill">${__("For you")}</span>` : ""}</summary>

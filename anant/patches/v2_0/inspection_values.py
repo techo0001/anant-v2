@@ -10,7 +10,7 @@ that still say "check", and Anant's own ready-made workflow.
 
 import frappe
 
-DUTIES = {
+DUTY_NAMES = {
 	"Carry out quality checks": "Carry out quality inspections",
 	"Carry out safety checks": "Carry out safety inspections",
 	"Manage quality checks": "Manage quality inspections",
@@ -30,14 +30,14 @@ def _replace(doctype: str, field: str, mapping: dict):
 
 
 def execute():
-	_replace("Anant Duty Role", "duty", DUTIES)
+	_replace("Anant Duty Role", "duty", DUTY_NAMES)
 	_replace("Anant Activity", "activity_type", ACTIVITY)
 	for doctype in ("Anant Quality Inspection", "Anant Safety Inspection"):
 		_replace(doctype, "status", {"Re-checked": "Re-inspected"})
 	if frappe.get_meta("Workflow Document State").has_field("anant_meaning"):
 		_replace("Workflow Document State", "anant_meaning", {"Checks": "Inspections"})
 	rename_template_workflow()
-	from anant.services.duties import clear_cache
+	from anant.services.access import clear_cache
 
 	clear_cache()
 	frappe.clear_cache()

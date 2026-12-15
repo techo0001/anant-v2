@@ -1,23 +1,8 @@
-"""Sites that installed Anant v2 before it worked out of the box: give ERPNext's project roles
-their duties, and switch the features on if the Setup Wizard was never finished."""
+"""Gave the project roles their defaults on sites that installed Anant v2 early.
 
-import frappe
-
-from anant.constants import ERPNEXT_DUTY_ROLES, FEATURES
+Superseded: Anant permissions are role permissions now (see duties_to_permissions), so this patch
+has nothing left to do. Kept so sites that ran it keep a matching patch log."""
 
 
 def execute():
-	settings = frappe.get_doc("Anant Settings")
-	have = {(r.duty, r.role) for r in settings.duties}
-	for duty, roles in ERPNEXT_DUTY_ROLES.items():
-		for role in roles:
-			if (duty, role) not in have and frappe.db.exists("Role", role):
-				settings.append("duties", {"duty": duty, "role": role})
-	if not settings.setup_complete:
-		for f in FEATURES:
-			settings.set(f, 1)
-	settings.flags.ignore_permissions = True
-	settings.save()
-	from anant.services.duties import clear_cache
-
-	clear_cache()
+	pass

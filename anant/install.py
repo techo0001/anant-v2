@@ -11,12 +11,10 @@ from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
 
 from anant.constants import (
 	ANANT_ROLES,
-	DEFAULT_DUTY_ROLES,
-	DUTY_ASSIGN,
+	CAN_ASSIGN,
 	ERP_QUALITY_MGR,
 	ERP_SAFETY_MGR,
 	FEATURES,
-	PAGE_DUTIES,
 	ROLE_ADMIN,
 	ROLE_MEMBER,
 	ROLE_PM,
@@ -30,8 +28,8 @@ from anant.constants import (
 
 SUPPORTED_MAJOR = 16
 
-# Desk condition: the signed-in person picks Task Owners (boot info carries their duties)
-_CAN_ASSIGN = f"((frappe.boot.anant || {{}}).duties || []).includes('{DUTY_ASSIGN}')"
+# Desk condition: the signed-in person picks Task Owners (boot info carries their Anant permissions)
+_CAN_ASSIGN = f"((frappe.boot.anant || {{}}).access || []).includes('{CAN_ASSIGN}')"
 
 TASK_FIELDS = [
 	{
@@ -197,7 +195,7 @@ PROJECT_FIELDS = [
 	},
 ]
 
-# What each state and step means to Anant, kept on ERPNext's own workflow so a customer sets up
+# What each state and step means to Anant, kept on the standard workflow so a customer sets up
 # everything in the Workflow builder (Anant's map is filled from these; see workflows.workflow_rows).
 WORKFLOW_STATE_FIELDS = [
 	{
@@ -244,7 +242,148 @@ WORKFLOW_FIELDS = [
 	},
 ]
 
+# Inspection templates are standard Quality Inspection Templates: Anant adds which kind of
+# inspection a template is for, its rules and, on each point, the kind of answer it takes.
+_ANANT_TEMPLATE = "eval:doc.anant_inspection_type"
+_ANANT_PARENT = "eval:parent.anant_inspection_type"
+_ANANT_READING = "eval:(doc.parenttype || '').indexOf('Anant ') === 0"
+TEMPLATE_FIELDS = [
+	{
+		"fieldname": "anant_section",
+		"label": "Anant",
+		"fieldtype": "Section Break",
+		"insert_after": "item_quality_inspection_parameter",
+		"collapsible": 1,
+		"collapsible_depends_on": _ANANT_TEMPLATE,
+	},
+	{
+		"fieldname": "anant_inspection_type",
+		"label": "Anant inspection",
+		"fieldtype": "Select",
+		"options": "\nQuality\nSafety",
+		"insert_after": "anant_section",
+		"description": "Use this template for Anant's quality or safety inspections on tasks.",
+		"in_standard_filter": 1,
+	},
+	{
+		"fieldname": "anant_disabled",
+		"label": "Not used for new inspections",
+		"fieldtype": "Check",
+		"insert_after": "anant_inspection_type",
+		"depends_on": _ANANT_TEMPLATE,
+	},
+	{
+		"fieldname": "anant_description",
+		"label": "Description",
+		"fieldtype": "Small Text",
+		"insert_after": "anant_disabled",
+		"depends_on": _ANANT_TEMPLATE,
+	},
+	{
+		"fieldname": "anant_rules",
+		"label": "Plan on tasks of",
+		"fieldtype": "Table",
+		"options": "Anant Inspection Template Rule",
+		"insert_after": "anant_description",
+		"depends_on": _ANANT_TEMPLATE,
+		"description": "Tasks of these task types, project types or projects get this inspection planned when they are made.",
+	},
+]
+TEMPLATE_POINT_FIELDS = [
+	{
+		"fieldname": "anant_answer_type",
+		"label": "Answer (Anant)",
+		"fieldtype": "Select",
+		"options": "Reading\nYes or no\nSafe or not safe",
+		"default": "Reading",
+		"insert_after": "specification",
+		"in_list_view": 1,
+		"depends_on": _ANANT_PARENT,
+	},
+	{
+		"fieldname": "anant_unit",
+		"label": "Unit (Anant)",
+		"fieldtype": "Data",
+		"insert_after": "max_value",
+		"depends_on": _ANANT_PARENT,
+	},
+	{
+		"fieldname": "anant_required",
+		"label": "Must pass (Anant)",
+		"fieldtype": "Check",
+		"default": "1",
+		"insert_after": "anant_unit",
+		"depends_on": _ANANT_PARENT,
+	},
+]
+READING_FIELDS = [
+	{
+		"fieldname": "anant_answer_type",
+		"label": "Answer",
+		"fieldtype": "Select",
+		"options": "Reading\nYes or no\nSafe or not safe",
+		"insert_after": "specification",
+		"read_only": 1,
+		"depends_on": _ANANT_READING,
+	},
+	{
+		"fieldname": "anant_unit",
+		"label": "Unit",
+		"fieldtype": "Data",
+		"insert_after": "max_value",
+		"read_only": 1,
+		"depends_on": _ANANT_READING,
+	},
+	{
+		"fieldname": "anant_required",
+		"label": "Must pass",
+		"fieldtype": "Check",
+		"insert_after": "anant_unit",
+		"read_only": 1,
+		"depends_on": _ANANT_READING,
+	},
+	{
+		"fieldname": "anant_section",
+		"label": "Inspector's notes",
+		"fieldtype": "Section Break",
+		"insert_after": "reading_10",
+		"depends_on": _ANANT_READING,
+	},
+	{
+		"fieldname": "anant_not_applicable",
+		"label": "Not applicable",
+		"fieldtype": "Check",
+		"insert_after": "anant_section",
+		"depends_on": _ANANT_READING,
+	},
+	{
+		"fieldname": "anant_severity",
+		"label": "How serious",
+		"fieldtype": "Select",
+		"options": "\nLow\nMedium\nHigh\nCritical",
+		"insert_after": "anant_not_applicable",
+		"depends_on": _ANANT_READING,
+	},
+	{
+		"fieldname": "anant_photo",
+		"label": "Photo",
+		"fieldtype": "Attach Image",
+		"insert_after": "anant_severity",
+		"depends_on": _ANANT_READING,
+	},
+	{
+		"fieldname": "anant_remarks",
+		"label": "Remarks",
+		"fieldtype": "Small Text",
+		"insert_after": "anant_photo",
+		"depends_on": _ANANT_READING,
+	},
+]
+
 CUSTOM_FIELDS = {
+	"Quality Inspection Template": TEMPLATE_FIELDS,
+	"Item Quality Inspection Parameter": TEMPLATE_POINT_FIELDS,
+	"Quality Inspection Reading": READING_FIELDS,
 	"Task": TASK_FIELDS,
 	"Quality Action": QUALITY_ACTION_FIELDS,
 	"Project": PROJECT_FIELDS,
@@ -256,9 +395,15 @@ CUSTOM_FIELDS = {
 # Roles that may create and edit Quality Actions, shipped as Custom DocPerm rows.
 QUALITY_ACTION_ROLES = (ROLE_QUALITY, ROLE_SAFETY, ROLE_QUALITY_MGR, ROLE_SAFETY_MGR, ERP_QUALITY_MGR, ERP_SAFETY_MGR)
 
-# "Safety Manager" is not an ERPNext role, so it cannot be in the doctype files. When a site has
+# "Safety Manager" is not a standard role, so it cannot be in the doctype files. When a site has
 # it, it gets the same rights as Anant Safety Manager through Custom DocPerm rows.
-SITE_ROLE_PERMS = {ERP_SAFETY_MGR: ("Anant Safety Inspection", "Anant Inspection Template")}
+SITE_ROLE_PERMS = {ERP_SAFETY_MGR: ("Anant Safety Inspection",)}
+
+# Roles that build inspection templates (Quality Inspection Template and its parameters), and
+# roles that read them while inspecting. Custom DocPerm rows, added when missing.
+TEMPLATE_DOCTYPES = ("Quality Inspection Template", "Quality Inspection Parameter")
+TEMPLATE_EDIT_ROLES = (ROLE_ADMIN, ROLE_PM, ROLE_QUALITY_MGR, ROLE_SAFETY_MGR, ERP_SAFETY_MGR)
+TEMPLATE_READ_ROLES = (ROLE_QUALITY, ROLE_SAFETY, ROLE_VIEWER)
 FULL_PTYPES = ("read", "write", "create", "report", "print")
 READ_PTYPES = ("read", "report", "print")
 
@@ -335,11 +480,14 @@ def check_versions():
 			)
 		)
 	if "erpnext" not in frappe.get_installed_apps():
-		frappe.throw(_("Install ERPNext before Anant."))
+		frappe.throw(_("Install the Projects app before Anant."))
 
 
 def after_install():
 	setup()
+	setup_default_access()
+	setup_service_levels()
+	setup_extension_workflow()
 	_bring_in_tasks()
 
 
@@ -365,12 +513,12 @@ def setup():
 	ensure_role_profiles()
 	setup_settings()
 	setup_quality_action_permissions()
+	setup_template_permissions()
 	setup_site_role_permissions()
 	lock_service_doctypes()
 	setup_project_access()
 	setup_workflow_templates()
 	mark_workflow_templates()
-	sync_page_roles()
 	add_indexes()
 	frappe.db.commit()
 	adopt_workflow()
@@ -389,7 +537,7 @@ def mark_workflow_templates():
 
 def meanings_onto_workflows():
 	"""Workflows loaded before the meanings lived on the workflow get them from their Anant map, so
-	the ERPNext Workflow builder shows them. Workflows that already have meanings are left alone."""
+	the Workflow builder shows them. Workflows that already have meanings are left alone."""
 	from anant.services import workflows
 
 	try:
@@ -492,14 +640,23 @@ def _add_perm(doctype: str, role: str, ptypes) -> None:
 	"""A Custom DocPerm row (level 0) for role on doctype, remembered for uninstall."""
 	from frappe.permissions import add_permission, update_permission_property
 
-	if not frappe.db.exists("Custom DocPerm", {"parent": doctype}):
-		# Frappe is about to copy the standard rows into Custom DocPerm: remember it for uninstall
-		copied = _copied_perms()
-		if doctype not in copied:
-			frappe.db.set_default(COPIED_PERMS_KEY, frappe.as_json(copied + [doctype]))
+	note_copied_perms(doctype)
 	add_permission(doctype, role, 0)
 	for ptype in ptypes:
 		update_permission_property(doctype, role, 0, ptype, 1, validate=False)
+	note_added_perm(doctype, role)
+
+
+def note_copied_perms(doctype: str) -> None:
+	"""Before the first Custom DocPerm row on doctype: Frappe is about to copy its standard rows into
+	Custom DocPerm, so remember it for uninstall."""
+	if not frappe.db.exists("Custom DocPerm", {"parent": doctype}):
+		copied = _copied_perms()
+		if doctype not in copied:
+			frappe.db.set_default(COPIED_PERMS_KEY, frappe.as_json(copied + [doctype]))
+
+
+def note_added_perm(doctype: str, role: str) -> None:
 	added = _added_perms()
 	if [doctype, role] not in added:
 		added.append([doctype, role])
@@ -528,7 +685,7 @@ def custom_perms_are_standard(doctype: str) -> bool:
 def restore_standard_perms():
 	"""Uninstall: a doctype whose standard rows were copied when Anant added its first row, and
 	whose remaining rows still equal the standard ones, goes back to following the standard rows
-	(including changes later ERPNext versions ship)."""
+	(including changes later versions ship)."""
 	for doctype in _copied_perms():
 		if frappe.db.exists("DocType", doctype) and custom_perms_are_standard(doctype):
 			frappe.db.delete("Custom DocPerm", {"parent": doctype})
@@ -599,17 +756,58 @@ def lock_service_doctypes():
 
 
 def setup_settings():
-	settings = frappe.get_doc("Anant Settings")
-	if settings.duties:
+	"""Switch every feature on for a new site (one that has never saved Anant Settings). A site's
+	own choices are left alone."""
+	if frappe.db.exists("Singles", {"doctype": "Anant Settings"}):
 		return
+	settings = frappe.get_doc("Anant Settings")
 	for f in FEATURES:
 		settings.set(f, 1)
-	for duty, roles in DEFAULT_DUTY_ROLES.items():
-		for role in roles:
-			if frappe.db.exists("Role", role):
-				settings.append("duties", {"duty": duty, "role": role})
 	settings.flags.ignore_permissions = True
 	settings.save()
+
+
+def setup_extension_workflow():
+	"""On a new site only: the ready-made approval workflow for requests for more time."""
+	from anant.services import extension_flow
+
+	extension_flow.setup_workflow()
+
+
+def setup_service_levels():
+	"""On a new site only: a Service Level Agreement for each kind of waiting record, the
+	Notifications that tell managers when one runs late, and the task reminders (switched off)."""
+	from anant.services import sla
+
+	sla.setup_service_levels()
+	sla.setup_task_reminders()
+
+
+def setup_default_access():
+	"""On a new site only: give the default roles Anant's permissions on Task ("work" and
+	"assign_users"). The permissions on Anant's own doctypes come with their doctype files. Never run
+	on migrate, so permissions taken away in Role Permission Manager stay taken away."""
+	from anant.constants import ACCESS_RULES, DEFAULT_ACCESS_ROLES
+	from anant.services.access import grant
+
+	for key, roles in DEFAULT_ACCESS_ROLES.items():
+		if ACCESS_RULES[key][0].startswith("Anant "):
+			continue
+		for role in roles:
+			if frappe.db.exists("Role", role):
+				grant(key, role)
+	setup_project_access()
+
+
+def setup_template_permissions():
+	for doctype in TEMPLATE_DOCTYPES:
+		for roles, ptypes in ((TEMPLATE_EDIT_ROLES, FULL_PTYPES), (TEMPLATE_READ_ROLES, READ_PTYPES)):
+			for role in roles:
+				if not frappe.db.exists("Role", role):
+					continue
+				if frappe.db.exists("Custom DocPerm", {"parent": doctype, "role": role, "permlevel": 0}):
+					continue
+				_add_perm(doctype, role, ptypes)
 
 
 def setup_quality_action_permissions():
@@ -622,23 +820,52 @@ def setup_quality_action_permissions():
 
 
 def setup_project_access():
-	"""ERPNext checks Project "select" permission whenever a task's status changes. Every role that
-	holds an Anant duty gets select and read on Project (limited by User Permissions as usual), so
-	team members can move their own tasks. Shipped as Custom DocPerm rows, visible in Role Permission
-	Manager. Runs again whenever the Duties table changes, so custom roles are covered too."""
-	from anant.services.duties import get_duty_roles, role_may_hold_duties
+	"""Changing a task's status checks "select" permission on its Project. Every role that has an
+	Anant permission gets select and read on Project (limited by User Permissions as usual), so team
+	members can move their own tasks. Added as Custom DocPerm rows, visible in Role Permission
+	Manager. Runs again when Anant gives a permission, and on migrate."""
+	from anant.services.access import access_roles, role_may_have_access
 
 	roles = set(ANANT_ROLES)
-	for duty_roles in get_duty_roles().values():
-		roles |= duty_roles
+	for key_roles in access_roles().values():
+		roles |= key_roles
 	roles.discard("System Manager")
 	for role in sorted(roles):
-		# never Guest, All or roles without desk access, whatever the Duties table says
-		if not role_may_hold_duties(role):
+		# never Guest, All or roles without desk access
+		if not role_may_have_access(role):
 			continue
 		if frappe.db.exists("Custom DocPerm", {"parent": "Project", "role": role, "permlevel": 0}):
 			continue
 		_add_perm("Project", role, ("select", "read"))
+	setup_request_read_access()
+
+
+def setup_request_read_access():
+	"""A request for more time moves through a standard Workflow, which checks that the person
+	taking a step can read the request. Roles that decide, work on tasks or take a step in that
+	workflow get read on it (rows are still limited to their own tasks unless they decide; see
+	permissions.py)."""
+	from anant.constants import CAN_DECIDE, CAN_WORK
+	from anant.services import extension_flow
+	from anant.services.access import access_roles, clear_cache, role_may_have_access
+
+	clear_cache()
+	held = access_roles()
+	wf = extension_flow.workflow()
+	in_workflow = {t.allowed for t in wf.transitions} if wf else set()
+	for role in sorted(held.get(CAN_DECIDE, set()) | held.get(CAN_WORK, set()) | in_workflow):
+		if not role_may_have_access(role):
+			continue
+		meta = frappe.get_meta("Anant Deadline Extension")
+		if any(p.role == role and not p.permlevel and p.read for p in meta.permissions):
+			continue
+		if frappe.db.exists("Custom DocPerm", {"parent": "Anant Deadline Extension", "role": role, "permlevel": 0}):
+			frappe.db.set_value(
+				"Custom DocPerm", {"parent": "Anant Deadline Extension", "role": role, "permlevel": 0}, "read", 1
+			)
+			frappe.clear_cache(doctype="Anant Deadline Extension")
+			continue
+		_add_perm("Anant Deadline Extension", role, ("read",))
 
 
 def setup_workflow_templates():
@@ -717,8 +944,8 @@ def setup_workflow_templates():
 
 
 def workflow_templates() -> dict:
-	"""Each step is listed once per role that may take it (that is how ERPNext workflows give a
-	step to more than one role): Anant's own roles and ERPNext's Projects User / Projects Manager."""
+	"""Each step is listed once per role that may take it (that is how workflows give a
+	step to more than one role): Anant's own roles and the standard Projects User / Projects Manager."""
 	tm, pm = "Anant Team Member", "Anant Project Manager"
 	states_simple = [
 		("To Do", "Open"),
@@ -773,41 +1000,42 @@ def workflow_templates() -> dict:
 	}
 
 
-def sync_page_roles():
-	"""Give each Anant page the roles that hold its duties, so custom roles see the right screens."""
-	from anant.services.duties import clear_cache, get_duty_roles
+def remove_site_records():
+	"""The Service Level Agreements, Notifications and the request approval workflow Anant made
+	for its own doctypes go with them (the standard hourly job would otherwise look for tables
+	that are gone). The task reminders go too."""
+	from anant.services import extension_flow, sla
 
-	clear_cache()
-	duty_roles = get_duty_roles()
-	for page, duties in PAGE_DUTIES.items():
-		if not frappe.db.exists("Page", page):
-			continue
-		wanted = set()
-		for duty in duties:
-			wanted |= duty_roles.get(duty, set())
-		# exactly the roles that hold the page's duties: a screen someone sees is one whose data they
-		# may load (a page with no roles at all would be open to everyone, so it falls back to the
-		# Administrator login)
-		wanted = wanted or {"Administrator"}
-		existing = set(
-			frappe.get_all("Has Role", filters={"parenttype": "Page", "parent": page}, pluck="role")
-		)
-		if existing == wanted:
-			continue
-		doc = frappe.get_doc("Page", page)
-		doc.set("roles", [{"role": r} for r in sorted(wanted) if frappe.db.exists("Role", r)])
-		doc.flags.ignore_permissions = True
-		# Page.on_update exports to files in developer mode; write the child rows only.
-		frappe.db.delete("Has Role", {"parenttype": "Page", "parent": page})
-		for idx, row in enumerate(doc.roles, 1):
-			row.idx = idx
-			row.parent, row.parenttype, row.parentfield = page, "Page", "roles"
-			row.db_insert()
-	frappe.clear_cache()
+	for name in frappe.get_all("Service Level Agreement", filters={"document_type": ["in", list(sla.WAITS)]}, pluck="name"):
+		frappe.delete_doc("Service Level Agreement", name, ignore_permissions=True, force=True)
+	for name in frappe.get_all(
+		"Notification",
+		filters={"document_type": ["in", list(sla.WAITS)]},
+		pluck="name",
+	) + [n for n in sla.REMINDERS if frappe.db.exists("Notification", n)]:
+		frappe.delete_doc("Notification", name, ignore_permissions=True, force=True)
+	for name in frappe.get_all("Workflow", filters={"document_type": extension_flow.DOCTYPE}, pluck="name"):
+		frappe.delete_doc("Workflow", name, ignore_permissions=True, force=True)
+
+
+def remove_permission_types():
+	"""Anant's Permission Types ("decide", "work", ...) and the permission columns they added."""
+	import os
+
+	folder = frappe.get_app_path("anant", "anant", "permission_type")
+	names = [n for n in os.listdir(folder) if os.path.isdir(os.path.join(folder, n)) and not n.startswith("_")]
+	in_migrate = frappe.flags.in_migrate
+	frappe.flags.in_migrate = True  # Frappe only lets Permission Types change while syncing
+	try:
+		for name in names:
+			if frappe.db.exists("Permission Type", name):
+				frappe.delete_doc("Permission Type", name, ignore_permissions=True, force=True)
+	finally:
+		frappe.flags.in_migrate = in_migrate
 
 
 def before_uninstall():
-	"""Remove what Anant added to ERPNext's own doctypes. Anant's own records go with its doctypes."""
+	"""Remove what Anant added to standard doctypes. Anant's own records go with its doctypes."""
 	_drop_anant_remarks_field()
 	frappe.db.delete(
 		"Property Setter",
@@ -818,11 +1046,11 @@ def before_uninstall():
 			name = frappe.db.get_value("Custom Field", {"dt": doctype, "fieldname": f["fieldname"]})
 			if name:
 				frappe.delete_doc("Custom Field", name, ignore_permissions=True, force=True)
-	# permission rows Anant added on other doctypes (custom and ERPNext roles included), plus any
+	# permission rows Anant added on other doctypes (custom and roles included), plus any
 	# row for Anant's own roles there
 	for doctype, role in _added_perms():
 		frappe.db.delete("Custom DocPerm", {"parent": doctype, "role": role, "permlevel": 0})
-	for doctype in ("Quality Action", "Project"):
+	for doctype in ("Quality Action", "Project", *TEMPLATE_DOCTYPES):
 		frappe.db.delete("Custom DocPerm", {"parent": doctype, "role": ["in", list(ANANT_ROLES)]})
 	frappe.db.set_default(ADDED_PERMS_KEY, None)
 	restore_standard_perms()
@@ -831,6 +1059,8 @@ def before_uninstall():
 			frappe.delete_doc("Role Profile", name, ignore_permissions=True, force=True)
 	for name in frappe.get_all("Anant Workflow Map", pluck="name"):
 		frappe.delete_doc("Anant Workflow Map", name, ignore_permissions=True, force=True)
+	remove_site_records()
+	remove_permission_types()
 	frappe.clear_cache(doctype="Task")
 	frappe.clear_cache(doctype="Quality Action")
 	frappe.clear_cache(doctype="Project")

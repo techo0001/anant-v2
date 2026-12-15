@@ -5,8 +5,8 @@ along the workflow (level 1 is reached first) and carry the company's own names,
 "Tech Lead review" then "Team Lead approval". The level marked "Final decision" ends the round.
 
 Who may act at a level is what the workflow allows there (its roles and conditions), so a
-company builds the chain in ERPNext and Anant follows it. Each action at a level is kept as a
-step on the review round, whether it was taken in Anant or with ERPNext's own workflow buttons.
+company builds the chain in the Workflow builder and Anant follows it. Each action at a level is kept as a
+step on the review round, whether it was taken in Anant or with the standard workflow buttons.
 
 A workflow with one review state works exactly as before: the reviewer recommends and the
 project manager decides.
@@ -17,14 +17,14 @@ from frappe import _
 from frappe.utils import cint, now_datetime
 
 from anant.constants import (
-	DUTY_DECIDE,
+	CAN_DECIDE,
 	STAGE_CANCELLED,
 	STAGE_CHANGES,
 	STAGE_IN_REVIEW,
 )
 from anant.services import activity, workflows
+from anant.services.access import clears_acting_for, require_access, user_can_access_project
 from anant.services.common import full_name, not_on_own_task
-from anant.services.duties import clears_acting_for, require_access, user_can_access_project
 
 OUTCOMES = ("Recommended approval", "Recommended changes", "Passed on", "Approved", "Sent back", "Skipped")
 
@@ -203,7 +203,7 @@ def _round_for(task_name: str, open_only: bool = True):
 
 
 def infer_action(task, old_state: str, new_state: str) -> str:
-	"""The workflow action that moved the task, when it was moved with ERPNext's own buttons."""
+	"""The workflow action that moved the task, when it was moved with the standard workflow buttons."""
 	if frappe.flags.get("anant_level_action"):
 		return frappe.flags.anant_level_action
 	workflow = workflows.active_workflow()
@@ -445,9 +445,9 @@ def _arrived(task, rnd, row, wf_map):
 def actions_for(task, wf_map=None, boss: str | None = None) -> list[dict]:
 	"""Workflow steps the signed-in user can take at the task's current level (cancel left out).
 
-	With `boss` (someone the user covers for, already checked by the caller) ERPNext's read check
+	With `boss` (someone the user covers for, already checked by the caller) the standard read check
 	is made for the boss: the delegate may not have been shared the task yet."""
-	from anant.services.duties import user_can_access_project
+	from anant.services.access import user_can_access_project
 
 	lift = bool(boss) and not task.flags.ignore_permissions and user_can_access_project(boss, task.get("project"), task.get("company"))
 	if lift:
@@ -529,8 +529,8 @@ def act(round_name: str, action: str, notes: str | None = None):
 	task = frappe.get_doc("Task", rnd.task)
 	require_access(task)
 	not_on_own_task(task, "review")
-	from anant.constants import DUTY_REVIEW
-	from anant.services.duties import acting_for, acting_for_workflow_roles, acting_roles
+	from anant.constants import CAN_REVIEW
+	from anant.services.access import acting_for, acting_for_workflow_roles, acting_roles
 	from anant.services.team import is_involved
 
 	wf_map = workflows.get_map(task.company)
@@ -540,11 +540,11 @@ def act(round_name: str, action: str, notes: str | None = None):
 	roles = roles_at(wf_map.workflow, row.workflow_state, wf_map)
 	me = frappe.session.user
 	# who the person covers for (Out of office): someone holding the workflow's own role at this
-	# level, or for older setups the review or decide duty
+	# level, or for older setups the review or decide permission
 	frappe.flags.anant_acting_for = None
 	boss = acting_for_workflow_roles(roles, task.company, me)
 	if not boss and me != "Administrator" and not (set(frappe.get_roles(me)) & set(roles)):
-		boss = acting_for(DUTY_DECIDE if is_final(row, wf_map) else DUTY_REVIEW, task.company, me)
+		boss = acting_for(CAN_DECIDE if is_final(row, wf_map) else CAN_REVIEW, task.company, me)
 	if boss and is_involved(task, boss):
 		frappe.throw(
 			_("You are acting for {0}, who is or was one of this task's users, so you cannot act on it.").format(full_name(boss)),
@@ -580,7 +580,7 @@ def act(round_name: str, action: str, notes: str | None = None):
 		elif not step["open_review"]:
 			# leaving the review levels (to done, or to a state where checks run) is the decision.
 			# The workflow offered this step to the person (or the one they cover for), so its own
-			# role decides: a Director or Client Approver needs no Anant duty for it.
+			# role decides: a Director or Client Approver needs no Anant permission for it.
 			if not is_final(row, wf_map) and step.get("next_state") not in {
 				t.next_state for t in frappe.get_cached_doc("Workflow", wf_map.workflow).transitions if t.state == row.workflow_state
 			}:
@@ -642,12 +642,12 @@ def round_view(rnd, task=None, wf_map=None, actions=None) -> dict:
 	}
 
 
-NEVER_AUTO_DUTY = ("Administrator", "System Manager", "All", "Guest", "Desk User")
+NEVER_AUTO_ACCESS = ("Administrator", "System Manager", "All", "Guest", "Desk User")
 
 
 def approves_at_a_level(user: str) -> bool:
 	"""True when one of the user's roles takes a step at a review level of a live workflow map (for
-	example a Director who approves through the workflow role, with no Anant duty)."""
+	example a Director who approves through the workflow role, with no Anant permission)."""
 	mine = set(frappe.get_roles(user))
 	for name in frappe.get_all("Anant Workflow Map", filters={"status": "Active"}, pluck="name"):
 		wf_map = frappe.get_cached_doc("Anant Workflow Map", name)
@@ -657,71 +657,70 @@ def approves_at_a_level(user: str) -> bool:
 	return False
 
 
-def review_duty_proposals(wf_map) -> list[dict]:
-	"""The duties the roles of a review chain need to act, as rows {"duty", "role"}. Nothing is
-	saved: the administrator approves them in Anant Setup (see give_duties).
+def review_access_proposals(wf_map) -> list[dict]:
+	"""The permissions the roles of a review chain need to act, as rows {"access", "role", "label"}.
+	Nothing is given: the administrator agrees to them in Anant Setup (see give_access).
 
 	Every review-level role needs "Review submitted work" (Review Queue and the project access it
 	needs). The workflow's own role is what lets them approve at the final level, so a Director or
 	Client Approver needs nothing more. Only when the map asks for it ("Give final-level roles Team
 	Board & Approvals access") do final-level roles get "Decide on reviews and approve requests",
-	and never roles that do the work (hold "Work on tasks"). Roles that already hold Review or
-	Decide are left out."""
-	from anant.constants import DUTY_REVIEW, DUTY_WORK
-	from anant.services.duties import get_duty_roles
+	and never roles that do the work (have "Work on tasks"). Roles that already review or decide are
+	left out."""
+	from anant.constants import CAN_REVIEW, CAN_WORK
+	from anant.services.access import access_roles, label
 
 	if not wf_map:
 		return []
 	# a single review level counts too: its roles make the final decision
-	held = get_duty_roles()
-	deciders = set(held.get(DUTY_DECIDE, set()))
-	have = set(held.get(DUTY_REVIEW, set())) | deciders
-	workers = set(held.get(DUTY_WORK, set()))
+	held = access_roles()
+	deciders = set(held.get(CAN_DECIDE, set()))
+	have = set(held.get(CAN_REVIEW, set())) | deciders
+	workers = set(held.get(CAN_WORK, set()))
 	out = []
 	for row in level_rows(wf_map):
 		final = is_final(row, wf_map)
 		for role in roles_at(wf_map.workflow, row.workflow_state, wf_map):
-			if role in NEVER_AUTO_DUTY or role in deciders:
+			if role in NEVER_AUTO_ACCESS or role in deciders:
 				continue
 			if final and cint(wf_map.get("grant_decide_duty_on_final")) and role not in workers:
-				duty = DUTY_DECIDE
+				key = CAN_DECIDE
 			elif role in have:
 				continue
 			else:
-				duty = DUTY_REVIEW
-			if {"duty": duty, "role": role} not in out:
-				out.append({"duty": duty, "role": role})
+				key = CAN_REVIEW
+			row_out = {"access": key, "role": role, "label": label(key)}
+			if row_out not in out:
+				out.append(row_out)
 	return out
 
 
-def give_duties(rows: list[dict]) -> list[str]:
-	"""Add the duty rows an administrator approved (from review_duty_proposals). Rows already held
-	are skipped; roles that may never hold duties are refused. Returns "duty: role" per row added."""
-	from anant.constants import DUTIES
-	from anant.services.duties import check_role_may_hold_duties, clear_cache
+def give_access(rows: list[dict]) -> list[str]:
+	"""Give the permissions an administrator agreed to (from review_access_proposals), as Custom
+	DocPerm rows like Role Permission Manager makes. Rows already held are skipped; roles that may
+	never get Anant permissions are refused. Returns "permission: role" per row given."""
+	from anant.constants import ACCESS_KEYS
+	from anant.install import setup_project_access
+	from anant.services.access import check_role_may_have_access, grant, label
 
-	settings = frappe.get_doc("Anant Settings")
-	have = {(d.duty, d.role) for d in settings.duties}
 	added = []
 	for row in rows or []:
-		duty, role = row.get("duty"), row.get("role")
-		if duty not in DUTIES or not role or (duty, role) in have:
+		key, role = row.get("access"), row.get("role")
+		if key not in ACCESS_KEYS or not role:
 			continue
-		check_role_may_hold_duties(role)
-		settings.append("duties", {"duty": duty, "role": role})
-		have.add((duty, role))
-		added.append(f"{duty}: {role}")
+		check_role_may_have_access(role)
+		if grant(key, role):
+			added.append(f"{label(key)}: {role}")
 	if added:
-		settings.save(ignore_permissions=True)
-		clear_cache()
+		setup_project_access()
 	return added
 
 
-def ensure_review_duty(wf_map) -> list[str]:
-	"""Give the roles of a review chain the duties they need straight away (see
-	review_duty_proposals). Only for explicit callers such as the v1 import; saving a map or
+def ensure_review_access(wf_map) -> list[str]:
+	"""Give the roles of a review chain the permissions they need straight away (see
+	review_access_proposals). Only for explicit callers such as the v1 import; saving a map or
 	running migrate only proposes them."""
-	return give_duties(review_duty_proposals(wf_map))
+	return give_access(review_access_proposals(wf_map))
 
 
 def waiting_steps(user: str | None = None, limit: int = 100) -> list[dict]:

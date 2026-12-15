@@ -1,11 +1,11 @@
-// Anant on ERPNext's own Task form: stage track, Task menu, next step button, reviews and checks tab.
+// Anant on the standard Task form: stage track, Task menu, next step button, reviews and checks tab.
 // No form override: this only adds to the standard form.
 
 frappe.ui.form.on("Task", {
 	refresh(frm) {
 		if (!window.anant) return;
-		// Picking the Task Owner and collaborators takes the "Assign task users" duty.
-		const may_assign = anant.has_duty("ASSIGN") || frappe.session.user === "Administrator";
+		// Picking the Task Owner and collaborators takes the "Assign task users" permission.
+		const may_assign = anant.can("ASSIGN") || frappe.session.user === "Administrator";
 		frm.set_df_property("anant_team", "read_only", may_assign ? 0 : 1);
 		if (frm.is_new()) return anant.task_form.new_notice(frm, may_assign);
 		anant.task_form.load(frm);
@@ -14,7 +14,7 @@ frappe.ui.form.on("Task", {
 
 frappe.provide("anant.task_form");
 
-// ERPNext's Actions menu lists every workflow step the person's roles allow. Anant narrows that to
+// the standard Actions menu lists every workflow step the person's roles allow. Anant narrows that to
 // the steps that are theirs on this task (a task user cannot cancel someone else's task or approve
 // their own work). Only Task is affected; the server checks the same rules on save.
 if (frappe.workflow && !frappe.workflow.__anant_wrapped) {
@@ -112,12 +112,12 @@ anant.task_form.menu = (frm, p) => {
 			frm.add_custom_button(__("Ask for more time"), () => { anant.dialogs.ask_for_time(task, frm.doc.exp_end_date).then(done); }, group);
 		if (p.is_member && f.enable_handover && !p.open_requests.handover)
 			frm.add_custom_button(__("Leave this task"), () => { anant.dialogs.leave(task, p.exit_checklist).then(done); }, group);
-		// Only people with the "Nominate hand over" duty hand a task over to someone else.
+		// Only people with the "Nominate hand over" permission hand a task over to someone else.
 		if (p.can_handover && f.enable_handover && !p.open_requests.handover)
 			frm.add_custom_button(__("Hand over task"), () => { anant.dialogs.hand_over(task, p.team).then(done); }, group);
 	}
 
-	// The forward step as the main button, other steps under "Next step". ERPNext's own Actions
+	// The forward step as the main button, other steps under "Next step". the standard Actions
 	// menu still lists every workflow step.
 	if (!open || p.stopped_by) return;
 	const steps = p.transitions || [];
@@ -134,7 +134,7 @@ anant.task_form.panel = (frm, p) => {
 	if (!field) return;
 	const task = frm.doc.name;
 	const done = () => anant.task_form.reload(frm);
-	const can_decide = p.duties.includes(anant.DUTY.DECIDE);
+	const can_decide = p.access.includes(anant.ACCESS.DECIDE);
 	const manages = (kind) => !!(p.can_manage_checks || {})[kind] || can_decide;
 
 	const rounds = p.rounds.length
@@ -218,7 +218,7 @@ anant.task_form.panel = (frm, p) => {
 				return anant.call("task.remove_check", { doctype: dt, name }, $b).then(done);
 			case "assign":
 				return anant.get("task.inspector_options", { doctype: dt, name }).then((opts) => {
-					if (!opts.length) return frappe.msgprint(__("No one with this duty can see the project."));
+					if (!opts.length) return frappe.msgprint(__("No one with this permission can see the project."));
 					frappe.prompt(
 						[
 							{ fieldtype: "Select", fieldname: "inspector", label: __("Person"), reqd: 1,

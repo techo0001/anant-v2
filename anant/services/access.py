@@ -1,7 +1,10 @@
-"""Duties: the only way Anant decides who may do what beyond ERPNext's own permissions.
+"""Who may do what in Anant, on top of the roles and permissions every site already has.
 
-Anant Settings has a Duties table (duty -> role). A user holds a duty when they have any role
-mapped to it. Administrator holds every duty.
+Each thing Anant lets people do is a permission on a doctype (constants.ACCESS_RULES), given to
+roles in Role Permission Manager: standard ones such as write on Anant Settings, and the
+Permission Types Anant ships ("decide" and "review" on Anant Review Round, "inspect" and "manage"
+on the inspections, "work" and "assign_users" on Task, "nominate" on Anant Handover). A user has
+access when one of their roles has that permission at level 0. Administrator has every access.
 """
 
 from contextlib import contextmanager
@@ -9,79 +12,97 @@ from contextlib import contextmanager
 import frappe
 from frappe import _
 
-from anant.constants import DUTIES, HOME_BY_DUTY
+from anant.constants import ACCESS_KEYS, ACCESS_LABELS, ACCESS_RULES, CAN_SETUP, HOME_BY_ACCESS
 
-CACHE_KEY = "anant:duty_roles"
-NOT_DELEGATED = {"Manage Anant setup"}
+NOT_DELEGATED = {CAN_SETUP}
 
-
-def get_duty_roles() -> dict[str, set[str]]:
-	cached = frappe.cache.get_value(CACHE_KEY)
-	if cached is not None:
-		return {k: set(v) for k, v in cached.items()}
-	rows = frappe.get_all(
-		"Anant Duty Role",
-		filters={"parenttype": "Anant Settings", "parent": "Anant Settings"},
-		fields=["duty", "role"],
-	)
-	result: dict[str, set[str]] = {d: set() for d in DUTIES}
-	for row in rows:
-		result.setdefault(row.duty, set()).add(row.role)
-	frappe.cache.set_value(CACHE_KEY, {k: sorted(v) for k, v in result.items()})
-	return result
+# roles that cover everyone (or nobody in particular): a permission given to them would open
+# Anant's screens, and the Project access that comes with them, to every user or to visitors
+NEVER_ACCESS_ROLES = ("Guest", "All", "Administrator", "Desk User")
 
 
-# roles that cover everyone (or nobody in particular): giving them a duty would open Anant's
-# screens, and the Project access that comes with duties, to every user or to visitors
-NEVER_DUTY_ROLES = ("Guest", "All", "Administrator", "Desk User")
+def label(key: str) -> str:
+	return _(ACCESS_LABELS.get(key, key))
 
 
-def role_may_hold_duties(role: str) -> bool:
-	if not role or role in NEVER_DUTY_ROLES:
+def roles_with(key: str) -> set[str]:
+	"""Roles that have the permission behind `key` (level 0), from the doctype's own permission
+	rows, or the site's own rows when it changed them in Role Permission Manager."""
+	doctype, ptype = ACCESS_RULES[key]
+	if not frappe.db.exists("DocType", doctype):
+		return set()
+	desk = _desk_roles()
+	return {
+		p.role
+		for p in frappe.get_meta(doctype).get("permissions")
+		if not p.permlevel and p.get(ptype) and p.role in desk and p.role not in NEVER_ACCESS_ROLES
+	}
+
+
+def _desk_roles() -> set[str]:
+	cache = getattr(frappe.local, "anant_desk_roles", None)
+	if cache is None:
+		cache = frappe.local.anant_desk_roles = set(
+			frappe.get_all("Role", filters={"desk_access": 1, "disabled": 0}, pluck="name")
+		)
+	return cache
+
+
+def access_roles() -> dict[str, set[str]]:
+	"""Every access key with the roles that have it (cached per request)."""
+	cache = getattr(frappe.local, "anant_access_roles", None)
+	if cache is None:
+		cache = frappe.local.anant_access_roles = {key: roles_with(key) for key in ACCESS_KEYS}
+	return {k: set(v) for k, v in cache.items()}
+
+
+def role_may_have_access(role: str) -> bool:
+	if not role or role in NEVER_ACCESS_ROLES:
 		return False
 	desk = frappe.db.get_value("Role", role, "desk_access")
 	return desk is not None and bool(int(desk))
 
 
-def check_role_may_hold_duties(role: str):
-	if not role_may_hold_duties(role):
+def check_role_may_have_access(role: str):
+	if not role_may_have_access(role):
 		frappe.throw(
-			_("{0} cannot hold an Anant duty: pick a role given to particular people who use the desk.").format(role),
+			_("{0} cannot get Anant permissions: pick a role given to particular people who use the desk.").format(role),
 			frappe.PermissionError,
 		)
 
 
-def clear_cache():
-	frappe.cache.delete_value(CACHE_KEY)
+def clear_cache(*args, **kwargs):
+	frappe.local.anant_access_roles = None
+	frappe.local.anant_desk_roles = None
 
 
-def get_user_duties(user: str | None = None, own_only: bool = False, company: str | None = None) -> list[str]:
-	"""Duties from the user's roles, plus, while they act for someone who is away (Anant
-	Delegation), that person's duties. own_only leaves delegated duties out. With company, only
-	delegations that cover that company count (a delegation for one company never gives duties
+def access_list(user: str | None = None, own_only: bool = False, company: str | None = None) -> list[str]:
+	"""Access keys from the user's roles, plus, while they act for someone who is away (Anant
+	Delegation), that person's. own_only leaves delegated access out. With company, only
+	delegations that cover that company count (a delegation for one company never gives access
 	on another company's tasks)."""
 	user = user or frappe.session.user
 	if user == "Administrator":
-		return list(DUTIES)
-	held = _own_duties(user)
+		return list(ACCESS_KEYS)
+	held = _own_access(user)
 	if not own_only:
 		for row in delegations_to(user):
 			if company and row.company and row.company != company:
 				continue
 			# setting Anant up is never handed on while someone is away
-			held |= _own_duties(row.from_user) - NOT_DELEGATED
-	return [d for d in DUTIES if d in held] + sorted(held - set(DUTIES))
+			held |= _own_access(row.from_user) - NOT_DELEGATED
+	return [d for d in ACCESS_KEYS if d in held]
 
 
-def _own_duties(user: str) -> set[str]:
+def _own_access(user: str) -> set[str]:
 	if user == "Administrator":
-		return set(DUTIES)
+		return set(ACCESS_KEYS)
 	roles = set(frappe.get_roles(user))
-	return {duty for duty, duty_roles in get_duty_roles().items() if roles & duty_roles}
+	return {key for key, key_roles in access_roles().items() if roles & key_roles}
 
 
-def has_duty(duty: str, user: str | None = None, own_only: bool = False, company: str | None = None) -> bool:
-	return duty in get_user_duties(user, own_only=own_only, company=company)
+def has_access(key: str, user: str | None = None, own_only: bool = False, company: str | None = None) -> bool:
+	return key in access_list(user, own_only=own_only, company=company)
 
 
 # ---------------------------------------------------------------- out-of-office delegation
@@ -111,16 +132,16 @@ def delegations_to(user: str) -> list:
 	return cache[user]
 
 
-def acting_for(duty: str, company: str | None = None, user: str | None = None) -> str | None:
-	"""The person `user` acts for when the duty is not their own (None when it is their own, or
+def acting_for(key: str, company: str | None = None, user: str | None = None) -> str | None:
+	"""The person `user` acts for when the permission is not their own (None when it is their own, or
 	when no delegation covers it for this company)."""
 	user = user or frappe.session.user
-	if duty in _own_duties(user) or duty in NOT_DELEGATED:
+	if key in _own_access(user) or key in NOT_DELEGATED:
 		return None
 	for row in delegations_to(user):
 		if row.company and company and row.company != company:
 			continue
-		if duty in _own_duties(row.from_user):
+		if key in _own_access(row.from_user):
 			return row.from_user
 	return None
 
@@ -143,26 +164,26 @@ def acting_for_workflow_roles(roles, company: str | None = None, user: str | Non
 	return None
 
 
-def can_act(duty: str, company: str | None = None, user: str | None = None) -> bool:
+def can_act(key: str, company: str | None = None, user: str | None = None) -> bool:
 	user = user or frappe.session.user
-	return duty in _own_duties(user) or bool(acting_for(duty, company, user))
+	return key in _own_access(user) or bool(acting_for(key, company, user))
 
 
-def check_delegation(task, *duties: str) -> str | None:
+def check_delegation(task, *keys: str) -> str | None:
 	"""Before a delegate acts on a task: the delegation must cover the task's company, and the
 	person they act for must not be on the task either. Returns that person (or None when the
-	user holds one of the duties themselves)."""
+	user has one of them themselves)."""
 	from anant.services.team import is_involved
 
 	user = frappe.session.user
 	frappe.flags.anant_acting_for = None
-	own = _own_duties(user)
-	if user == "Administrator" or own.intersection(duties):
+	own = _own_access(user)
+	if user == "Administrator" or own.intersection(keys):
 		return None
-	boss = next((b for b in (acting_for(d, task.get("company"), user) for d in duties) if b), None)
+	boss = next((b for b in (acting_for(d, task.get("company"), user) for d in keys) if b), None)
 	if not boss:
 		frappe.throw(
-			_("You need the duty '{0}' for this company to do this.").format(_(duties[0])),
+			_("You need the permission \"{0}\" for this company to do this.").format(label(keys[0])),
 			frappe.PermissionError,
 		)
 	if is_involved(task, boss):
@@ -221,17 +242,17 @@ NEVER_BORROWED = {"System Manager", "Administrator", "Anant Administrator", "All
 
 def _delegable_roles() -> set[str]:
 	"""Roles a delegate may borrow: those the active Task workflow gives steps to, and those that
-	hold an Anant duty other than setting Anant up. Never an administrator role."""
-	from anant.constants import DUTY_SETUP
+	have an Anant permission other than setting Anant up. Never an administrator role."""
+	from anant.constants import CAN_SETUP
 
 	allowed = set()
 	workflow = frappe.db.get_value("Workflow", {"document_type": "Task", "is_active": 1}, "name")
 	if workflow:
 		allowed |= {t.allowed for t in frappe.get_cached_doc("Workflow", workflow).transitions}
-	duty_roles = get_duty_roles()
-	setup_roles = set(duty_roles.get(DUTY_SETUP, set()))
-	for duty, roles in duty_roles.items():
-		if duty != DUTY_SETUP:
+	key_roles = access_roles()
+	setup_roles = set(key_roles.get(CAN_SETUP, set()))
+	for key, roles in key_roles.items():
+		if key != CAN_SETUP:
 			allowed |= set(roles) - setup_roles
 	return allowed - NEVER_BORROWED
 
@@ -270,7 +291,7 @@ def _install_role_hooks():
 
 @contextmanager
 def acting_roles(boss: str | None):
-	"""While a delegate acts for `boss` on one task (after check_delegation), ERPNext's workflow
+	"""While a delegate acts for `boss` on one task (after check_delegation), the standard workflow
 	sees the delegate with the boss's roles too, so the boss's workflow steps can be taken. Only
 	for the signed-in user, only in this request and only inside this block."""
 	if not boss:
@@ -290,30 +311,30 @@ def acting_roles(boss: str | None):
 		frappe.local.anant_borrowed_roles = before
 
 
-def can_act_on(task, duty: str, user: str | None = None) -> bool:
-	"""Holds the duty for this task: their own, or through a delegation that covers the task's
+def can_act_on(task, key: str, user: str | None = None) -> bool:
+	"""Has the permission for this task: their own, or through a delegation that covers the task's
 	company from someone who is not on the task."""
 	from anant.services.team import is_involved
 
 	user = user or frappe.session.user
-	if user == "Administrator" or duty in _own_duties(user):
+	if user == "Administrator" or key in _own_access(user):
 		return True
-	boss = acting_for(duty, task.get("company"), user)
+	boss = acting_for(key, task.get("company"), user)
 	return bool(boss) and not is_involved(task, boss)
 
 
-def require_duty(*duties: str, user: str | None = None):
-	"""Throw PermissionError unless the user holds at least one of the duties."""
-	held = set(get_user_duties(user))
-	if not held.intersection(duties):
+def require_any_access(*keys: str, user: str | None = None):
+	"""Throw PermissionError unless the user has at least one of the permissions."""
+	held = set(access_list(user))
+	if not held.intersection(keys):
 		frappe.throw(
-			_("You need the duty '{0}' to do this. Ask your Anant administrator.").format(_(duties[0])),
+			_("You need the permission \"{0}\" to do this. Ask your Anant administrator.").format(label(keys[0])),
 			frappe.PermissionError,
 		)
 
 
-def users_with_duty(duty: str) -> list[str]:
-	roles = get_duty_roles().get(duty) or set()
+def users_with_access(key: str) -> list[str]:
+	roles = access_roles().get(key) or set()
 	if not roles:
 		return []
 	users = frappe.get_all(
@@ -333,9 +354,9 @@ def users_with_duty(duty: str) -> list[str]:
 
 
 def home_page(user: str | None = None) -> str | None:
-	held = set(get_user_duties(user))
-	for duty, page in HOME_BY_DUTY:
-		if duty in held:
+	held = set(access_list(user))
+	for key, page in HOME_BY_ACCESS:
+		if key in held:
 			return page
 	return None
 
@@ -389,3 +410,77 @@ def require_access(task, user: str | None = None):
 	user = user or frappe.session.user
 	if not user_can_access_project(user, task.get("project"), task.get("company")):
 		frappe.throw(_("You cannot see this task's project or company."), frappe.PermissionError)
+
+
+# ---------------------------------------------------------------- giving permissions
+
+
+def grant(key: str, role: str) -> bool:
+	"""Give `role` the permission behind `key`, the way Role Permission Manager does: a Custom
+	DocPerm row (level 0) with that one permission ticked. Nothing else on the row is ticked, so a
+	role given "work" on Task does not also get to read every task. Returns False when the role
+	already has it."""
+	from frappe.permissions import setup_custom_perms
+
+	from anant.install import note_added_perm, note_copied_perms
+
+	check_role_may_have_access(role)
+	doctype, ptype = ACCESS_RULES[key]
+	clear_cache()
+	if role in roles_with(key):
+		return False
+	note_copied_perms(doctype)
+	setup_custom_perms(doctype)
+	name = frappe.db.get_value(
+		"Custom DocPerm", {"parent": doctype, "role": role, "permlevel": 0, "if_owner": 0}
+	)
+	if name:
+		frappe.db.set_value("Custom DocPerm", name, ptype, 1)
+	else:
+		frappe.get_doc(
+			{
+				"doctype": "Custom DocPerm",
+				"parent": doctype,
+				"parenttype": "DocType",
+				"parentfield": "permissions",
+				"role": role,
+				"permlevel": 0,
+				ptype: 1,
+			}
+		).insert(ignore_permissions=True)
+		note_added_perm(doctype, role)
+	frappe.clear_cache(doctype=doctype)
+	clear_cache()
+	return True
+
+
+def revoke(key: str, role: str) -> bool:
+	"""Take the permission behind `key` away from `role` (the Custom DocPerm row stays, unticked)."""
+	from frappe.permissions import setup_custom_perms
+
+	from anant.install import note_copied_perms
+
+	doctype, ptype = ACCESS_RULES[key]
+	clear_cache()
+	if role not in roles_with(key):
+		return False
+	note_copied_perms(doctype)
+	setup_custom_perms(doctype)
+	frappe.db.set_value("Custom DocPerm", {"parent": doctype, "role": role, "permlevel": 0}, ptype, 0)
+	frappe.clear_cache(doctype=doctype)
+	clear_cache()
+	return True
+
+
+def on_permission_change(doc, method=None):
+	"""A role permission changed in Role Permission Manager (Custom DocPerm). When it is one of
+	Anant's, roles that now have an Anant permission get the Project access they need to move
+	their tasks (install.setup_project_access)."""
+	clear_cache()
+	if doc.parent not in {doctype for doctype, _ptype in ACCESS_RULES.values()}:
+		return
+	if frappe.flags.in_install or frappe.flags.in_migrate or frappe.flags.in_patch:
+		return
+	from anant.install import setup_project_access
+
+	setup_project_access()

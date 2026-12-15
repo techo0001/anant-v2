@@ -5,13 +5,13 @@ from frappe import _
 from frappe.utils import add_days, getdate, today
 
 from anant.constants import (
+	CAN_DECIDE,
+	CAN_MANAGE_QUALITY,
+	CAN_MANAGE_SAFETY,
+	CAN_REPORTS,
+	CAN_SETUP,
+	CAN_WORK,
 	CLOSED_STAGES,
-	DUTY_DECIDE,
-	DUTY_MANAGE_QUALITY,
-	DUTY_MANAGE_SAFETY,
-	DUTY_REPORTS,
-	DUTY_SETUP,
-	DUTY_WORK,
 	FEATURES,
 	RESULT_CHECK_STATUSES,
 	STAGES,
@@ -19,15 +19,15 @@ from anant.constants import (
 )
 from anant.services import requests as req_service
 from anant.services import workflows
-from anant.services.common import full_name
-from anant.services.duties import (
-	get_user_duties,
+from anant.services.access import (
+	access_list,
 	home_page,
-	require_duty,
+	require_any_access,
 	user_can_access_project,
 	visible_companies,
 	visible_projects,
 )
+from anant.services.common import full_name
 
 BASE_TASK_FIELDS = [
 	"name",
@@ -82,7 +82,7 @@ def _count_states(tasks, states, test) -> int:
 
 
 def _with_blockers(tasks):
-	"""Each task's ERPNext "Depends on" links: the unfinished tasks it waits for (blocked_by), and
+	"""Each task's "Depends on" links: the unfinished tasks it waits for (blocked_by), and
 	the unfinished tasks that wait for it (needed_by)."""
 	from anant.events.task import dependency_links
 
@@ -95,7 +95,7 @@ def _with_blockers(tasks):
 
 
 def _delegation_info(user):
-	from anant.services.duties import delegations_to
+	from anant.services.access import delegations_to
 
 	day = today()
 	away = frappe.get_all(
@@ -111,7 +111,7 @@ def _delegation_info(user):
 
 
 def can_open_anant() -> bool:
-	return bool(get_user_duties())
+	return bool(access_list())
 
 
 def boot_session(bootinfo):
@@ -122,7 +122,7 @@ def boot_session(bootinfo):
 	except Exception:
 		return
 	bootinfo.anant = {
-		"duties": get_user_duties(),
+		"access": access_list(),
 		"home": home_page(),
 		"setup_complete": bool(settings.setup_complete),
 		"features": {k: bool(settings.get(k)) for k in FEATURES},
@@ -185,7 +185,7 @@ def _my_tasks(user):
 
 @frappe.whitelist(methods=["GET"])
 def my_work():
-	require_duty(DUTY_WORK)
+	require_any_access(CAN_WORK)
 	user = frappe.session.user
 	tasks = _my_tasks(user)
 	by_stage = {s: [] for s in STAGES}
@@ -236,7 +236,7 @@ def my_work():
 		"extensions": frappe.get_all(
 			"Anant Deadline Extension",
 			filters={"requested_by": user, "status": "Waiting for approval"},
-			fields=["name", "task", "task_subject", "new_end_date", "extra_days", "current_step"],
+			fields=["name", "task", "task_subject", "new_end_date", "extra_days", "workflow_state"],
 			order_by="creation desc",
 		),
 		"handovers": frappe.get_all(
@@ -340,7 +340,7 @@ def _team_tasks(project=None, person=None, with_actions=False, extra_filters=Non
 
 @frappe.whitelist(methods=["GET"])
 def team_board(project: str | None = None, person: str | None = None):
-	require_duty(DUTY_DECIDE)
+	require_any_access(CAN_DECIDE)
 	tasks = _team_tasks(project, person, with_actions=True)
 	by_stage = {s: [] for s in STAGES if s != "Cancelled"}
 	for t in tasks:
@@ -398,7 +398,7 @@ def export_report(rows: str | list, fmt: str = "xlsx"):
 
 	from frappe.utils import cstr, today
 
-	require_duty(DUTY_REPORTS, DUTY_DECIDE, DUTY_SETUP, DUTY_MANAGE_QUALITY, DUTY_MANAGE_SAFETY)
+	require_any_access(CAN_REPORTS, CAN_DECIDE, CAN_SETUP, CAN_MANAGE_QUALITY, CAN_MANAGE_SAFETY)
 	rows = frappe.parse_json(rows) if isinstance(rows, str) else rows
 	if not isinstance(rows, list) or len(rows) > 20000:
 		frappe.throw(_("Nothing to download."))
@@ -455,7 +455,7 @@ def export_report(rows: str | list, fmt: str = "xlsx"):
 def reports(project: str | None = None, from_date: str | None = None, to_date: str | None = None):
 	"""Management reports. With dates, a task counts when it was made before the end date and
 	something happened on it (it changed) on or after the start date."""
-	require_duty(DUTY_REPORTS, DUTY_DECIDE, DUTY_SETUP, DUTY_MANAGE_QUALITY, DUTY_MANAGE_SAFETY)
+	require_any_access(CAN_REPORTS, CAN_DECIDE, CAN_SETUP, CAN_MANAGE_QUALITY, CAN_MANAGE_SAFETY)
 	# dates are part of the query, so the 1000-task limit applies to the tasks in the period
 	dates = {}
 	if from_date:
@@ -510,11 +510,11 @@ def reports(project: str | None = None, from_date: str | None = None, to_date: s
 		if not parents:
 			continue
 		for r in frappe.get_all(
-			"Anant Inspection Reading",
-			filters={"parenttype": doctype, "parent": ["in", parents], "result": "Fail"},
-			fields=["check_point"],
+			"Quality Inspection Reading",
+			filters={"parenttype": doctype, "parent": ["in", parents], "status": "Rejected"},
+			fields=["specification"],
 		):
-			failing_points[r.check_point] = failing_points.get(r.check_point, 0) + 1
+			failing_points[r.specification] = failing_points.get(r.specification, 0) + 1
 	by_project = {}
 	for t in tasks:
 		p = by_project.setdefault(

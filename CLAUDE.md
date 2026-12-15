@@ -1,24 +1,30 @@
 # Anant v2: notes for working on this repo
 
-Frappe/ERPNext version-16 app (`anant`). Task stays the record of the work; Anant adds task teams,
-review levels, inspections, requests and duties on top. Read `README.md` first, especially
-"How it fits ERPNext" and "What `bench migrate` changes".
+Frappe version-16 app (`anant`), built on the standard Projects app. Task stays the record of the work; Anant adds task teams,
+review levels, inspections and requests on top, using standard features wherever they exist
+(role permissions, Quality Inspection Template and Reading, Service Level Agreement, Workflow,
+Notification). Only build something of Anant's own when nothing standard does the job. Read `README.md` first, especially
+"How it fits the standard Projects app" and "What `bench migrate` changes".
 
 ## Rules that are easy to break
 
 - **Migrate must not change live behaviour.** `install.setup()` runs on every migrate. It may add
-  what is missing; it must never switch or copy the live Task workflow, give duties, or widen
-  permissions. Workflow maps only *propose* duties (`levels.review_duty_proposals`).
+  what is missing; it must never switch or copy the live Task workflow, give permissions, or widen
+  them. Workflow maps only *propose* permissions (`levels.review_access_proposals`). Records made
+  once for a site (Service Level Agreements, Notifications, the request approval workflow) are
+  made on install or by a patch, never again on migrate.
 - **Separation of duties.** Nobody reviews, inspects or approves a task (or a request on it) they
   are on or were on (`team.involved_users`, `common.not_on_own_task`), and nobody acts at two
   review levels of one round (`levels.check_one_level`).
-- **Duties, not role names.** Check duties with `has_duty(..., company=task.company)`. Guest, All,
-  Desk User and roles without desk access never hold duties.
+- **Permissions, not role names.** Check Anant permissions with `has_access(..., company=task.company)`
+  (`services/access.py`); each is a doctype permission (`constants.ACCESS_RULES`). Give them with
+  `access.grant`, which writes the same Custom DocPerm row Role Permission Manager does. Guest,
+  All, Desk User and roles without desk access never count.
 - **Feature switches are enforced on the server** (`settings.requires_feature`,
   `require_check_feature`), not only by hiding buttons.
 - **Shares Anant gives outside the team go through `team.share_read(..., reason, reference)`** so
   they are taken back (`team.release`). Never `frappe.share.add_docshare` directly for that.
-- **Request flags** (`frappe.flags.anant_*`) are cleared by `duties.clears_acting_for` when an
+- **Request flags** (`frappe.flags.anant_*`) are cleared by `access.clears_acting_for` when an
   action ends; wrap new actions with it. Don't add new flags if an argument will do.
 - **Lists filter before they limit** (projects, own tasks, closed tasks), so busy sites lose no rows.
 - `services/stage_map.py` imports no other Anant service. Keep it that way; import it, not

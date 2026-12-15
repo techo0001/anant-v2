@@ -1,16 +1,16 @@
-"""Anant Setup and the Setup Wizard. Every method needs the "Manage Anant setup" duty."""
+"""Anant Setup and the Setup Wizard. Every method needs write on Anant Settings (setting Anant up)."""
 
 import frappe
 from frappe import _
 from frappe.utils import add_days, cint, now_datetime, today
 
-from anant.constants import DUTIES, DUTY_SETUP, FEATURES, STAGES
+from anant.constants import ACCESS_KEYS, ACCESS_RULES, CAN_SETUP, FEATURES, STAGES
 from anant.services import backfill, workflows
-from anant.services.duties import require_duty
+from anant.services.access import require_any_access
 
 
 def _guard():
-	require_duty(DUTY_SETUP)
+	require_any_access(CAN_SETUP)
 
 
 @frappe.whitelist(methods=["GET"])
@@ -25,7 +25,7 @@ def state():
 		wf.maps = [m for m in maps if m.workflow == wf.name]
 		wf.loaded = bool(wf.maps)
 		wf.broken = workflows.broken_conditions(frappe.get_cached_doc("Workflow", wf.name))
-		# the workflow's own states and the ERPNext roles that act in each, before any map is saved
+		# the workflow's own states and the roles that act in each, before any map is saved
 		wf.states = [
 			{
 				k: m[k]
@@ -53,8 +53,7 @@ def state():
 	return {
 		"setup_complete": bool(settings.setup_complete),
 		"features": {k: {"label": v, "on": bool(settings.get(k))} for k, v in FEATURES.items()},
-		"duties": [{"duty": d.duty, "role": d.role} for d in settings.duties],
-		"all_duties": DUTIES,
+		"access": access_rows(),
 		"stages": STAGES,
 		"roles": frappe.get_all(
 			"Role",
@@ -75,7 +74,7 @@ def state():
 		"templates": _templates(),
 		"demo_project": settings.demo_project,
 		"existing_tasks": backfill.pending_counts(),
-		"erpnext_ready": {
+		"projects_ready": {
 			"company": bool(frappe.db.count("Company")),
 			"projects": "Projects"
 			in (frappe.get_all("Module Def", filters={"app_name": "erpnext"}, pluck="name")),
@@ -85,29 +84,31 @@ def state():
 
 @frappe.whitelist(methods=["POST"])
 def bring_in_tasks():
-	"""Give existing ERPNext tasks a stage and a team (from Assigned To), in the background."""
+	"""Give existing tasks a stage and a team (from Assigned To), in the background."""
 	_guard()
 	backfill.enqueue(force=True)
 	return backfill.pending_counts()
 
 
 def _templates():
-	rows = frappe.get_all(
-		"Anant Inspection Template",
-		fields=["name", "check_type", "enabled", "description", "modified"],
-		order_by="check_type asc, name asc",
-	)
+	from anant.services import templates
+
+	rows = templates.templates(enabled_only=False)
+	for r in rows:
+		r.enabled = 0 if r.anant_disabled else 1
+
 	def counts(child):
 		return dict(
 			frappe.get_all(
 				child,
-				filters={"parenttype": "Anant Inspection Template"},
+				filters={"parenttype": templates.TEMPLATE, "parent": ["in", [r.name for r in rows] or [""]]},
 				fields=["parent", {"COUNT": "*", "as": "n"}],
 				group_by="parent",
 				as_list=True,
 			)
 		)
-	points, rules = counts("Anant Inspection Template Item"), counts("Anant Inspection Template Rule")
+
+	points, rules = counts("Item Quality Inspection Parameter"), counts("Anant Inspection Template Rule")
 	for r in rows:
 		r.points, r.rules = points.get(r.name, 0), rules.get(r.name, 0)
 	return rows
@@ -115,9 +116,11 @@ def _templates():
 
 @frappe.whitelist(methods=["POST"])
 def set_template_enabled(name: str, enabled: int):
-	"""Switch a check template on or off from Anant Setup."""
+	"""Switch an inspection template on or off from Anant Setup."""
 	_guard()
-	frappe.db.set_value("Anant Inspection Template", name, "enabled", 1 if cint(enabled) else 0)
+	from anant.services import templates
+
+	frappe.db.set_value(templates.TEMPLATE, name, "anant_disabled", 0 if cint(enabled) else 1)
 	return _templates()
 
 
@@ -131,7 +134,7 @@ def make_working_copy(workflow: str):
 @frappe.whitelist(methods=["POST"])
 def copy_workflow(workflow: str, name: str):
 	"""A customer's own copy of a workflow (for example a ready-made template) to change in
-	ERPNext. The copy is inactive and keeps the meanings set on the original."""
+	the site. The copy is inactive and keeps the meanings set on the original."""
 	_guard()
 	if not (name or "").strip():
 		frappe.throw(_("Give the new workflow a name."))
@@ -147,7 +150,7 @@ def workflow_preview(workflow: str, company: str | None = None):
 	name = frappe.db.get_value(
 		"Anant Workflow Map", {"workflow": workflow, "company": company or ["is", "not set"]}, "name"
 	)
-	# what each state means: the saved map, then the meanings set on the workflow in ERPNext, then
+	# what each state means: the saved map, then the meanings set on the workflow in the Workflow builder, then
 	# a suggestion from the state's name (only for states nobody has set up yet)
 	set_on_workflow = (
 		{r["workflow_state"]: r for r in workflows.workflow_rows(workflow)} if workflows.has_meanings(wf) else {}
@@ -238,18 +241,18 @@ def save_workflow_map(
 		"status": wf_map.status,
 		"problems": problems,
 		"warnings": wf_map.flags.get("flaws") or [],
-		"duties_proposed": wf_map.flags.duties_proposed or [],
+		"access_proposed": wf_map.flags.access_proposed or [],
 	}
 
 
 @frappe.whitelist(methods=["POST"])
-def give_duties(rows: str | list):
-	"""Give the duties Anant proposed after a workflow map was saved, once the administrator agrees."""
+def give_access(rows: str | list):
+	"""Give the permissions Anant proposed after a workflow map was saved, once the administrator agrees."""
 	_guard()
 	from anant.services import levels
 
 	rows = frappe.parse_json(rows) if isinstance(rows, str) else rows
-	return levels.give_duties(rows)
+	return levels.give_access(rows)
 
 
 @frappe.whitelist(methods=["GET", "POST"])
@@ -297,17 +300,56 @@ def save_features(features: str | dict):
 	return {k: bool(settings.get(k)) for k in FEATURES}
 
 
+def access_rows() -> list[dict]:
+	"""Each Anant permission with the roles that have it, read from the site's own role permissions."""
+	from anant.services.access import access_roles, label
+
+	held = access_roles()
+	return [
+		{
+			"access": key,
+			"label": label(key),
+			"doctype": ACCESS_RULES[key][0],
+			"ptype": ACCESS_RULES[key][1],
+			"roles": sorted(held.get(key, set())),
+		}
+		for key in ACCESS_KEYS
+	]
+
+
 @frappe.whitelist(methods=["POST"])
-def save_duties(duties: str | list):
+def save_access(rows: str | list):
+	"""Set which roles have each Anant permission, from rows {access, roles: [...]} (or one row
+	{access, role} per role). Writes the same Custom DocPerm rows Role Permission Manager does:
+	roles added get the permission, roles left out lose it. Permissions not in the rows are left
+	as they are."""
 	_guard()
-	duties = frappe.parse_json(duties) if isinstance(duties, str) else duties
-	settings = frappe.get_doc("Anant Settings")
-	settings.set("duties", [])
-	for row in duties:
-		if row.get("duty") in DUTIES and row.get("role"):
-			settings.append("duties", {"duty": row["duty"], "role": row["role"]})
-	settings.save(ignore_permissions=True)
-	return [{"duty": d.duty, "role": d.role} for d in settings.duties]
+	from anant.install import setup_project_access
+	from anant.services.access import access_roles, check_role_may_have_access, grant, revoke
+
+	rows = frappe.parse_json(rows) if isinstance(rows, str) else rows
+	wanted: dict[str, set[str]] = {}
+	for row in rows or []:
+		key = row.get("access")
+		if key not in ACCESS_KEYS:
+			continue
+		roles = row.get("roles") if row.get("roles") is not None else [row.get("role")]
+		wanted.setdefault(key, set())
+		for role in filter(None, roles):
+			check_role_may_have_access(role)
+			wanted[key].add(role)
+	held = access_roles()
+	for key in ACCESS_KEYS:
+		if key not in wanted:
+			continue
+		for role in wanted[key] - held.get(key, set()):
+			grant(key, role)
+		for role in held.get(key, set()) - wanted[key]:
+			if key == CAN_SETUP and role == "System Manager":
+				continue  # never lock every administrator out of Anant Setup
+			revoke(key, role)
+	setup_project_access()
+	return access_rows()
 
 
 @frappe.whitelist(methods=["POST"])
@@ -337,7 +379,7 @@ def people():
 		frappe.get_all("User Permission", filters={"allow": "Company"}, pluck="user", distinct=True)
 	)
 	for user in users:
-		# a first Company limit narrows what the person sees across all of ERPNext
+		# a first Company limit narrows what the person sees across the whole site
 		user.company_limited = user.name in limited
 	return users
 
@@ -345,7 +387,7 @@ def people():
 def _apply_people(rows, companies, limit_new_users: bool = False) -> list[str]:
 	"""Give each picked person their role profile's roles and the chosen companies. A person with
 	no Company limit yet sees every company today; their first limit would hide the other
-	companies from them everywhere in ERPNext, so they are only limited when the administrator
+	companies from them everywhere on the site, so they are only limited when the administrator
 	ticked that. Returns the people left unlimited."""
 	left_open = []
 	for row in rows or []:
@@ -395,8 +437,8 @@ def apply_wizard(payload: str | dict):
 		save_companies(companies)
 	if data.get("features") is not None:
 		save_features(data["features"])
-	if data.get("duties"):
-		save_duties(data["duties"])
+	if data.get("access"):
+		save_access(data["access"])
 	wf = data.get("workflow") or {}
 	result = {}
 	if wf.get("name") and wf.get("rows"):
@@ -411,7 +453,7 @@ def apply_wizard(payload: str | dict):
 		)
 		result["workflow_problems"] = problems
 		result["workflow_flaws"] = _map.flags.get("flaws") or []
-		result["duties_proposed"] = _map.flags.get("duties_proposed") or []
+		result["access_proposed"] = _map.flags.get("access_proposed") or []
 	result["not_limited"] = _apply_people(data.get("people"), companies, bool(cint(data.get("limit_new_users"))))
 	if data.get("load_sample_checks"):
 		load_sample_templates()
@@ -503,14 +545,12 @@ SAMPLE_TEMPLATES = [
 def load_sample_templates():
 	_guard()
 	made = []
+	from anant.services import templates
+
 	for spec in SAMPLE_TEMPLATES:
-		if frappe.db.exists("Anant Inspection Template", spec["template_name"]):
+		if frappe.db.exists(templates.TEMPLATE, spec["template_name"]):
 			continue
-		doc = frappe.get_doc({"doctype": "Anant Inspection Template", **spec})
-		for item in doc.items:
-			if item.required is None:
-				item.required = 1
-		doc.insert(ignore_permissions=True)
+		doc = templates.make_template(spec["template_name"], spec["check_type"], spec["items"], spec["description"])
 		made.append(doc.name)
 	return made
 

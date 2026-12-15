@@ -131,7 +131,7 @@
  "in_create": 1,
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-11 17:00:00.000000",
+ "modified": "2026-12-14 19:00:00.000000",
  "modified_by": "Administrator",
  "module": "Anant",
  "name": "Anant Activity",
@@ -187,6 +187,26 @@
    "permlevel": 1,
    "read": 1,
    "role": "Anant Project Manager"
+  },
+  {
+   "read": 1,
+   "report": 1,
+   "role": "Anant Quality Manager"
+  },
+  {
+   "read": 1,
+   "report": 1,
+   "role": "Anant Safety Manager"
+  },
+  {
+   "read": 1,
+   "report": 1,
+   "role": "Projects Manager"
+  },
+  {
+   "read": 1,
+   "report": 1,
+   "role": "Quality Manager"
   }
  ],
  "row_format": "Dynamic",

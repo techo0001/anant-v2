@@ -1,6 +1,6 @@
 """Task users: the owner and contributors on a task, with their share of the work.
 
-People on the team get the Task shared with them (read and write) through ERPNext document
+People on the team get the Task shared with them (read and write) through document
 sharing, so they can open it without any broad Task permission. Leaving the team removes the share.
 """
 
@@ -389,7 +389,7 @@ def _row(task, user):
 def on_todo_change(todo, method=None):
 	"""ToDo hook: someone assigned to a Task joins its task team.
 
-	ERPNext writes Assigned To after the task is saved, so a task made first and assigned later
+	Assigned To is written after the task is saved, so a task made first and assigned later
 	(the usual way) would otherwise have no team, and its people would not get the Task menu.
 	The first person becomes the owner. Removing an assignment does not remove anyone: leaving a
 	task goes through Leave this task.
@@ -398,15 +398,15 @@ def on_todo_change(todo, method=None):
 		return
 	if frappe.flags.in_migrate or frappe.flags.in_install or frappe.flags.get("anant_internal_import"):
 		return
-	from anant.constants import DUTY_ASSIGN
-	from anant.services.duties import has_duty, user_can_access_project
+	from anant.constants import CAN_ASSIGN
+	from anant.services.access import has_access, user_can_access_project
 
 	task = todo.reference_name
 	if not frappe.db.exists("Task", task):
 		return
 	project, company = frappe.db.get_value("Task", task, ["project", "company"])
-	if frappe.session.user != "Administrator" and not has_duty(DUTY_ASSIGN, company=company):
-		return  # assigning someone does not make them a task user without the duty
+	if frappe.session.user != "Administrator" and not has_access(CAN_ASSIGN, company=company):
+		return  # assigning someone does not make them a task user without the permission
 	if not user_can_access_project(todo.allocated_to, project, company):
 		return  # someone who cannot see the project does not join its tasks
 	# lock the task first and read its team after the lock: two assignments at once must not both

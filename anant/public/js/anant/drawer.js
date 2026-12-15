@@ -152,7 +152,7 @@ anant.drawer.render = (d, $root, changed) => {
 			${quick.length ? `<div class="dropdown anant-more"><button class="btn btn-sm btn-default" data-toggle="dropdown" data-bs-toggle="dropdown"
 				aria-haspopup="true" aria-expanded="false">${__("More")}</button><ul class="dropdown-menu dropdown-menu-right dropdown-menu-end">${quick
 				.map(([k, label]) => `<li><a class="dropdown-item" href="#" data-quick="${k}">${label}</a></li>`).join("")}</ul></div>` : ""}
-			<a class="btn btn-sm btn-link" href="/app/task/${encodeURIComponent(task)}" target="_blank" rel="noopener">${__("Open full ERPNext form ↗")}</a>
+			<a class="btn btn-sm btn-link" href="/app/task/${encodeURIComponent(task)}" target="_blank" rel="noopener">${__("Open the full task form ↗")}</a>
 		</div>
 		${remarks}
 		<div class="anant-tabs" role="tablist">${tabs.map(([k, label], i) => `<button role="tab" class="anant-tab ${i ? "" : "active"}" data-dtab="${k}" aria-selected="${!i}">${label}</button>`).join("")}</div>

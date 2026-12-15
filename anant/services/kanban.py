@@ -19,7 +19,7 @@ _KANBAN_COLORS = {
 
 
 def sync_kanban_board(workflow: str | None = None):
-	"""Point the "Anant Stages" Kanban board at the workflow's own states (or ERPNext's Task status
+	"""Point the "Anant Stages" Kanban board at the workflow's own states (or the Task status
 	when no workflow is in use), with the states' colours. Cancelled states are archived. Written
 	straight to the database: the board ships with the app, so Frappe only lets migrate save it."""
 	if not frappe.db.exists("Kanban Board", KANBAN_BOARD):

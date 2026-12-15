@@ -1,9 +1,9 @@
 """Bring tasks that existed before Anant into Anant.
 
-ERPNext tasks made before the app was installed have no Anant stage and no task team, so the
+tasks made before the app was installed have no Anant stage and no task team, so the
 Anant screens (which list tasks by team member and by stage) would not show them. This works the
-stage out from the workflow state or Task status and builds the team from ERPNext's Assigned To
-list. It only reads standard ERPNext data and only fills what is empty, so it is safe to run again.
+stage out from the workflow state or Task status and builds the team from Assigned To
+list. It only reads standard data and only fills what is empty, so it is safe to run again.
 """
 
 import json
