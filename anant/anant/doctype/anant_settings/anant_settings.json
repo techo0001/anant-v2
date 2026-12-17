@@ -23,6 +23,8 @@
   "exit_checklist",
   "protected_task_fields",
   "max_delegation_days",
+  "connected_apps_section",
+  "sync_techo_solar",
   "companies_tab",
   "company_settings_html"
  ],
@@ -140,6 +142,19 @@
    "non_negative": 1
   },
   {
+   "description": "Apps that make and update tasks here. Each only takes part when it is installed on this site.",
+   "fieldname": "connected_apps_section",
+   "fieldtype": "Section Break",
+   "label": "Other apps"
+  },
+  {
+   "default": "1",
+   "description": "When Techo Solar is installed, its approvals make and update tasks here, and task changes go back to it. Turn off to stop both directions. Techo Solar Settings has the same switch on its side.",
+   "fieldname": "sync_techo_solar",
+   "fieldtype": "Check",
+   "label": "Sync tasks with Techo Solar"
+  },
+  {
    "fieldname": "companies_tab",
    "fieldtype": "Tab Break",
    "label": "Companies"
@@ -153,7 +168,7 @@
  "index_web_pages_for_search": 0,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-14 19:00:00.000000",
+ "modified": "2026-12-17 15:00:00.000000",
  "modified_by": "Administrator",
  "module": "Anant",
  "name": "Anant Settings",
