@@ -16,18 +16,9 @@ frappe.ui.form.on("Anant Settings", {
 	},
 });
 
-// Advice from the flaw check: amber, never blocking.
+// Problems that stop a workflow from being used (saving tasks would fail).
 const problems_html = (problems) => `<div class="anant-banner" role="status"><strong>${__("Fix these in the Workflow builder before using this workflow:")}</strong>
 	<ul>${problems.map((p) => `<li>${anant.esc(p)}</li>`).join("")}</ul></div>`;
-const show_flaws = ($el, flaws, fatal = []) => {
-	const f = flaws || [];
-	$el.html((fatal || []).length ? problems_html(fatal) : "").append(
-		f.length
-			? `<div class="anant-callout is-amber" role="status"><strong>${__("Advice (does not stop you using this workflow):")}</strong>
-				<ul>${f.map((x) => `<li>${anant.esc(x)}</li>`).join("")}</ul></div>`
-			: `<div class="text-muted small">${__("No flaws found.")}</div>`
-	);
-};
 
 // ---------------------------------------------------------------- Workflows tab
 const anant_settings_workflows = (frm) => {
@@ -57,7 +48,6 @@ const render_workflows = (frm, $p, s, render) => {
 	};
 	const flags = (w) => {
 		return `${w.unset ? `<span class="indicator-pill orange">${__("{0} states not set up", [w.unset])}</span>` : ""}
-			${w.flaw_count ? `<span class="indicator-pill orange">${__("{0} advice", [w.flaw_count])}</span>` : ""}
 			${w.broken.length ? `<span class="indicator-pill red">${__("Cannot run here")}</span>` : ""}`;
 	};
 	// one line about the workflow: how many states, review levels and checks steps it has
@@ -94,7 +84,6 @@ const render_workflows = (frm, $p, s, render) => {
 		const n = anant.esc(w.name);
 		const items = [
 			...extra,
-			`<li><a class="dropdown-item" href="#" data-flaws="${n}">${__("Check flaws")}</a></li>`,
 			`<li><a class="dropdown-item" href="/app/workflow/${encodeURIComponent(w.name)}">${__("Edit in Workflow builder")}</a></li>`,
 			...(w.broken.length ? [`<li><a class="dropdown-item" href="#" data-copy="${n}">${__("Make a working copy")}</a></li>`] : []),
 		];
@@ -114,7 +103,6 @@ const render_workflows = (frm, $p, s, render) => {
 				<div class="anant-item-meta">${source(in_use)} · ${summary(in_use)}</div></div>
 				<div class="anant-item-actions">
 					${in_use.broken.length ? `<button class="btn btn-xs btn-primary" data-copy="${anant.esc(in_use.name)}">${__("Make a working copy")}</button>` : ""}
-					<button class="btn btn-xs btn-default" data-flaws="${anant.esc(in_use.name)}">${__("Check flaws")}</button>
 					<a class="btn btn-xs ${in_use.broken.length ? "btn-default" : "btn-primary"}" href="/app/workflow/${encodeURIComponent(in_use.name)}">${__("Edit in Workflow builder")}</a></div></div>
 			${broken_note(in_use)}
 			<p class="text-muted small">${__("What each state means to Anant, the name of each review level, who is told and which steps ask for a reason are set on the workflow itself in the Workflow builder (Meaning in Anant, Review level name, Tell managers, Reason needed). Anant reads them from there.")}</p>
@@ -179,15 +167,7 @@ const render_workflows = (frm, $p, s, render) => {
 				render();
 			}));
 	$p.find("[data-copy]").on("click", function () { make_copy(String($(this).data("copy")), this); });
-	$p.find("[data-flaws]").on("click", function () {
-		const wf = String($(this).data("flaws"));
-		anant.get("setup.check_workflow_flaws", { workflow: wf }).then((r) => {
-			const d = new frappe.ui.Dialog({ title: __("Flaw check: {0}", [wf]), size: "large", fields: [{ fieldtype: "HTML", fieldname: "out" }] });
-			show_flaws(d.get_field("out").$wrapper, r.flaws, r.fatal);
-			d.show();
-		});
-	});
-	// Enable: show what would happen first (problems, advice, open tasks in states the new
+	// Enable: show what would happen first (problems, open tasks in states the new
 	// workflow does not have), let the administrator pick where those tasks go, then switch.
 	$p.find("[data-enable]").on("click", function () {
 		const wf = String($(this).data("enable"));
@@ -207,16 +187,15 @@ const render_workflows = (frm, $p, s, render) => {
 				label: __("{0} ({1} open tasks) moves to", [c.state, c.count]),
 				options: pv.target_states.map((t) => ({ value: t, label: t })),
 			}));
-			fields.push({ fieldtype: "HTML", fieldname: "flaws" });
 			const d = new frappe.ui.Dialog({
 				title: __("Enable {0}", [wf]),
 				size: "large",
 				fields,
-				primary_action_label: pv.flaws.length ? __("Enable anyway") : __("Enable"),
+				primary_action_label: __("Enable"),
 				primary_action(v) {
 					const mapping = {};
 					pv.conflicts.forEach((c, i) => (mapping[c.state] = v["map_" + i]));
-					anant.call("setup.enable_workflow", { workflow: wf, state_mapping: JSON.stringify(mapping), skip_flaw_check: 0 }, d.get_primary_btn())
+					anant.call("setup.enable_workflow", { workflow: wf, state_mapping: JSON.stringify(mapping) }, d.get_primary_btn())
 						.then((r) => {
 							d.hide();
 							frappe.show_alert({ message: __("{0} is now the task workflow. {1} open tasks moved.", [anant.esc(wf), r.migrated || 0]), indicator: "green" }, 8);
@@ -227,7 +206,6 @@ const render_workflows = (frm, $p, s, render) => {
 			d.get_field("intro").$wrapper.html(`<p>${__("Only one task workflow runs at a time, so {0} is switched off.", [anant.esc(pv.current_workflow || __("the current one"))])}</p>
 				${pv.empty_count ? `<p>${__("{0} open tasks have no state yet and start in {1}.", [pv.empty_count, anant.esc(pv.default_state || "")])}</p>` : ""}
 				${pv.conflicts.length ? `<p><b>${__("Move open tasks")}</b>: ${__("these states are not in {0}. Pick where their tasks go.", [anant.esc(wf)])}</p>` : ""}`);
-			if (pv.flaws.length) show_flaws(d.get_field("flaws").$wrapper, pv.flaws);
 			d.show();
 		});
 	});

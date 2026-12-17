@@ -90,8 +90,8 @@ or by the patch that brought them in); after that they are yours to change.
   counts at once. One workflow means the same for every company; use step conditions (for example
   `doc.company == "..."`) for company paths. Anant only switches a workflow on after you confirm;
   `bench migrate` never switches or copies one. **Anant Settings > Workflows** shows each state's
-  meaning and roles, states with no meaning, and advice (the flaw check, which you can switch off
-  on the workflow).
+  meaning and roles and the states with no meaning; Enable refuses a workflow whose steps would stop
+  tasks saving.
 - **Permissions are role permissions.** Role Permissions decide what each role may do, User
   Permissions on Company and Project decide which records people see. Task team members get the task
   shared with them. Reviewers, inspectors and invitees outside the team get read access only while

@@ -4,7 +4,6 @@ Workflows are built in the Workflow builder, permissions in Role Permission Mana
 Quality Inspection Template. Every method needs write on Anant Settings (setting Anant up)."""
 
 import frappe
-from frappe.utils import cint
 
 from anant.constants import CAN_SETUP
 from anant.services import workflows
@@ -47,12 +46,6 @@ def state():
 			for m in workflows.states_meta(None, wf.name)
 		]
 		wf.unset = sum(1 for m in wf.states if not m["meaning"]) if wf.loaded else 0
-		wf_map = workflows.build_map(wf.name) if wf.loaded else None
-		wf.flaw_count = (
-			len(workflows.check_map_flaws(wf_map))
-			if wf_map and cint(wf_map.flaw_check_enabled) and wf.is_active
-			else 0
-		)
 		if wf.is_active and (wf.unset or wf.broken):
 			needs_review.append(wf.name)
 	return {
@@ -69,28 +62,15 @@ def make_working_copy(workflow: str):
 	return workflows.working_copy(workflow)
 
 
-@frappe.whitelist(methods=["GET", "POST"])
-def check_workflow_flaws(workflow: str):
-	"""The problems that stop a workflow from being used and the advice about it, read from the
-	meanings set on it in the Workflow builder (or the suggested ones when it has none)."""
-	_guard()
-	wf_map = workflows._map_for_switch(workflow)
-	return {
-		"workflow": workflow,
-		"fatal": workflows.check_map_fatal(wf_map),
-		"flaws": workflows.check_map_flaws(wf_map),
-	}
-
-
 @frappe.whitelist(methods=["GET"])
 def switch_preview(workflow: str):
-	"""What enabling a workflow would do to open tasks, with its problems and advice."""
+	"""What enabling a workflow would do to open tasks, and the problems that stop it."""
 	_guard()
 	return workflows.switch_preview(workflow)
 
 
 @frappe.whitelist(methods=["POST"])
-def enable_workflow(workflow: str, state_mapping: str | dict | None = None, skip_flaw_check: int = 0):
+def enable_workflow(workflow: str, state_mapping: str | dict | None = None):
 	"""Switch to a workflow, moving open tasks from states it does not have as asked."""
 	_guard()
 	mapping = (
@@ -98,7 +78,7 @@ def enable_workflow(workflow: str, state_mapping: str | dict | None = None, skip
 		if isinstance(state_mapping, str) and state_mapping
 		else (state_mapping or {})
 	)
-	return workflows.enable_workflow(workflow, mapping or None, skip_flaw_check=bool(cint(skip_flaw_check)))
+	return workflows.enable_workflow(workflow, mapping or None)
 
 
 @frappe.whitelist(methods=["POST"])

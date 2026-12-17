@@ -268,9 +268,8 @@ class TestTeamAndStages(AnantTestCase):
 			r["is_closed"] = 0
 			r["stage"] = "In progress" if r["stage"] == "Done" else r["stage"]
 		wf_map = workflows.build_map(WF, rows)
-		# no closed state is advice, not a problem that stops the workflow
+		# no closed state does not stop the workflow from being used
 		self.assertFalse(workflows.check_map_fatal(wf_map))
-		self.assertTrue(any("Closed (done)" in p for p in workflows.check_map_flaws(wf_map)))
 
 
 class TestReviewsAndChecks(AnantTestCase):
@@ -2209,8 +2208,6 @@ class TestCustomWorkflows(AnantTestCase):
 
 	def test_map_accepts_approved_state(self):
 		self.assertIn("Approved", workflows.gated_states(frappe.get_doc("Workflow", CUSTOM_WF), self.wf_map))
-		warnings = workflows.check_map_flaws(self.wf_map)
-		self.assertTrue(any("Start Over" in w for w in warnings))
 		# "Approved" with a step on to "Completed" is suggested as In progress, not Done
 		suggested = {r["workflow_state"]: r["stage"] for r in workflows.suggested_rows(CUSTOM_WF)}
 		self.assertEqual(suggested["Approved"], "In progress")
@@ -2444,8 +2441,6 @@ class TestAuditFollowUp(AnantTestCase):
 		)
 		wf = frappe.get_doc("Workflow", GATE_WF)
 		self.assertEqual(workflows.gated_states(wf, wf_map), {"Under Review"})
-		flaws = workflows.check_map_flaws(wf_map)
-		self.assertTrue(any("Changes Needed" in p and "Completed" in p for p in flaws), flaws)
 
 	def test_certificate_says_lifted_once_passed(self):
 		import re
@@ -2546,11 +2541,11 @@ SITE_LEAD, DEPT_HEAD = "Site Lead", "Department Head"
 
 
 def _switch(workflow, moves=None, default="Working"):
-	"""Enable a workflow the way Anant Setup does, sending open tasks in states it does not have
+	"""Enable a workflow the way Anant Settings does, sending open tasks in states it does not have
 	to `default` unless `moves` says otherwise."""
 	pv = workflows.switch_preview(workflow)
 	mapping = {c["state"]: (moves or {}).get(c["state"], default) for c in pv["conflicts"]}
-	return workflows.enable_workflow(workflow, mapping, skip_flaw_check=True)
+	return workflows.enable_workflow(workflow, mapping)
 
 
 class TestNativeWorkflows(AnantTestCase):
@@ -2688,18 +2683,17 @@ class TestNativeWorkflows(AnantTestCase):
 		self.assertFalse(meta["Approved"]["is_closed"])  # a hop on to Completed
 		self.assertEqual(meta["Department Head Review"]["roles"], [DEPT_HEAD])
 
-	def test_flaws_are_advice_and_broken_steps_block(self):
+	def test_broken_steps_block_and_no_flaw_check(self):
 		wf_map = workflows._map_for_switch(NATIVE_B)
-		flaws = " | ".join(workflows.check_map_flaws(wf_map))
-		self.assertIn("self approval", flaws)
-		self.assertIn("'On Hold' has no step out", flaws)
-		self.assertIn("No step leads to 'Archived'", flaws)
-		self.assertIn("'Working' can go straight to 'Done'", flaws)
 		self.assertFalse(workflows.check_map_fatal(wf_map))
 		self.assertTrue(workflows.check_map_fatal(workflows._map_for_switch(NATIVE_BROKEN)))
-		self.assertRaises(frappe.ValidationError, workflows.enable_workflow, NATIVE_BROKEN, None, None, True)
+		self.assertRaises(frappe.ValidationError, workflows.enable_workflow, NATIVE_BROKEN, None, None)
 		self.assertEqual(workflows.active_workflow(), NATIVE_A)
-		# advice never stops a workflow: B is enabled with its flaws, then A again
+		# the flaw check is gone: no advice in the preview, nothing on the map
+		self.assertFalse(hasattr(workflows, "check_map_flaws"))
+		self.assertNotIn("flaws", workflows.switch_preview(NATIVE_B))
+		self.assertNotIn("flaw_check_enabled", wf_map)
+		# B (stuck states, a way round its review) is enabled as it is, then A again
 		res = _switch(NATIVE_B)
 		self.assertEqual(workflows.active_workflow(), NATIVE_B)
 		self.assertEqual(res["status"], "Active")

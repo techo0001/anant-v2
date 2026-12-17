@@ -69,7 +69,7 @@ anant.ui.register("anant-help", __("Help"), (page) => {
 			lead: __("You decide how Anant works for your company."),
 			steps: () => [
 				__("Build your Task workflow in the Workflow builder, and give each state its Meaning in Anant (To do, Working, Review, Final decision, Inspections, Changes needed, Done or Cancelled)."),
-				__("Check it in {0} under Workflows: the flaw check shows problems that would stop tasks saving, and advice.", [link("anant-settings", __("Anant Settings"))]),
+				__("Check it in {0} under Workflows: Enable lists anything that would stop tasks saving before it switches.", [link("anant-settings", __("Anant Settings"))]),
 				__("Give your roles their Anant permissions in Role Permission Manager (for example Decide on Anant Review Round). Anant checks permissions, not role names, so your own roles work too."),
 				__("Inspection templates are Quality Inspection Templates marked Quality or Safety for Anant; how long things may wait is set in Service Level Agreement."),
 				__("{0} also has the features, the leave checklist, each company's own settings on the Companies tab, and links to the standard screens on the Connections tab.", [link("anant-settings", __("Settings"))]),

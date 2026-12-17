@@ -28,3 +28,4 @@ anant.patches.v2_0.workflow_maps_onto_workflows
 anant.patches.v2_0.remove_v1_sidebar
 anant.patches.v2_0.connected_apps_on
 anant.patches.v2_0.remove_setup_page
+anant.patches.v2_0.remove_flaw_check

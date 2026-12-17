@@ -241,15 +241,6 @@ WORKFLOW_FIELDS = [
 		"no_copy": 1,
 		"insert_after": "send_email_alert",
 	},
-	{
-		"fieldname": "anant_check_flaws",
-		"label": "Show Anant's advice about this workflow",
-		"fieldtype": "Check",
-		"default": "1",
-		"insert_after": "anant_template",
-		"depends_on": "eval:doc.document_type == 'Task'",
-		"description": "Anant Settings lists steps that look wrong (a stuck state, a way round a review). Advice never stops the workflow.",
-	},
 ]
 
 # Inspection templates are standard Quality Inspection Templates: Anant adds which kind of
