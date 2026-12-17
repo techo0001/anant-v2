@@ -14,7 +14,7 @@ anant.checks.screen = (page, kind) => {
 		page.set_primary_action(__("New inspection"), () =>
 			anant.get("task.check_templates").then((templates) => {
 				const mine = templates.filter((t) => t.check_type === kind);
-				if (!mine.length) return frappe.msgprint(__("There are no inspection templates you can add. Add one in Anant Setup."));
+				if (!mine.length) return frappe.msgprint(__("There are no inspection templates you can add. Add one in Quality Inspection Template, or load the samples from the menu in Anant Settings."));
 				frappe.prompt(
 					[
 						{ fieldtype: "Link", fieldname: "task", label: __("Task"), options: "Task", reqd: 1 },

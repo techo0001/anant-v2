@@ -236,7 +236,7 @@ def move(task: str, action: str, notes: str | None = None):
 		frappe.throw(
 			_(
 				"The active task workflow '{0}' has steps that read old records which are no longer on "
-				"this site, so tasks cannot move. An Anant administrator can fix this in Anant Setup > "
+				"this site, so tasks cannot move. An Anant administrator can fix this in Anant Settings > "
 				"Workflows: press 'Make a working copy', map its stages and use it."
 			).format(wf_name[0]),
 			title=_("Workflow needs a working copy"),

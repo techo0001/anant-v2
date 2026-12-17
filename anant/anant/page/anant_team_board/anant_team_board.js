@@ -114,7 +114,7 @@ anant.ui.register("anant-team-board", __("Team Board"), (page) => {
 				);
 			if (kind === "check")
 				return anant.get("task.check_templates").then((templates) => {
-					if (!templates.length) return frappe.msgprint(__("There are no inspection templates you can add. Add one in Anant Setup."));
+					if (!templates.length) return frappe.msgprint(__("There are no inspection templates you can add. Add one in Quality Inspection Template, or load the samples from the menu in Anant Settings."));
 					frappe.prompt(
 						[{ fieldtype: "Select", fieldname: "template", label: __("Inspection"), reqd: 1,
 							options: templates.map((t) => ({ value: t.name, label: `${__(t.check_type)}: ${t.name}` })) }],

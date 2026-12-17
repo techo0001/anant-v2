@@ -248,7 +248,7 @@ WORKFLOW_FIELDS = [
 		"default": "1",
 		"insert_after": "anant_template",
 		"depends_on": "eval:doc.document_type == 'Task'",
-		"description": "Anant Setup lists steps that look wrong (a stuck state, a way round a review). Advice never stops the workflow.",
+		"description": "Anant Settings lists steps that look wrong (a stuck state, a way round a review). Advice never stops the workflow.",
 	},
 ]
 
@@ -512,7 +512,7 @@ def _bring_in_tasks():
 	try:
 		backfill.enqueue()  # only when tasks lack a stage, a team or their shares
 	except Exception:
-		# no background workers (e.g. during a fresh install): Anant Setup has a button for it
+		# no background workers (e.g. during a fresh install): the next migrate tries again
 		frappe.log_error(title="Anant: could not queue bringing in existing tasks")
 
 

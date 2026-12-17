@@ -50,7 +50,7 @@ def adopt_workflow() -> dict:
 	site's approval workflow behind the administrator's back.
 
 	- If the active workflow has steps whose conditions cannot run on this site (for example rules
-	  that read Anant v1 records), the problem is logged; Anant Setup lists the broken steps.
+	  that read Anant v1 records), the problem is logged; Anant Settings lists the broken steps.
 	- If the workflow in use says nothing yet about what its states mean to Anant, the suggested
 	  meanings (read from its state names and statuses) are filled in on its states, where the
 	  administrator can change them in the Workflow builder. Meanings already set are left alone.

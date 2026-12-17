@@ -22,8 +22,9 @@ bench build --app anant
 
 There are no steps after install. Anant is set up in the standard screens: the Task workflow in the
 Workflow builder, permissions in Role Permission Manager, inspection templates in Quality Inspection
-Template, waiting times in Service Level Agreement. **Anant Setup** holds only what is Anant's own
-(features, companies, which workflow is live, bringing in existing tasks) and links to the rest.
+Template, waiting times in Service Level Agreement. **Anant Settings** holds only what is Anant's own
+(which workflow is live and how Anant reads it, features, companies) and, on its **Connections** tab,
+links to the standard screens for the rest.
 
 `bench migrate` re-runs the same setup steps, so updates need no manual work either.
 
@@ -67,7 +68,7 @@ what is missing, except the two marked *reverts*:
 | `lock_service_doctypes` | *Reverts*: write, create and delete on Anant's service records (inspections, requests, review rounds) go back to administrators only. Each row it changes is listed in the Error Log |
 | `setup_workflow_templates`, `mark_workflow_templates`, `set_template_meanings` | Creates the ready-made workflows if missing, inactive; gives inactive ones without meanings their suggested meanings |
 | `add_indexes` | Adds missing indexes |
-| `adopt_workflow` | Never switches or copies the live workflow. Gives it suggested meanings only when none of its states has one; Anant Setup lists it as needing review when a state has no meaning or a step cannot run on the site |
+| `adopt_workflow` | Never switches or copies the live workflow. Gives it suggested meanings only when none of its states has one; Anant Settings lists it as needing review when a state has no meaning or a step cannot run on the site |
 | Bringing in existing tasks | A background job, queued only when tasks lack a stage, a team or their shares |
 
 Migrate never gives Anant permissions, and neither does anything else in Anant: they are given in
@@ -88,7 +89,7 @@ or by the patch that brought them in); after that they are yours to change.
   "Reason needed". Anant keeps no copy: it reads the workflow itself, so an edit in the builder
   counts at once. One workflow means the same for every company; use step conditions (for example
   `doc.company == "..."`) for company paths. Anant only switches a workflow on after you confirm;
-  `bench migrate` never switches or copies one. **Anant Setup > Workflows** shows each state's
+  `bench migrate` never switches or copies one. **Anant Settings > Workflows** shows each state's
   meaning and roles, states with no meaning, and advice (the flaw check, which you can switch off
   on the workflow).
 - **Permissions are role permissions.** Role Permissions decide what each role may do, User
@@ -123,8 +124,8 @@ or by the patch that brought them in); after that they are yours to change.
   names for itself, so it never assumes a `workflow_state` column exists.
 - **Existing tasks come in automatically.** After install, after `bench migrate`
   and whenever a workflow with meanings goes live, a background job gives older tasks their stage and builds
-  their task team from Assigned To (first person owns the task). **Anant Setup > Existing
-  tasks** shows what is left and has a button to run it again.
+  their task team from Assigned To (first person owns the task). If no background worker was running,
+  the next `bench migrate` queues it again.
 - **The stage board is the standard Kanban.** Dragging a card sets the Stage; Anant turns that into
   the Task status (no workflow) or a workflow step the user is allowed to take, and refuses the move
   otherwise, with the same review and inspection rules as every other move.
@@ -169,7 +170,7 @@ bench --site <site> execute anant.legacy.v1_import.lock_v1_records
 | Quality inspections | Carry out quality inspections, Manage quality inspections, Decide |
 | Safety inspections | Carry out safety inspections, Manage safety inspections, Decide |
 | Reports | View reports, Decide, Manage quality / safety inspections |
-| Anant Setup | Manage Anant setup |
+| Settings (Anant Settings) | Manage Anant setup |
 
 The Task form gains a stage track, a **Task** menu (Request collaboration, Ask for more time, Hand
 over task, Leave this task), a primary button for the next workflow step, and **Users** and

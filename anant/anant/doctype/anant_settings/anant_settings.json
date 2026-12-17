@@ -4,11 +4,12 @@
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
+  "workflows_tab",
+  "workflows_html",
   "features_tab",
   "setup_complete",
   "setup_completed_on",
   "cb_setup",
-  "demo_project",
   "modules_section",
   "enable_reviews",
   "enable_quality_checks",
@@ -26,9 +27,21 @@
   "connected_apps_section",
   "sync_techo_solar",
   "companies_tab",
-  "company_settings_html"
+  "company_settings_html",
+  "connections_tab",
+  "connections_html"
  ],
  "fields": [
+  {
+   "fieldname": "workflows_tab",
+   "fieldtype": "Tab Break",
+   "label": "Workflows"
+  },
+  {
+   "fieldname": "workflows_html",
+   "fieldtype": "HTML",
+   "label": "Workflows"
+  },
   {
    "fieldname": "features_tab",
    "fieldtype": "Tab Break",
@@ -50,14 +63,6 @@
   {
    "fieldname": "cb_setup",
    "fieldtype": "Column Break"
-  },
-  {
-   "description": "Created by 'Try with sample data'. Delete it from Anant Setup.",
-   "fieldname": "demo_project",
-   "fieldtype": "Link",
-   "label": "Sample data project",
-   "options": "Project",
-   "read_only": 1
   },
   {
    "description": "Switch each part of Anant on or off. Task users, My Work and the Team Board are always on.",
@@ -163,12 +168,22 @@
    "fieldname": "company_settings_html",
    "fieldtype": "HTML",
    "label": "Company settings"
+  },
+  {
+   "fieldname": "connections_tab",
+   "fieldtype": "Tab Break",
+   "label": "Connections"
+  },
+  {
+   "fieldname": "connections_html",
+   "fieldtype": "HTML",
+   "label": "Connections"
   }
  ],
  "index_web_pages_for_search": 0,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-17 15:00:00.000000",
+ "modified": "2026-12-17 16:00:00.000000",
  "modified_by": "Administrator",
  "module": "Anant",
  "name": "Anant Settings",
