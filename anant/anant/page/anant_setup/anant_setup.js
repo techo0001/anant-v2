@@ -17,7 +17,7 @@ anant.ui.register("anant-setup", __("Anant Setup"), (page) => {
 		anant.ui.load(page, "setup.state", {}, (s) => {
 			const banner = s.needs_review.length
 				? `<div class="anant-banner" role="status">${__("The workflow {0} has states with no meaning in Anant. Set them in the Workflow builder.", [
-						s.needs_review.map((w) => `<a href="/app/workflow/${encodeURIComponent(w)}"><strong>${anant.esc(w)}</strong></a>`).join(", ")])}</div>`
+						s.needs_review.map((w) => `<a href="/desk/workflow/${encodeURIComponent(w)}"><strong>${anant.esc(w)}</strong></a>`).join(", ")])}</div>`
 				: "";
 			const pending = s.existing_tasks.no_stage + s.existing_tasks.no_team;
 			const tasks_note = pending && tab !== "existing"
@@ -87,7 +87,7 @@ anant.ui.register("anant-setup", __("Anant Setup"), (page) => {
 			const items = [
 				...extra,
 				`<li><a class="dropdown-item" href="#" data-flaws="${n}">${__("Check flaws")}</a></li>`,
-				`<li><a class="dropdown-item" href="/app/workflow/${encodeURIComponent(w.name)}">${__("Edit in Workflow builder")}</a></li>`,
+				`<li><a class="dropdown-item" href="/desk/workflow/${encodeURIComponent(w.name)}">${__("Edit in Workflow builder")}</a></li>`,
 				...(w.broken.length ? [`<li><a class="dropdown-item" href="#" data-copy="${n}">${__("Make a working copy")}</a></li>`] : []),
 			];
 			return `<div class="dropdown anant-more"><button class="btn btn-xs btn-default" data-toggle="dropdown" data-bs-toggle="dropdown"
@@ -107,7 +107,7 @@ anant.ui.register("anant-setup", __("Anant Setup"), (page) => {
 					<div class="anant-item-actions">
 						${in_use.broken.length ? `<button class="btn btn-xs btn-primary" data-copy="${anant.esc(in_use.name)}">${__("Make a working copy")}</button>` : ""}
 						<button class="btn btn-xs btn-default" data-flaws="${anant.esc(in_use.name)}">${__("Check flaws")}</button>
-						<a class="btn btn-xs ${in_use.broken.length ? "btn-default" : "btn-primary"}" href="/app/workflow/${encodeURIComponent(in_use.name)}">${__("Edit in Workflow builder")}</a></div></div>
+						<a class="btn btn-xs ${in_use.broken.length ? "btn-default" : "btn-primary"}" href="/desk/workflow/${encodeURIComponent(in_use.name)}">${__("Edit in Workflow builder")}</a></div></div>
 				${broken_note(in_use)}
 				<p class="text-muted small">${__("What each state means to Anant, the name of each review level, who is told and which steps ask for a reason are set on the workflow itself in the Workflow builder (Meaning in Anant, Review level name, Tell managers, Reason needed). Anant reads them from there.")}</p>
 				<details class="anant-wf-states"><summary>${__("Show states ({0})", [(in_use.states || []).length])}</summary>${states_table(in_use)}</details>
@@ -137,7 +137,7 @@ anant.ui.register("anant-setup", __("Anant Setup"), (page) => {
 					<td><a href="#" data-toggle-states="${anant.esc(w.name)}" class="anant-wf-name">${anant.esc(w.name)}</a>
 						<div class="anant-item-meta">${summary(w)}</div></td>
 					<td class="text-right"><div class="anant-row-actions">
-						<a class="btn btn-xs btn-default" href="/app/workflow/${encodeURIComponent(w.name)}">${__("Open to duplicate")}</a>
+						<a class="btn btn-xs btn-default" href="/desk/workflow/${encodeURIComponent(w.name)}">${__("Open to duplicate")}</a>
 						${more_menu(w, [`<li><a class="dropdown-item" href="#" data-enable="${anant.esc(w.name)}">${__("Enable as it is")}</a></li>`])}</div></td>
 				</tr>
 				<tr class="anant-wf-states-row" data-states-for="${anant.esc(w.name)}" hidden><td colspan="2">${states_table(w)}</td></tr>`).join("")}</tbody></table></div>
@@ -146,7 +146,7 @@ anant.ui.register("anant-setup", __("Anant Setup"), (page) => {
 
 		$p.html(
 			anant.ui.section(__("Workflow in use"), current,
-				`<a class="btn btn-xs btn-default" href="/app/workflow/new?document_type=Task">${__("Create new workflow")}</a>`) +
+				`<a class="btn btn-xs btn-default" href="/desk/workflow/new?document_type=Task">${__("Create new workflow")}</a>`) +
 			anant.ui.section(__("Other task workflows"), others_html + templates_html)
 		);
 		// links in the menus that stand for an action must not change the page address
@@ -241,7 +241,7 @@ anant.ui.register("anant-setup", __("Anant Setup"), (page) => {
 		const on = new Set(s.company_settings.filter((c) => c.enabled).map((c) => c.company));
 		$p.html(anant.ui.section(__("Companies that use Anant"), s.companies.map((c) => `<div class="anant-item">
 			<label class="anant-item-main"><input type="checkbox" data-c="${anant.esc(c.name)}" ${on.has(c.name) ? "checked" : ""}> ${anant.esc(c.name)}</label>
-			<div class="anant-item-actions"><a class="btn btn-xs btn-default" href="/app/anant-company-settings/${encodeURIComponent(c.name)}">${__("Settings")}</a></div></div>`).join("")
+			<div class="anant-item-actions"><a class="btn btn-xs btn-default" href="/desk/anant-company-settings/${encodeURIComponent(c.name)}">${__("Settings")}</a></div></div>`).join("")
 			|| anant.ui.empty(__("Create a company first.")),
 			`<button class="btn btn-xs btn-primary" data-save>${__("Save")}</button>`));
 		$p.find("[data-save]").on("click", function () {
@@ -270,7 +270,7 @@ anant.ui.register("anant-setup", __("Anant Setup"), (page) => {
 
 	const data = ($p, s) => {
 		$p.html(anant.ui.section(__("Sample data"), s.demo_project
-			? `<p>${__("Sample project {0} is on this site.", [`<a href="/app/project/${encodeURIComponent(s.demo_project)}">${anant.esc(s.demo_project)}</a>`])}</p>
+			? `<p>${__("Sample project {0} is on this site.", [`<a href="/desk/project/${encodeURIComponent(s.demo_project)}">${anant.esc(s.demo_project)}</a>`])}</p>
 				<button class="btn btn-sm btn-danger" data-del>${__("Delete sample data")}</button>`
 			: `<p class="text-muted">${__("Create one sample project with a few tasks to try Anant. It can be deleted with one button.")}</p>
 				<button class="btn btn-sm btn-default" data-make>${__("Try with sample data")}</button>`));
@@ -285,15 +285,15 @@ anant.ui.register("anant-setup", __("Anant Setup"), (page) => {
 			<div class="anant-item-title"><a href="${href}">${title}</a></div><div class="anant-item-meta">${text}</div></div>
 			<div class="anant-item-actions"><a class="btn btn-xs btn-default" href="${href}">${__("Open")}</a></div></div>`;
 		$p.html(anant.ui.section(__("Set in standard screens"), [
-			link("/app/workflow?document_type=Task", __("Workflow"), __("Task workflows: their states, steps and who takes them, and what each state means to Anant.")),
-			link("/app/permission-manager/Anant%20Review%20Round", __("Role Permission Manager"),
+			link("/desk/workflow?document_type=Task", __("Workflow"), __("Task workflows: their states, steps and who takes them, and what each state means to Anant.")),
+			link("/desk/permission-manager/Anant%20Review%20Round", __("Role Permission Manager"),
 				__("Who may do what in Anant: decide and review (Anant Review Round), inspect and manage (the inspections), work and assign users (Task), nominate (Anant Handover), set up Anant (Anant Settings) and view reports (Anant Activity).")),
-			link("/app/role-profile", __("Role Profile"), __("Sets of roles to give people, such as the Anant role profiles.")),
-			link("/app/user", __("User"), __("People, their roles and, under User Permissions, the companies and projects they may see.")),
-			link("/app/quality-inspection-template?anant_inspection_type=%5B%22is%22%2C%22set%22%5D", __("Quality Inspection Template"),
+			link("/desk/role-profile", __("Role Profile"), __("Sets of roles to give people, such as the Anant role profiles.")),
+			link("/desk/user", __("User"), __("People, their roles and, under User Permissions, the companies and projects they may see.")),
+			link("/desk/quality-inspection-template?anant_inspection_type=%5B%22is%22%2C%22set%22%5D", __("Quality Inspection Template"),
 				__("Inspection templates: the points to check, what passes, and the rules that plan them on tasks. Mark a template Quality or Safety under Anant.")),
-			link("/app/service-level-agreement", __("Service Level Agreement"), __("How long reviews, approvals and inspections may wait, on which days and hours.")),
-			link("/app/notification", __("Notification"), __("Who is told when something runs late, and the task reminders.")),
+			link("/desk/service-level-agreement", __("Service Level Agreement"), __("How long reviews, approvals and inspections may wait, on which days and hours.")),
+			link("/desk/notification", __("Notification"), __("Who is told when something runs late, and the task reminders.")),
 		].join("") + `<div class="anant-item-actions" style="margin-top: var(--margin-sm)">
 			<button class="btn btn-xs btn-default" data-sample>${__("Load sample inspection templates")}</button></div>`));
 		$p.find("[data-sample]").on("click", function () {

@@ -149,7 +149,7 @@ anant.ui.ago = (d) => (d ? comment_when(d) : "");
 // A task title. A plain click opens the task drawer on the same screen; Ctrl/Cmd-click (or a
 // middle click) still opens the standard form in a new tab.
 anant.ui.task_link = (name, subject) =>
-	`<a href="/app/task/${encodeURIComponent(name)}" class="anant-task-link" data-anant-task="${anant.esc(name)}">${anant.esc(subject || name)}</a>`;
+	`<a href="/desk/task/${encodeURIComponent(name)}" class="anant-task-link" data-anant-task="${anant.esc(name)}">${anant.esc(subject || name)}</a>`;
 
 // How long something has waited, amber when it is getting close and red over its service level.
 anant.ui.age_pill = (r) => {
@@ -632,11 +632,11 @@ anant.ui.request_buttons = (frm, waiting_on_me) => {
 	if (waiting_on_me) {
 		frm.set_intro(__("This request is waiting for your answer."), "blue");
 		frm.add_custom_button(__("Answer"), () =>
-			frappe.router.push_state(`/app/anant-my-work?answer=${encodeURIComponent(frm.doctype)}&name=${name}`)
+			frappe.router.push_state(`/desk/anant-my-work?answer=${encodeURIComponent(frm.doctype)}&name=${name}`)
 		).addClass("btn-primary");
 	} else if (frm.doc.status === "Waiting for approval") {
 		frm.set_intro(__("This request is waiting for a manager's decision on the Approvals screen."), "orange");
-		frm.add_custom_button(__("Open in Approvals"), () => frappe.router.push_state(`/app/anant-approvals?open=${name}`));
+		frm.add_custom_button(__("Open in Approvals"), () => frappe.router.push_state(`/desk/anant-approvals?open=${name}`));
 	}
 };
 

@@ -36,7 +36,7 @@ anant.ui.register("anant-team-board", __("Team Board"), (page) => {
 					${anant.ui.section(__("Late work"), anant.ui.scroll(anant.ui.task_rows(d.overdue, row_opts({ empty: __("Nothing is late.") }))))}</div>
 					<div class="anant-col-side">
 						${anant.ui.section(__("Decisions waiting"), anant.ui.scroll(decisions(d.decisions, d.approvals)),
-							`<a class="btn btn-xs btn-default" href="/app/anant-approvals">${__("All approvals")}</a>`)}
+							`<a class="btn btn-xs btn-default" href="/desk/anant-approvals">${__("All approvals")}</a>`)}
 						${anant.ui.section(__("Workload"), anant.ui.scroll(workload(d.workload)))}
 					</div>
 				</div>`);
@@ -69,7 +69,7 @@ anant.ui.register("anant-team-board", __("Team Board"), (page) => {
 				<div class="anant-item-title">${anant.esc(kind_label(a))}</div>
 				<div class="anant-item-meta">${anant.esc(a.from_name || "")} · ${anant.esc(a.task_subject || "")}
 				${anant.ui.age_pill(a)} ${anant.ui.acting(a)}</div></div>
-				<div class="anant-item-actions"><a class="btn btn-xs btn-default" href="/app/anant-approvals">${__("Open")}</a></div></div>`)
+				<div class="anant-item-actions"><a class="btn btn-xs btn-default" href="/desk/anant-approvals">${__("Open")}</a></div></div>`)
 			);
 		return items.length ? items.join("") : anant.ui.empty(__("Nothing is waiting for a decision."));
 	};

@@ -85,7 +85,7 @@ anant.ui.register("anant-my-work", __("My Work"), (page) => {
 				<div class="anant-item-actions">${
 					r.kind === "help" || r.kind === "handover"
 						? `<button class="btn btn-xs btn-primary" data-answer="${anant.esc(r.kind)}" data-name="${anant.esc(r.name)}">${__("Answer")}</button>`
-						: `<a class="btn btn-xs btn-default" href="/app/task/${encodeURIComponent(r.task)}">${__("Open task")}</a>`
+						: `<a class="btn btn-xs btn-default" href="/desk/task/${encodeURIComponent(r.task)}">${__("Open task")}</a>`
 				}</div></div>`
 			)
 			.join("");

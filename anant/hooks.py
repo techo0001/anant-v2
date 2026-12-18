@@ -13,7 +13,7 @@ add_to_apps_screen = [
 		"name": "anant",
 		"logo": "/assets/anant/images/anant-logo.svg",
 		"title": "Anant",
-		"route": "/app/anant",
+		"route": "/desk/anant",
 		"has_permission": "anant.api.home.can_open_anant",
 	}
 ]

@@ -101,7 +101,7 @@ anant.ui.register("anant-approvals", __("Approvals"), (page) => {
 		if (r.actionable && kind.method) {
 			actions.push(`<button class="btn btn-xs btn-primary" data-decide="${anant.esc(r.name)}">${__("Review & decide")}</button>`);
 		} else {
-			actions.push(`<a class="btn btn-xs btn-default" href="/app/task/${encodeURIComponent(r.task)}">${__("Open task")}</a>`);
+			actions.push(`<a class="btn btn-xs btn-default" href="/desk/task/${encodeURIComponent(r.task)}">${__("Open task")}</a>`);
 		}
 		return `<div class="anant-approval">
 			<div class="anant-approval-type"><span class="indicator-pill ${kind.color} anant-type-pill">${anant.esc(kind.label)}</span></div>
