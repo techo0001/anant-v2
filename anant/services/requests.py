@@ -42,13 +42,13 @@ from anant.services.team import (
 def answer_link(doc) -> str:
 	"""Where a notification asking someone to answer a request takes them: My Work, with the
 	answer dialog for that request open (its record is read-only in Desk)."""
-	return f"/app/anant-my-work?answer={quote(doc.doctype)}&name={quote(doc.name)}"
+	return f"/desk/anant-my-work?answer={quote(doc.doctype)}&name={quote(doc.name)}"
 
 
 def approval_link(doc) -> str:
 	"""Where a notification asking a manager to decide takes them: Approvals, with that request
 	open."""
-	return f"/app/anant-approvals?open={quote(doc.name)}"
+	return f"/desk/anant-approvals?open={quote(doc.name)}"
 
 
 def request_extension(task_name: str, new_end_date: str, reason: str, evidence: str | None = None):

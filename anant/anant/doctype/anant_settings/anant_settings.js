@@ -21,7 +21,7 @@ const anant_company_settings = (frm) => {
 		const by_company = Object.fromEntries(rows.map((r) => [r.company, r]));
 		const body = companies.map((c) => {
 			const s = by_company[c.name];
-			const url = `/app/anant-company-settings/${encodeURIComponent(c.name)}`;
+			const url = `/desk/anant-company-settings/${encodeURIComponent(c.name)}`;
 			return s
 				? `<tr><td><a href="${url}">${esc(c.name)}</a></td><td>${yes(s.enabled)}</td><td>${yes(s.handover_needs_approval)}</td>
 					<td>${yes(s.hide_inspector_from_team)}</td><td>${yes(s.block_start_on_dependencies)}</td>
@@ -36,8 +36,8 @@ const anant_company_settings = (frm) => {
 				<th>${__("Blind audit")}</th><th>${__("Dependencies block start")}</th><th></th></tr></thead>
 				<tbody>${body}</tbody></table></div>
 				<p class="text-muted">${__("How long reviews, approvals and inspections may wait, and who is told when they run late, are set in {0} and {1}.", [
-					`<a href="/app/service-level-agreement?document_type=${encodeURIComponent("Anant Review Round")}">${__("Service Level Agreement")}</a>`,
-					`<a href="/app/notification">${__("Notification")}</a>`])}</p>`
+					`<a href="/desk/service-level-agreement?document_type=${encodeURIComponent("Anant Review Round")}">${__("Service Level Agreement")}</a>`,
+					`<a href="/desk/notification">${__("Notification")}</a>`])}</p>`
 			: `<p class="text-muted">${__("Create a company first.")}</p>`);
 		field.$wrapper.find("[data-new-company]").on("click", function () {
 			frappe.new_doc("Anant Company Settings", { company: $(this).data("new-company"), enabled: 1 });

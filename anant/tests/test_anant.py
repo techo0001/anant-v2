@@ -3160,7 +3160,7 @@ class TestRequestNotifications(AnantTestCase):
 		req = requests.ask_for_help(task.name, u("helper"), "Need a hand", 10)
 		frappe.set_user("Administrator")
 		link = _notes(u("helper"), req.name)[-1].link
-		self.assertTrue(link.startswith("/app/anant-my-work?answer=Anant%20Collaboration%20Request&name="))
+		self.assertTrue(link.startswith("/desk/anant-my-work?answer=Anant%20Collaboration%20Request&name="))
 
 	def test_leave_request_notification_opens_approvals(self):
 		task = self.make_task(helpers=["helper"])
@@ -3168,7 +3168,7 @@ class TestRequestNotifications(AnantTestCase):
 		ho = requests.start_handover(task.name, "Leave this task", "Leaving", None, _exit_list())
 		frappe.set_user("Administrator")
 		self.assertEqual(ho.status, "Waiting for approval")
-		self.assertEqual(_notes(u("pm"), ho.name)[-1].link, f"/app/anant-approvals?open={ho.name}")
+		self.assertEqual(_notes(u("pm"), ho.name)[-1].link, f"/desk/anant-approvals?open={ho.name}")
 
 	def test_task_owner_hears_about_a_managers_offer_and_the_answer(self):
 		from anant.services import activity

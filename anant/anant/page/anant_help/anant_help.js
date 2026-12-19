@@ -1,7 +1,7 @@
 // Help: a guide for people new to Anant. The parts for the person's own permissions come first and open;
 // the rest stay folded below, then the words Anant uses.
 anant.ui.register("anant-help", __("Help"), (page) => {
-	const link = (route, label) => `<a href="/app/${route}">${anant.esc(label)}</a>`;
+	const link = (route, label) => `<a href="/desk/${route}">${anant.esc(label)}</a>`;
 	const steps = (items) => `<ol class="anant-help-steps">${items.map((s) => `<li>${s}</li>`).join("")}</ol>`;
 
 	// Each guide: who it is for (permissions), a one-line purpose and its steps. Steps are written with

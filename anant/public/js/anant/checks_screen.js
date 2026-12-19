@@ -131,14 +131,14 @@ anant.checks.screen = (page, kind) => {
 		rows.length
 			? rows
 					.map((c) => `<div class="anant-item"><div class="anant-item-main">
-					<div class="anant-item-title"><a href="/app/${frappe.router.slug(doctype)}/${encodeURIComponent(c.name)}">${anant.esc(c.template)}</a>
+					<div class="anant-item-title"><a href="/desk/${frappe.router.slug(doctype)}/${encodeURIComponent(c.name)}">${anant.esc(c.template)}</a>
 					<span class="indicator-pill ${c.status === "Failed" ? "red" : c.status === "Waived" ? "gray" : "green"}">${__(c.status)}</span></div>
 					<div class="anant-item-meta">${anant.ui.task_link(c.task, c.task_subject)} · ${anant.ui.ago(c.checked_on)}</div></div>
 					<div class="anant-item-actions"><a class="btn btn-xs btn-default" target="_blank" rel="noopener"
 						href="${anant.ui.certificate_url({ doctype, name: c.name })}">${__("Print PDF")}</a>${
 						c.status === "Failed" && !c.on_own_task
 							? `${c.recheck_open ? `<span class="text-muted small">${__("Re-inspection open")}</span>` : `<button class="btn btn-xs btn-default" data-act="recheck" data-name="${anant.esc(c.name)}">${__("Re-inspect")}</button>`}
-							${c.quality_action ? `<a class="btn btn-xs btn-default" href="/app/quality-action/${encodeURIComponent(c.quality_action)}">${__("Corrective action")}</a>`
+							${c.quality_action ? `<a class="btn btn-xs btn-default" href="/desk/quality-action/${encodeURIComponent(c.quality_action)}">${__("Corrective action")}</a>`
 								: `<button class="btn btn-xs btn-default" data-act="action" data-name="${anant.esc(c.name)}">${__("Raise corrective action")}</button>`}
 							${safety && !c.stop_work && can_stop ? `<button class="btn btn-xs btn-danger" data-act="stop" data-name="${anant.esc(c.name)}">${__("Stop work")}</button>` : ""}`
 							: ""
@@ -159,7 +159,7 @@ anant.checks.screen = (page, kind) => {
 			b.push(`<button class="btn btn-xs btn-primary" data-act="recheck" data-name="${n}">${__("Re-inspect")}</button>`);
 		if (s.status === "Failed" && can_follow)
 			b.push(s.quality_action
-				? `<a class="btn btn-xs btn-default" href="/app/quality-action/${encodeURIComponent(s.quality_action)}">${__("Corrective action")}</a>`
+				? `<a class="btn btn-xs btn-default" href="/desk/quality-action/${encodeURIComponent(s.quality_action)}">${__("Corrective action")}</a>`
 				: `<button class="btn btn-xs btn-default" data-act="action" data-name="${n}">${__("Raise corrective action")}</button>`);
 		return b.join("");
 	};
@@ -179,7 +179,7 @@ anant.checks.screen = (page, kind) => {
 		rows.length
 			? rows
 					.map((a) => `<div class="anant-item"><div class="anant-item-main">
-					<div class="anant-item-title"><a href="/app/quality-action/${encodeURIComponent(a.name)}">${anant.esc(a.name)}</a></div>
+					<div class="anant-item-title"><a href="/desk/quality-action/${encodeURIComponent(a.name)}">${anant.esc(a.name)}</a></div>
 					<div class="anant-item-meta">${a.anant_task ? anant.ui.task_link(a.anant_task, a.anant_task) : ""} · ${anant.ui.date(a.date)}</div></div>
 					<div class="anant-item-actions"><button class="btn btn-xs btn-default" data-act="fixes" data-name="${anant.esc(a.name)}">${__("Mark fixes done")}</button></div></div>`)
 					.join("")

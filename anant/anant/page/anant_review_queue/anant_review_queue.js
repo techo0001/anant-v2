@@ -76,7 +76,7 @@ anant.ui.register("anant-review-queue", __("Review Queue"), (page) => {
 			${r.reviewer_notes ? `<div class="anant-quote">${anant.esc(r.reviewer_notes)}</div>` : ""}`}
 			${earlier}</div>
 			<div class="anant-item-actions">
-				<a class="btn btn-xs btn-default" href="/app/task/${encodeURIComponent(r.task)}">${__("Open task")}</a>${btns.join("")}</div></div>`;
+				<a class="btn btn-xs btn-default" href="/desk/task/${encodeURIComponent(r.task)}">${__("Open task")}</a>${btns.join("")}</div></div>`;
 	};
 
 	const other = (t) => `<div class="anant-item"><div class="anant-item-main">
