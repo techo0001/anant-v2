@@ -110,6 +110,8 @@ def _check_team_change(doc):
 	if (
 		me == "Administrator"
 		or doc.flags.get("anant_internal")
+		# a connected app (Techo Solar) names the owner of the tasks it makes (connected_apps.save_task)
+		or doc.flags.get("from_connected_app")
 		or _bulk_load()
 		or _template_exempt(doc)
 		or has_access(CAN_ASSIGN, company=doc.get("company"))
@@ -176,6 +178,9 @@ def _check_protected_fields(doc, before):
 	if (
 		frappe.session.user == "Administrator"
 		or doc.flags.get("anant_internal")
+		# a connected app writes its own record's project and dates (an approved drawing revision's
+		# extension of time, for example); it never writes Anant's own fields (connected_apps.KEEP_OUT)
+		or doc.flags.get("from_connected_app")
 		or frappe.flags.get("anant_extension_in_progress")
 		or _bulk_load()
 	):

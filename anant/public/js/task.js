@@ -66,6 +66,15 @@ anant.task_form.track = (frm, p) => {
 				[`<a href="/desk/anant-safety-inspection/${p.stopped_by}">${p.stopped_by}</a>`]
 		  )}</div>`
 		: "";
+	// Techo Solar alerts at the task's plant site (shown when task sync with Techo Solar is on)
+	const site_alerts = (p.site_alerts || [])
+		.map((a) => {
+			const links = a.names
+				.map((n) => `<a href="/desk/${frappe.router.slug(a.doctype)}/${encodeURIComponent(n)}">${anant.esc(n)}</a>`)
+				.join(", ");
+			return `<div class="anant-banner${a.colour === "red" ? " is-red" : ""}" role="alert">${anant.esc(a.label)}: ${links}</div>`;
+		})
+		.join("");
 	const remarks = p.feedback
 		? anant.ui.feedback(p.feedback)
 		: p.amendment_remarks
@@ -74,7 +83,7 @@ anant.task_form.track = (frm, p) => {
 	const no_owner = !p.has_owner && p.stage === "Not started"
 		? `<div class="anant-banner" role="status">${__("No Task Owner yet. Work cannot start until one is set in the Users tab.")}</div>`
 		: "";
-	const html = `<div class="anant-form-panel">${stopped}${no_owner}
+	const html = `<div class="anant-form-panel">${stopped}${site_alerts}${no_owner}
 		<div class="anant-form-bar"><div>${anant.ui.state_pill(p.display_state || p.stage, p.states)}
 		${anant.ui.level_badge(p.review_level)} ${anant.ui.rework_badge(p.rework_count)} ${anant.ui.blocked_badge(p.blocked_by)}</div>
 		<button class="btn btn-xs btn-default" data-anant-drawer>${__("Quick view")}</button></div>

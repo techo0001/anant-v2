@@ -74,6 +74,25 @@ Migrate never gives Anant permissions, and neither does anything else in Anant: 
 Role Permission Manager. Service levels, notifications and the request approval workflow are made once (on install,
 or by the patch that brought them in); after that they are yours to change.
 
+## Connected apps (Techo Solar)
+
+Techo Solar makes and moves tasks for its field records through `anant/services/connected_apps.py`
+(`sync_on`, `save_task`). It looks these up by name and never imports Anant; Anant never imports
+Techo Solar.
+
+- **Off until switched on:** Anant Settings > Connected apps > *Sync tasks with Techo Solar*. Migrate
+  adds the switch switched off. Techo Solar's own "Sync approvals with Anant tasks" must be on too.
+- **Task Owner:** a new task is owned by the user Techo Solar names, else whoever made the record,
+  else the user Techo Solar acts as.
+- **Workflow:** with a Task workflow active, Techo Solar never moves it. Its approval steps go to the
+  Activity log ("Connected app"). With no workflow, the stage moves only when Anant's checks allow it;
+  a refused move keeps the stage, saves the other values and says why in the Activity log.
+- **What it may write:** Task fields such as subject, project, dates and its own `techo_*` fields;
+  never Anant's fields, the status, the workflow state, the team, templates or dependencies.
+- **Site alerts:** with the switch on, the Task form shows a Stop Work Order in force, an approved or
+  active grid shutdown, and open condition (CBM) alerts at the task's plant site, read with the
+  person's own permissions.
+
 ## How it fits the standard Projects app
 
 - **Task stays the record of the work.** Anant reacts to Task through document events registered in
@@ -203,6 +222,7 @@ anant/
                       templates, requests, extension_flow, sla, activity
   services/stage_map.py   the read model (live workflow, task state, map row, stage); imports no other service
   services/kanban.py      the "Anant Stages" board
+  services/connected_apps.py  tasks written by Techo Solar (off until switched on in Anant Settings)
   legacy/             the one-time Anant v1 import (not loaded in normal use)
   api/                whitelisted endpoints for the screens (each checks access first)
   anant/doctype/      the 24 doctypes

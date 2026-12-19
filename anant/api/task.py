@@ -23,7 +23,7 @@ from anant.constants import (
 	RESULT_CHECK_STATUSES,
 	STAGE_CANCELLED,
 )
-from anant.services import checks, requests, reviews, templates, workflows
+from anant.services import checks, connected_apps, requests, reviews, templates, workflows
 from anant.services.access import (
 	access_list,
 	clear_action_flags,
@@ -198,6 +198,7 @@ def panel(task: str):
 		"feedback": levels.feedback(doc) if doc.anant_stage in ("In review", "Changes needed") else None,
 		"checks": check_rows,
 		"stopped_by": checks.stopping_check(doc.name),
+		"site_alerts": connected_apps.site_alerts(doc),
 		"open_requests": open_requests,
 		"access": access_list(),
 		"features": {k: bool(settings.get(k)) for k in FEATURES},
