@@ -31,7 +31,7 @@ const anant_settings_workflows = (frm) => {
 			frm.dashboard.clear_headline();
 			if (s.needs_review.length) {
 				frm.dashboard.set_headline_alert(__("The workflow {0} has states with no meaning in Anant. Set them in the Workflow builder.", [
-					s.needs_review.map((w) => `<a href="/app/workflow/${encodeURIComponent(w)}"><strong>${anant.esc(w)}</strong></a>`).join(", ")]), "orange");
+					s.needs_review.map((w) => `<a href="/desk/workflow/${encodeURIComponent(w)}"><strong>${anant.esc(w)}</strong></a>`).join(", ")]), "orange");
 			}
 			$p.off();
 			render_workflows(frm, $p, s, render);
@@ -84,7 +84,7 @@ const render_workflows = (frm, $p, s, render) => {
 		const n = anant.esc(w.name);
 		const items = [
 			...extra,
-			`<li><a class="dropdown-item" href="/app/workflow/${encodeURIComponent(w.name)}">${__("Edit in Workflow builder")}</a></li>`,
+			`<li><a class="dropdown-item" href="/desk/workflow/${encodeURIComponent(w.name)}">${__("Edit in Workflow builder")}</a></li>`,
 			...(w.broken.length ? [`<li><a class="dropdown-item" href="#" data-copy="${n}">${__("Make a working copy")}</a></li>`] : []),
 		];
 		return `<div class="dropdown anant-more"><button class="btn btn-xs btn-default" data-toggle="dropdown" data-bs-toggle="dropdown"
@@ -103,7 +103,7 @@ const render_workflows = (frm, $p, s, render) => {
 				<div class="anant-item-meta">${source(in_use)} · ${summary(in_use)}</div></div>
 				<div class="anant-item-actions">
 					${in_use.broken.length ? `<button class="btn btn-xs btn-primary" data-copy="${anant.esc(in_use.name)}">${__("Make a working copy")}</button>` : ""}
-					<a class="btn btn-xs ${in_use.broken.length ? "btn-default" : "btn-primary"}" href="/app/workflow/${encodeURIComponent(in_use.name)}">${__("Edit in Workflow builder")}</a></div></div>
+					<a class="btn btn-xs ${in_use.broken.length ? "btn-default" : "btn-primary"}" href="/desk/workflow/${encodeURIComponent(in_use.name)}">${__("Edit in Workflow builder")}</a></div></div>
 			${broken_note(in_use)}
 			<p class="text-muted small">${__("What each state means to Anant, the name of each review level, who is told and which steps ask for a reason are set on the workflow itself in the Workflow builder (Meaning in Anant, Review level name, Tell managers, Reason needed). Anant reads them from there.")}</p>
 			<details class="anant-wf-states"><summary>${__("Show states ({0})", [(in_use.states || []).length])}</summary>${states_table(in_use)}</details>
@@ -133,7 +133,7 @@ const render_workflows = (frm, $p, s, render) => {
 				<td><a href="#" data-toggle-states="${anant.esc(w.name)}" class="anant-wf-name">${anant.esc(w.name)}</a>
 					<div class="anant-item-meta">${summary(w)}</div></td>
 				<td class="text-right"><div class="anant-row-actions">
-					<a class="btn btn-xs btn-default" href="/app/workflow/${encodeURIComponent(w.name)}">${__("Open to duplicate")}</a>
+					<a class="btn btn-xs btn-default" href="/desk/workflow/${encodeURIComponent(w.name)}">${__("Open to duplicate")}</a>
 					${more_menu(w, [`<li><a class="dropdown-item" href="#" data-enable="${anant.esc(w.name)}">${__("Enable as it is")}</a></li>`])}</div></td>
 			</tr>
 			<tr class="anant-wf-states-row" data-states-for="${anant.esc(w.name)}" hidden><td colspan="2">${states_table(w)}</td></tr>`).join("")}</tbody></table></div>
@@ -142,7 +142,7 @@ const render_workflows = (frm, $p, s, render) => {
 
 	$p.html(
 		anant.ui.section(__("Workflow in use"), current,
-			`<a class="btn btn-xs btn-default" href="/app/workflow/new?document_type=Task">${__("Create new workflow")}</a>`) +
+			`<a class="btn btn-xs btn-default" href="/desk/workflow/new?document_type=Task">${__("Create new workflow")}</a>`) +
 		anant.ui.section(__("Other task workflows"), others_html + templates_html)
 	);
 	// links in the menus that stand for an action must not change the page address
@@ -229,7 +229,7 @@ const anant_company_settings = (frm) => {
 		const by_company = Object.fromEntries(rows.map((r) => [r.company, r]));
 		const body = companies.map((c) => {
 			const s = by_company[c.name];
-			const url = `/app/anant-company-settings/${encodeURIComponent(c.name)}`;
+			const url = `/desk/anant-company-settings/${encodeURIComponent(c.name)}`;
 			const toggle = `<input type="checkbox" data-uses="${esc(c.name)}" ${s && Number(s.enabled) ? "checked" : ""}
 				aria-label="${esc(__("{0} uses Anant", [c.name]))}">`;
 			return s
