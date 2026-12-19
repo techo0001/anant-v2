@@ -3849,3 +3849,133 @@ class TestV1Sidebar(AnantTestCase):
 				frappe.db.delete("Sidebar Item", {"parent": name, "parenttype": "Sidebar"})
 				frappe.db.delete("Sidebar", {"name": name})
 				frappe.db.delete("Module Def", {"name": name})
+
+
+# ================================================================ connected apps (Techo Solar)
+
+
+@contextmanager
+def techo_solar_sync(on=1):
+	"""Techo Solar "installed" and task sync with it switched on in Anant Settings, for the block."""
+	from unittest.mock import patch
+
+	from anant.services import connected_apps
+
+	frappe.db.set_single_value("Anant Settings", "sync_techo_solar", on)
+	frappe.clear_cache(doctype="Anant Settings")
+	try:
+		with patch.object(connected_apps, "_installed", lambda app: True):
+			yield connected_apps
+	finally:
+		frappe.db.set_single_value("Anant Settings", "sync_techo_solar", 0)
+		frappe.clear_cache(doctype="Anant Settings")
+
+
+def _connected_logs(task_name):
+	return frappe.get_all(
+		"Anant Activity", filters={"task": task_name, "activity_type": "Connected app"}, pluck="summary"
+	)
+
+
+class TestConnectedApps(AnantTestCase):
+	"""Techo Solar writes tasks through connected_apps.save_task (a Task workflow is active here)."""
+
+	def test_off_until_switched_on(self):
+		from anant.services import connected_apps
+
+		# migrate adds the switch switched off, and an app that is not installed never syncs
+		self.assertFalse(frappe.db.get_single_value("Anant Settings", "sync_techo_solar"))
+		self.assertFalse(connected_apps.sync_on("techo_solar"))
+		self.assertIsNone(connected_apps.save_task("techo_solar", {"subject": "Not made"}, owner=u("owner")))
+		with techo_solar_sync(on=0) as ca:
+			self.assertFalse(ca.sync_on("techo_solar"))
+			self.assertIsNone(ca.save_task("techo_solar", {"subject": "Not made"}, owner=u("owner")))
+		with techo_solar_sync() as ca:
+			self.assertTrue(ca.sync_on("techo_solar"))
+			self.assertFalse(ca.sync_on("some_other_app"))
+
+	def test_new_task_gets_owner_from_app(self):
+		with techo_solar_sync() as ca:
+			# the app acts as a user who cannot assign task users: the owner it names is kept
+			frappe.set_user(u("viewer"))
+			name = ca.save_task(
+				"techo_solar",
+				{"subject": "Snag SNG-0001 at Block A", "anant_stage": "Done", "status": "Completed"},
+				owner=u("owner"),
+			)
+			frappe.set_user("Administrator")
+		task = frappe.get_doc("Task", name)
+		self.assertEqual(task.subject, "Snag SNG-0001 at Block A")
+		self.assertEqual([(r.user, r.member_role) for r in task.anant_team], [(u("owner"), "Owner")])
+		# Anant's own fields and the status are never written by the app
+		self.assertEqual(task.anant_stage, "Not started")
+		self.assertEqual(task.workflow_state, "To Do")
+
+	def test_owner_falls_back_to_record_creator(self):
+		ref = frappe._dict(doctype="ToDo", name="x", owner=u("helper"))
+		with techo_solar_sync() as ca:
+			name = ca.save_task("techo_solar", {"subject": "From a record"}, owner="nobody@example.com", reference=ref)
+		self.assertEqual(frappe.get_doc("Task", name).anant_team[0].user, u("helper"))
+
+	def test_workflow_is_not_moved(self):
+		task = self.make_task()
+		with techo_solar_sync() as ca:
+			frappe.set_user(u("viewer"))
+			name = ca.save_task(
+				"techo_solar",
+				{"description": "Updated by the field app", "exp_end_date": add_days(today(), 12)},
+				task=task.name,
+				stage="Done",
+				note="Final Approved (Locked)",
+			)
+			frappe.set_user("Administrator")
+		task.reload()
+		self.assertEqual(name, task.name)
+		self.assertEqual(task.workflow_state, "To Do")
+		self.assertEqual(task.anant_stage, "Not started")
+		# values are saved, including the due date (protected while deadline extensions are on)
+		self.assertEqual(task.description, "Updated by the field app")
+		self.assertEqual(getdate(task.exp_end_date), getdate(add_days(today(), 12)))
+		logs = _connected_logs(task.name)
+		self.assertEqual(len(logs), 1)
+		self.assertIn("Final Approved (Locked)", logs[0])
+		self.assertIn("workflow was not moved", logs[0])
+
+	def test_unknown_stage(self):
+		with techo_solar_sync() as ca:
+			self.assertRaises(frappe.ValidationError, ca.save_task, "techo_solar", {"subject": "x"}, stage="Approved")
+
+	def test_site_alerts_need_a_site(self):
+		from anant.services import connected_apps
+
+		task = self.make_task()
+		with techo_solar_sync():
+			self.assertEqual(connected_apps.site_alerts(task), [])
+		task.techo_site = "Some site"  # the field only exists with Techo Solar installed
+		self.assertEqual(connected_apps.site_alerts(task), [])  # sync off: nothing shown
+
+
+class TestConnectedAppsNoWorkflow(TestNoWorkflow):
+	"""With no Task workflow the stage the app reports moves the task, through Anant's checks."""
+
+	def test_new_task_starts_at_stage(self):
+		with techo_solar_sync() as ca:
+			name = ca.save_task("techo_solar", {"subject": "Started in the field"}, stage="In progress", owner=u("owner"))
+		task = frappe.get_doc("Task", name)
+		self.assertEqual((task.status, task.anant_stage), ("Working", "In progress"))
+
+	def test_stage_moves_and_checks_still_apply(self):
+		task = self.make_task()
+		with techo_solar_sync() as ca:
+			ca.save_task("techo_solar", {}, task=task.name, stage="In progress")
+			self.assertEqual(frappe.db.get_value("Task", task.name, "status"), "Working")
+			ca.save_task("techo_solar", {}, task=task.name, stage="In review")
+			self.assertEqual(frappe.db.get_value("Task", task.name, "anant_stage"), "In review")
+			# sending work back needs amendment remarks: the move is refused, the other values are saved
+			ca.save_task("techo_solar", {"description": "Kept"}, task=task.name, stage="Changes needed")
+		task.reload()
+		self.assertEqual(task.anant_stage, "In review")
+		self.assertEqual(task.status, "Pending Review")
+		self.assertEqual(task.description, "Kept")
+		logs = _connected_logs(task.name)
+		self.assertTrue(any("It stays at" in s for s in logs), logs)
