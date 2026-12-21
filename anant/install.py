@@ -148,6 +148,15 @@ AMENDMENT_REMARKS_FIELD = {
 }
 AMENDMENT_LABEL = "Amendment Remarks"
 
+# The Task form's connections (Timesheet, Expense Claim, links other apps add) in a tab of their own,
+# the last tab on the form, in place of the top of the Details tab.
+CONNECTIONS_TAB_FIELD = {
+	"fieldname": "anant_connections_tab",
+	"label": "Connections",
+	"fieldtype": "Tab Break",
+	"show_dashboard": 1,
+}
+
 QUALITY_ACTION_FIELDS = [
 	{
 		"fieldname": "anant_section",
@@ -510,6 +519,7 @@ def _bring_in_tasks():
 def setup():
 	create_custom_fields(CUSTOM_FIELDS, ignore_validate=True)
 	setup_amendment_remarks()
+	setup_connections_tab()
 	ensure_roles()
 	ensure_role_profiles()
 	setup_settings()
@@ -581,6 +591,20 @@ def setup_amendment_remarks():
 				)
 	else:
 		create_custom_fields({"Task": [AMENDMENT_REMARKS_FIELD]}, ignore_validate=True)
+	frappe.clear_cache(doctype="Task")
+
+
+def setup_connections_tab():
+	"""Add the Connections tab once, after whatever field is last on Task when it is made, so it
+	follows other apps' tabs too. Never moved again: a place picked in Customize Form stays, and a site
+	that already shows its connections in another tab is left alone."""
+	if frappe.db.exists("Custom Field", {"dt": "Task", "fieldname": CONNECTIONS_TAB_FIELD["fieldname"]}):
+		return
+	meta = frappe.get_meta("Task", cached=False)
+	if any(f.fieldtype == "Tab Break" and f.get("show_dashboard") for f in meta.fields):
+		return
+	last = meta.fields[-1].fieldname if meta.fields else None
+	create_custom_fields({"Task": [{**CONNECTIONS_TAB_FIELD, "insert_after": last}]}, ignore_validate=True)
 	frappe.clear_cache(doctype="Task")
 
 
@@ -1045,6 +1069,9 @@ def remove_permission_types():
 def before_uninstall():
 	"""Remove what Anant added to standard doctypes. Anant's own records go with its doctypes."""
 	_drop_anant_remarks_field()
+	name = frappe.db.get_value("Custom Field", {"dt": "Task", "fieldname": CONNECTIONS_TAB_FIELD["fieldname"]})
+	if name:
+		frappe.delete_doc("Custom Field", name, ignore_permissions=True, force=True)
 	frappe.db.delete(
 		"Property Setter",
 		{"doc_type": "Task", "property": "label", "value": AMENDMENT_LABEL},

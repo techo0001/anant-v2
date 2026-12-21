@@ -211,6 +211,25 @@ class TestInstall(AnantTestCase):
 		self.assertIn("Anant Project Manager", roles_with(CAN_DECIDE))
 		self.assertTrue(frappe.db.exists("Permission Type", "anant_review_round_decide"))
 
+	def test_connections_have_their_own_tab(self):
+		from anant import install
+
+		meta = frappe.get_meta("Task", cached=False)
+		tab = meta.get_field("anant_connections_tab")
+		self.assertTrue(tab)
+		self.assertEqual(tab.fieldtype, "Tab Break")
+		self.assertEqual(tab.label, "Connections")
+		self.assertTrue(tab.show_dashboard)
+		# it is the last tab on the form, and the only one showing the connections
+		tabs = [f for f in meta.fields if f.fieldtype == "Tab Break"]
+		self.assertEqual(tabs[-1].fieldname, "anant_connections_tab")
+		self.assertEqual([f.fieldname for f in tabs if f.show_dashboard], ["anant_connections_tab"])
+		# migrate leaves it where it is
+		before = frappe.db.get_value("Custom Field", {"dt": "Task", "fieldname": "anant_connections_tab"}, "insert_after")
+		install.setup_connections_tab()
+		after = frappe.db.get_value("Custom Field", {"dt": "Task", "fieldname": "anant_connections_tab"}, "insert_after")
+		self.assertEqual(before, after)
+
 	def test_no_site_name_in_code(self):
 		"""v1 hard-coded a site name in 88 files. v2 must not check the site name anywhere."""
 		import os

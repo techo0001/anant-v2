@@ -217,26 +217,24 @@ const ANANT_STANDARD_SCREENS = [
 	{
 		group: __("Work"),
 		items: [
-			["/desk/workflow?document_type=Task", __("Workflow"), __("Task workflows: their states, steps and who takes them, and what each state means to Anant.")],
-			["/desk/task/view/kanban/Anant%20Stages", __("Stage board"), __("The standard Kanban board on Task, one column per stage.")],
+			["/desk/workflow?document_type=Task", __("Workflow")],
+			["/desk/task/view/kanban/Anant%20Stages", __("Stage board")],
 		],
 	},
 	{
 		group: __("People and permissions"),
 		items: [
-			["/desk/permission-manager/Anant%20Review%20Round", __("Role Permission Manager"),
-				__("Who may do what in Anant: decide and review (Anant Review Round), inspect and manage (the inspections), work and assign users (Task), nominate (Anant Handover), set up Anant (Anant Settings) and view reports (Anant Activity).")],
-			["/desk/role-profile", __("Role Profile"), __("Sets of roles to give people, such as the Anant role profiles.")],
-			["/desk/user", __("User"), __("People, their roles and, under User Permissions, the companies and projects they may see.")],
+			["/desk/permission-manager/Anant%20Review%20Round", __("Role Permission Manager")],
+			["/desk/role-profile", __("Role Profile")],
+			["/desk/user", __("User")],
 		],
 	},
 	{
 		group: __("Inspections and waiting times"),
 		items: [
-			["/desk/quality-inspection-template?anant_inspection_type=%5B%22is%22%2C%22set%22%5D", __("Quality Inspection Template"),
-				__("Inspection templates: the points to check, what passes, and the rules that plan them on tasks. Mark a template Quality or Safety under Anant.")],
-			["/desk/service-level-agreement", __("Service Level Agreement"), __("How long reviews, approvals and inspections may wait, on which days and hours.")],
-			["/desk/notification", __("Notification"), __("Who is told when something runs late, and the task reminders.")],
+			["/desk/quality-inspection-template?anant_inspection_type=%5B%22is%22%2C%22set%22%5D", __("Quality Inspection Template")],
+			["/desk/service-level-agreement", __("Service Level Agreement")],
+			["/desk/notification", __("Notification")],
 		],
 	},
 ];
@@ -244,9 +242,7 @@ const ANANT_STANDARD_SCREENS = [
 const anant_standard_screens = (frm) => {
 	const field = frm.get_field("standard_screens_html");
 	if (!field) return;
-	field.$wrapper.html(`<p class="text-muted">${__("Anant keeps no copy of these. Change them in their own screens and Anant follows at once.")}</p>
-		<div class="row">${ANANT_STANDARD_SCREENS.map((g) => `<div class="col-md-4"><div class="form-section-heading uppercase">${anant_esc(g.group)}</div>
-			${g.items.map(([href, title, text]) => `<div class="anant-item"><div class="anant-item-main">
-				<div class="anant-item-title"><a href="${href}">${anant_esc(title)}</a></div>
-				<div class="anant-item-meta">${anant_esc(text)}</div></div></div>`).join("")}</div>`).join("")}</div>`);
+	field.$wrapper.html(`<div class="row">${ANANT_STANDARD_SCREENS.map((g) => `<div class="col-md-4"><div class="form-section-heading uppercase">${anant_esc(g.group)}</div>
+			${g.items.map(([href, title]) => `<div class="anant-item"><div class="anant-item-main">
+				<div class="anant-item-title"><a href="${href}">${anant_esc(title)}</a></div></div></div>`).join("")}</div>`).join("")}</div>`);
 };
