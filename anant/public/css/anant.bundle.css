@@ -366,7 +366,7 @@
 .anant-number-card.tone-near { background: var(--yellow-50, #fffbea); border-color: var(--yellow-200, #f6e3a1); }
 .anant-number-card.tone-near .anant-number, .anant-number-card.tone-near .anant-number-label { color: var(--yellow-800, #7a5d00); }
 .anant-rq-bar { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; justify-content: space-between; border-bottom: 1px solid var(--border-color); }
-.anant-rq-tabs { display: flex; gap: 20px; max-width: 100%; overflow-x: auto; }
+.anant-rq-tabs { display: flex; flex-wrap: wrap; column-gap: 20px; }
 .anant-rq-tab {
 	border: 0; background: none; padding: 8px 0; margin-bottom: -1px; border-bottom: 2px solid transparent; white-space: nowrap; flex: none;
 	color: var(--text-muted); font-weight: 500; font-size: var(--text-base); cursor: pointer;
