@@ -181,7 +181,7 @@ def site_alerts(task) -> list[dict]:
 		if not frappe.get_meta(doctype).has_field("site"):
 			continue
 		names = frappe.get_list(
-			doctype, filters={"site": site, **filters}, pluck="name", order_by="modified desc", limit_page_length=5
+			doctype, filters={"site": site, **filters}, pluck="name", order_by="modified desc", limit=5
 		)
 		if names:
 			out.append({"doctype": doctype, "names": names, "colour": colour, "label": _alert_label(doctype)})

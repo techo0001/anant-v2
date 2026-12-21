@@ -76,7 +76,7 @@ def run() -> dict:
 			filters={"is_template": 0, "name": [">", last]},
 			fields=fields,
 			order_by="name asc",
-			limit_page_length=BATCH,
+			limit=BATCH,
 		)
 		if not tasks:
 			break

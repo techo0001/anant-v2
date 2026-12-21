@@ -3,11 +3,11 @@ name = "anant"
 authors = [
     { name = "Techo ERP", email = "info@techo.net.in" }
 ]
-description = "Task teams, reviews, quality and safety checks, deadline extensions, hand overs and help requests on top of ERPNext Projects"
+description = "Task teams, reviews, quality and safety inspections, deadline extensions, hand overs and help requests on top of Projects"
 requires-python = ">=3.14,<3.15"
 readme = "README.md"
 dynamic = ["version"]
-# Anant needs nothing beyond Frappe and ERPNext. Add Python packages here; bench installs them.
+# Anant needs nothing beyond Frappe and its Projects app. Add Python packages here; bench installs them.
 dependencies = []
 
 [build-system]

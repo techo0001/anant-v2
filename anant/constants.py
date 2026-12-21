@@ -167,7 +167,6 @@ RESULT_CHECK_STATUSES = ("Passed", "Failed", "Re-inspected", "Waived")  # has a 
 
 # Home screen for each permission, highest first.
 HOME_BY_ACCESS = (
-	(CAN_SETUP, "anant-setup"),
 	(CAN_DECIDE, "anant-team-board"),
 	(CAN_REVIEW, "anant-review-queue"),
 	(CAN_MANAGE_QUALITY, "anant-quality-inspections"),
@@ -176,4 +175,5 @@ HOME_BY_ACCESS = (
 	(CAN_SAFETY, "anant-safety-inspections"),
 	(CAN_WORK, "anant-my-work"),
 	(CAN_REPORTS, "anant-reports"),
+	(CAN_SETUP, "anant-settings"),  # only someone who does nothing but set Anant up starts there
 )
