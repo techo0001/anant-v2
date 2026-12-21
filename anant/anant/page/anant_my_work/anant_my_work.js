@@ -1,8 +1,9 @@
 // My Work: home for team members.
 anant.ui.register("anant-my-work", __("My Work"), (page) => {
 	anant.ui.out_of_office_button(page, () => render());
+	let open_limit = null;
 	const render = () =>
-		anant.ui.load(page, "home.my_work", {}, (d) => {
+		anant.ui.load(page, "home.my_work", open_limit ? { open_limit } : {}, (d) => {
 			const hour = new Date().getHours();
 			const greet = hour < 12 ? __("Good morning") : hour < 17 ? __("Good afternoon") : __("Good evening");
 			page.$body.html(`
@@ -24,6 +25,7 @@ anant.ui.register("anant-my-work", __("My Work"), (page) => {
 						${__("Coming later. This space is kept for points once the scoring design is ready.")}</div>
 					</div>
 				</div>`);
+			anant.ui.more_note(page.$body.find(".anant-col-main"), d, (n) => { open_limit = n; render(); });
 			const tabs = anant.ui.stage_tabs(page.$body.find(".anant-stage-tabs"), d.by_state || d.by_stage, (rows) =>
 				anant.ui.task_rows(rows, { share: true, actions: true, states: d.by_state ? d.states : null }),
 				{ states: d.by_state ? d.states : null, all_active: true }

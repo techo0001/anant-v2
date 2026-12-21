@@ -7,6 +7,11 @@ The future points module reads this log, so the core modules never need to know 
 import frappe
 from frappe.utils import now_datetime
 
+# Anant's own Notification Type (Frappe 16): its notifications show in the bell and, when Email
+# notifications is on in Anant Settings, also go by email to everyone who has it ticked under
+# Email notifications in their own Notification Settings. "Alert" is the bell only.
+NOTIFICATION_TYPE = "Anant"
+
 
 def log(
 	task,
@@ -113,7 +118,7 @@ def notify(
 	enqueue_create_notification(
 		users,
 		{
-			"type": "Alert",
+			"type": notification_type(),
 			"document_type": doctype,
 			"document_name": name,
 			"subject": subject,
@@ -122,3 +127,17 @@ def notify(
 			**({"link": link} if link else {}),
 		},
 	)
+
+
+def notification_type() -> str:
+	"""Anant's Notification Type when email notifications are on (and this Frappe has Notification
+	Types), else "Alert", which Frappe shows in the bell and never emails."""
+	from anant.services.settings import feature_on
+
+	if (
+		feature_on("email_notifications")
+		and frappe.db.exists("DocType", "Notification Type")
+		and frappe.db.exists("Notification Type", NOTIFICATION_TYPE)
+	):
+		return NOTIFICATION_TYPE
+	return "Alert"

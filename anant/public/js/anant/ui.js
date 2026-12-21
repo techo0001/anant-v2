@@ -51,7 +51,7 @@ anant.SCREENS = [
 	{ route: "anant-review-queue", label: __("Review Queue"), icon: "clipboard-check", access: ["REVIEW", "DECIDE", "LEVEL_REVIEW"] },
 	{ route: "anant-quality-inspections", label: __("Quality inspections"), icon: "badge-check", access: ["QUALITY", "MANAGE_QUALITY", "DECIDE"] },
 	{ route: "anant-safety-inspections", label: __("Safety inspections"), icon: "shield-check", access: ["SAFETY", "MANAGE_SAFETY", "DECIDE"] },
-	{ route: "anant-reports", label: __("Reports"), icon: "chart-column", access: ["REPORTS", "DECIDE", "MANAGE_QUALITY", "MANAGE_SAFETY"] },
+	{ route: "query-report/Anant Task Delivery", label: __("Reports"), icon: "chart-column", access: ["REPORTS"] },
 	{ route: "anant-settings", label: __("Settings"), icon: "sliders-horizontal", access: ["SETUP"] },
 	{ route: "anant-help", label: __("Help"), icon: "circle-question-mark", access: Object.keys(anant.ACCESS) },
 ];
@@ -600,6 +600,16 @@ anant.ui.stage_tabs = ($el, by_stage, render_list, opts = {}) => {
 };
 
 // Shared screen loader: shows a skeleton, then the body or an error.
+// A list shows open tasks a page at a time. When there are more, say so and offer "Show more";
+// on_more gets the next page size. Counts on the cards cover the tasks shown.
+anant.ui.more_note = ($el, d, on_more) => {
+	if (!d.more) return;
+	const $note = $(`<div class="anant-banner" role="status">${__("Showing the newest {0} open tasks. Pick a project or person to narrow the list, or show more.", [d.open_limit])}
+		<button class="btn btn-xs btn-default" data-show-more>${__("Show more")}</button></div>`);
+	$note.find("[data-show-more]").on("click", () => on_more(d.open_limit + 500));
+	$el.prepend($note);
+};
+
 anant.ui.load = (page, method, args, render) => {
 	page.$body.html(anant.ui.loading(4));
 	return anant

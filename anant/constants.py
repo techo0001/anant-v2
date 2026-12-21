@@ -174,6 +174,6 @@ HOME_BY_ACCESS = (
 	(CAN_QUALITY, "anant-quality-inspections"),
 	(CAN_SAFETY, "anant-safety-inspections"),
 	(CAN_WORK, "anant-my-work"),
-	(CAN_REPORTS, "anant-reports"),
+	(CAN_REPORTS, "query-report/Anant Task Delivery"),
 	(CAN_SETUP, "anant-settings"),  # only someone who does nothing but set Anant up starts there
 )

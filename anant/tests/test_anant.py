@@ -1150,6 +1150,19 @@ class TestCompanyIsolation(AnantTestCase):
 		self.assertIn(a, approval_tasks)
 		self.assertNotIn(b, approval_tasks)
 
+		# Desk lists and the REST API: Decide "sees all" Anant records, but the standard Company
+		# user permission still narrows them, because every Anant record carries its company
+		for doctype in ("Anant Review Round", "Anant Deadline Extension"):
+			listed = set(frappe.get_list(doctype, filters={"task": ["in", [a, b]]}, pluck="task"))
+			self.assertIn(a, listed, doctype)
+			self.assertNotIn(b, listed, doctype)
+		# and so do the reports
+		from anant.anant.report.anant_task_delivery.anant_task_delivery import execute
+
+		reported = {row["task"] for row in execute({})[1]}
+		self.assertIn(a, reported)
+		self.assertNotIn(b, reported)
+
 		self.assertRaises(frappe.PermissionError, home.team_board, tasks["b"].project)
 		frappe.set_user(u("pm2"))
 		self.assertRaises(frappe.PermissionError, reviews.decide, reviews.open_round(b), "Approved", "")
@@ -3854,13 +3867,14 @@ def techo_solar_sync(on=1):
 
 	from anant.services import connected_apps
 
+	before = frappe.db.get_single_value("Anant Settings", "sync_techo_solar")
 	frappe.db.set_single_value("Anant Settings", "sync_techo_solar", on)
 	frappe.clear_cache(doctype="Anant Settings")
 	try:
 		with patch.object(connected_apps, "_installed", lambda app: True):
 			yield connected_apps
 	finally:
-		frappe.db.set_single_value("Anant Settings", "sync_techo_solar", 0)
+		frappe.db.set_single_value("Anant Settings", "sync_techo_solar", before or 0)
 		frappe.clear_cache(doctype="Anant Settings")
 
 
@@ -3873,11 +3887,14 @@ def _connected_logs(task_name):
 class TestConnectedApps(AnantTestCase):
 	"""Techo Solar writes tasks through connected_apps.save_task (a Task workflow is active here)."""
 
-	def test_off_until_switched_on(self):
+	def test_on_by_default_and_never_for_a_missing_app(self):
 		from anant.services import connected_apps
 
-		# migrate adds the switch switched off, and an app that is not installed never syncs
-		self.assertFalse(frappe.db.get_single_value("Anant Settings", "sync_techo_solar"))
+		# a new site gets the switch on (company rule: connected apps sync once installed)
+		self.assertEqual(frappe.get_meta("Anant Settings").get_field("sync_techo_solar").default, "1")
+		# an app that is not installed never syncs, whatever the switch says
+		frappe.db.set_single_value("Anant Settings", "sync_techo_solar", 1)
+		frappe.clear_cache(doctype="Anant Settings")
 		self.assertFalse(connected_apps.sync_on("techo_solar"))
 		self.assertIsNone(connected_apps.save_task("techo_solar", {"subject": "Not made"}, owner=u("owner")))
 		with techo_solar_sync(on=0) as ca:
@@ -4008,3 +4025,131 @@ class TestSettingsReplaceSetup(AnantTestCase):
 
 		self.assertEqual(HOME_BY_ACCESS[-1], (CAN_SETUP, "anant-settings"))
 		self.assertNotIn("anant-setup", {page for _key, page in HOME_BY_ACCESS})
+
+
+class TestRefinements(AnantTestCase):
+	"""Email notifications, Script Reports, indexes, paging and rate limits."""
+
+	def tearDown(self):
+		super().tearDown()
+		frappe.db.set_single_value("Anant Settings", "email_notifications", 1)
+		frappe.clear_cache(doctype="Anant Settings")
+
+	def _last_type(self, user, task):
+		return frappe.db.get_value(
+			"Notification Log", {"for_user": user, "document_name": task}, "type", order_by="creation desc"
+		)
+
+	def test_notifications_email_through_anants_notification_type(self):
+		from anant.services import activity
+
+		if not frappe.db.exists("DocType", "Notification Type"):
+			self.skipTest("this Frappe has no Notification Types")
+		self.assertTrue(frappe.db.exists("Notification Type", activity.NOTIFICATION_TYPE))
+		task = self.make_task()
+		activity.forget_notified()
+		activity.notify(u("owner"), "Emailed", doctype="Task", name=task.name)
+		self.assertEqual(self._last_type(u("owner"), task.name), "Anant")
+		# switched off: the bell only
+		frappe.db.set_single_value("Anant Settings", "email_notifications", 0)
+		frappe.clear_cache(doctype="Anant Settings")
+		self.assertEqual(activity.notification_type(), "Alert")
+		activity.forget_notified()
+		activity.notify(u("owner"), "Bell only", doctype="Task", name=task.name)
+		self.assertEqual(self._last_type(u("owner"), task.name), "Alert")
+
+	def test_everyone_gets_anant_ticked_once(self):
+		from anant.install import email_anant_notifications
+		from anant.services.activity import NOTIFICATION_TYPE
+
+		if not frappe.get_meta("Notification Settings").has_field("email_notification_types"):
+			self.skipTest("this Frappe has no per-type email settings")
+		user = u("owner")
+		if not frappe.db.exists("Notification Settings", user):
+			frappe.get_doc({"doctype": "Notification Settings", "name": user}).insert(ignore_permissions=True)
+		settings = frappe.get_doc("Notification Settings", user)
+		settings.email_notification_types = [r for r in settings.email_notification_types if r.notification_type != NOTIFICATION_TYPE]
+		settings.save(ignore_permissions=True)
+		email_anant_notifications()
+		email_anant_notifications()  # running it again adds nothing
+		rows = [r for r in frappe.get_doc("Notification Settings", user).email_notification_types if r.notification_type == NOTIFICATION_TYPE]
+		self.assertEqual(len(rows), 1)
+
+	def test_reports_are_standard_script_reports(self):
+		from frappe.desk.query_report import run
+
+		self.assertFalse(frappe.db.exists("Page", "anant-reports"))
+		names = ("Anant Task Delivery", "Anant Project Summary", "Anant Inspection Results", "Anant Time in State")
+		late = self.make_task()
+		frappe.db.set_value("Task", late.name, "exp_end_date", add_days(today(), -2))
+		for name in names:
+			report = frappe.get_doc("Report", name)
+			self.assertEqual((report.report_type, report.ref_doctype), ("Script Report", "Anant Activity"))
+			result = run(name, filters={})
+			self.assertTrue(result["columns"], name)
+		rows = run("Anant Task Delivery", filters={"show": "Late"})["result"]
+		self.assertIn(late.name, [r["task"] for r in rows])
+		self.assertTrue(all(r["days_late"] > 0 for r in rows))
+		# "View reports" (report on Anant Activity) decides who opens them
+		frappe.set_user(u("owner"))
+		self.assertRaises(frappe.PermissionError, run, "Anant Task Delivery", filters={})
+
+	def test_lists_and_task_stage_are_indexed(self):
+		def indexed(doctype, column):
+			return bool(frappe.db.sql(f"show index from `tab{doctype}` where Column_name = %s", column))  # nosec
+
+		for doctype, column in (
+			("Anant Quality Inspection", "status"),
+			("Anant Quality Inspection", "inspector"),
+			("Anant Safety Inspection", "status"),
+			("Anant Handover", "status"),
+			("Anant Deadline Extension", "status"),
+			("Anant Collaboration Request", "status"),
+			("Task", "anant_stage"),
+		):
+			self.assertTrue(indexed(doctype, column), f"{doctype}.{column}")
+
+	def test_my_work_shows_a_page_and_says_there_is_more(self):
+		from anant.api import home
+
+		first, second = self.make_task(), self.make_task()
+		frappe.set_user(u("owner"))
+		data = home.my_work(open_limit=1)
+		listed = {t.name for group in data["by_state"].values() for t in group if not t.is_closed}
+		self.assertTrue(data["more"])
+		self.assertEqual(data["open_limit"], 1)
+		self.assertEqual(len(listed & {first.name, second.name}), 1)
+		self.assertIn(second.name, listed)  # newest first
+		self.assertEqual(home._page_size(10**9), home.OPEN_LIMIT_MAX)  # "Show more" has a ceiling
+
+	def test_cancelled_tasks_never_take_the_places_of_finished_ones(self):
+		from anant.api import home
+
+		done, cancelled = self.make_task(), self.make_task()
+		frappe.db.set_value("Task", done.name, {"anant_stage": "Done", "status": "Completed"})
+		frappe.db.set_value("Task", cancelled.name, {"anant_stage": "Cancelled", "status": "Cancelled"})  # changed last
+		before = home.RECENT_CLOSED
+		home.RECENT_CLOSED = 1
+		try:
+			frappe.set_user(u("pm"))
+			names = {t.name for group in home.team_board()["by_state"].values() for t in group}
+		finally:
+			home.RECENT_CLOSED = before
+		self.assertIn(done.name, names)
+		self.assertNotIn(cancelled.name, names)
+
+	def test_heavy_endpoints_are_rate_limited(self):
+		from anant.api import task as task_api
+
+		for fn in ("bulk_assign_owner", "bulk_add_check", "bulk_move", "check_certificate", "add_comment"):
+			endpoint = getattr(task_api, fn)
+			self.assertTrue(endpoint.__code__.co_filename.endswith("rate_limiter.py"), fn)
+			self.assertEqual(endpoint.__wrapped__.__name__, fn)
+
+	def test_patch_runs_twice_safely(self):
+		from anant.patches.v2_0 import reports_and_email_notifications
+
+		reports_and_email_notifications.execute()
+		reports_and_email_notifications.execute()
+		self.assertFalse(frappe.db.exists("Page", "anant-reports"))
+		self.assertTrue(frappe.db.get_single_value("Anant Settings", "email_notifications"))

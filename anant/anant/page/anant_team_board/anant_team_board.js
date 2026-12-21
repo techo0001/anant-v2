@@ -1,13 +1,14 @@
 // Team Board: home for project managers.
 anant.ui.register("anant-team-board", __("Team Board"), (page) => {
 	const filters = { project: null, person: null };
+	let open_limit = null; // open tasks to load; "Show more" raises it
 	const project = page.add_field({
 		fieldtype: "Link", fieldname: "project", label: __("Project"), options: "Project",
-		change: () => { filters.project = project.get_value() || null; render(); },
+		change: () => { filters.project = project.get_value() || null; open_limit = null; render(); },
 	});
 	const person = page.add_field({
 		fieldtype: "Link", fieldname: "person", label: __("Person"), options: "User",
-		change: () => { filters.person = person.get_value() || null; render(); },
+		change: () => { filters.person = person.get_value() || null; open_limit = null; render(); },
 	});
 	page.set_primary_action(__("New task"), () => quick_create(), "add");
 	page.add_inner_button(__("Open as Kanban"), () => frappe.set_route("List", "Task", "Kanban", "Anant Stages"));
@@ -20,7 +21,7 @@ anant.ui.register("anant-team-board", __("Team Board"), (page) => {
 
 	anant.ui.out_of_office_button(page, () => render());
 	const render = () =>
-		anant.ui.load(page, "home.team_board", filters, (d) => {
+		anant.ui.load(page, "home.team_board", { ...filters, ...(open_limit ? { open_limit } : {}) }, (d) => {
 			selected.clear();
 			states = d.states || [];
 			page.$body.html(`
@@ -40,6 +41,7 @@ anant.ui.register("anant-team-board", __("Team Board"), (page) => {
 						${anant.ui.section(__("Workload"), anant.ui.scroll(workload(d.workload)))}
 					</div>
 				</div>`);
+			anant.ui.more_note(page.$body.find(".anant-col-main"), d, (n) => { open_limit = n; render(); });
 			anant.ui.stage_tabs(page.$body.find(".anant-stage-tabs"), d.by_state || d.by_stage, (rows) => anant.ui.task_rows(rows, row_opts()),
 				{ states: d.by_state ? states : null });
 			anant.ui.bind_task_actions(page.$body, () => render());

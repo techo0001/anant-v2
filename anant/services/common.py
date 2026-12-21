@@ -66,3 +66,15 @@ def full_name(user: str | None) -> str:
 def pct(value) -> str:
 	"""A share of work for messages: 5 for 5.0, 12.5 for 12.5 (the % sign is in the message)."""
 	return f"{frappe.utils.flt(value, 2):g}"
+
+
+def per_user_limit(limit: int, seconds: int):
+	"""Frappe's rate limit, counted per signed-in user (Frappe 16 from September 2026), or per IP
+	address on an older Frappe 16 that cannot count per user. Tests and background jobs are never
+	limited (there is no request)."""
+	from frappe.rate_limiter import rate_limit
+
+	try:
+		return rate_limit(limit=limit, seconds=seconds, ip_based=False, user_based=True)
+	except TypeError:
+		return rate_limit(limit=limit, seconds=seconds)

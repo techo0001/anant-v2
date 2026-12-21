@@ -97,7 +97,8 @@
    "in_standard_filter": 1,
    "label": "Status",
    "options": "Planned\nOpen\nPassed\nFailed\nRe-inspected\nCancelled\nPostponed\nWaived",
-   "read_only": 1
+   "read_only": 1,
+   "search_index": 1
   },
   {
    "fieldname": "inspector",
@@ -106,7 +107,8 @@
    "in_standard_filter": 1,
    "label": "Inspector",
    "options": "User",
-   "permlevel": 1
+   "permlevel": 1,
+   "search_index": 1
   },
   {
    "fieldname": "due_date",
@@ -211,7 +213,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-14 20:00:00.000000",
+ "modified": "2026-12-21 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Anant",
  "name": "Anant Quality Inspection",

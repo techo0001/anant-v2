@@ -17,6 +17,7 @@
   "enable_collaboration",
   "defaults_section",
   "notify_manager_on_stage_change",
+  "email_notifications",
   "cb_defaults",
   "exit_checklist",
   "protected_task_fields",
@@ -102,6 +103,13 @@
    "label": "Tell the project manager when a task changes stage"
   },
   {
+   "default": "1",
+   "description": "Anant's notifications also go by email to everyone who has Anant ticked under Email notifications in their own Notification Settings. Off: they show in the bell only. Needs an outgoing email account.",
+   "fieldname": "email_notifications",
+   "fieldtype": "Check",
+   "label": "Email notifications"
+  },
+  {
    "fieldname": "cb_defaults",
    "fieldtype": "Column Break"
   },
@@ -135,9 +143,9 @@
   {
    "fieldname": "sync_techo_solar",
    "fieldtype": "Check",
-   "default": "0",
+   "default": "1",
    "label": "Sync tasks with Techo Solar",
-   "description": "Techo Solar makes and updates tasks for its field records, with a Task Owner. With a task workflow active, Techo Solar's approval steps are written to the Activity log and the workflow is not moved. \"Sync approvals with Anant tasks\" in Techo Solar Settings must be on too."
+   "description": "On by default: Techo Solar makes and updates tasks for its field records, with a Task Owner. With a task workflow active, Techo Solar's approval steps are written to the Activity log and the workflow is not moved. \"Sync approvals with Anant tasks\" in Techo Solar Settings must be on too. Switch off to stop the sync."
   },
   {
    "fieldname": "companies_tab",
@@ -163,7 +171,7 @@
  "index_web_pages_for_search": 0,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-21 11:00:00.000000",
+ "modified": "2026-12-21 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Anant",
  "name": "Anant Settings",

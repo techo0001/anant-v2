@@ -46,7 +46,7 @@ standard screens (Connections tab).
 | Every feature (reviews, inspections, extensions, hand over, collaboration) switched on in Anant Settings; switch them off there | `anant/install.py` (`setup_settings`) |
 | "work" and "assign_users" on Task for the default roles (the other permissions come in the doctype files) | `anant/install.py` (`setup_default_access`), on a new site only |
 | "Anant Stages" Kanban board on Task (standard Kanban, one column per stage) | `anant/anant/doctype/task/kanban_board/` |
-| Workspace, sidebar and 10 desk pages | `anant/anant/workspace/`, `anant/anant/sidebar/`, `anant/anant/page/` |
+| Workspace, sidebar and 9 desk pages | `anant/anant/workspace/`, `anant/anant/sidebar/`, `anant/anant/page/` |
 
 Uninstall removes the fields Anant added, the Custom DocPerm rows Anant added (it keeps a list, so
 rows your site made itself are left alone), Anant's Permission Types, unused Anant role profiles
@@ -63,7 +63,8 @@ what is missing, except the two marked *reverts*:
 | --- | --- |
 | `create_custom_fields`, `setup_amendment_remarks` | Adds Anant's Task, Project, Quality Action and Workflow fields that are missing |
 | `ensure_roles`, `ensure_role_profiles` | Creates Anant's roles and role profiles only if missing (your edits stay) |
-| `setup_settings` | Switches the features on only on a new site |
+| `setup_settings` | Switches the features, email notifications and Techo Solar sync on only on a new site |
+| `ensure_notification_type` | Creates the "Anant" Notification Type if missing (Anant's notifications are emailed through it) |
 | `setup_quality_action_permissions`, `setup_template_permissions`, `setup_site_role_permissions`, `setup_project_access` | Adds Custom DocPerm rows that are missing; never for Guest, All, Desk User or roles without desk access |
 | `lock_service_doctypes` | *Reverts*: write, create and delete on Anant's service records (inspections, requests, review rounds) go back to administrators only. Each row it changes is listed in the Error Log |
 | `setup_workflow_templates`, `mark_workflow_templates`, `set_template_meanings` | Creates the ready-made workflows if missing, inactive; gives inactive ones without meanings their suggested meanings |
@@ -81,8 +82,10 @@ Techo Solar makes and moves tasks for its field records through `anant/services/
 (`sync_on`, `save_task`). It looks these up by name and never imports Anant; Anant never imports
 Techo Solar.
 
-- **Off until switched on:** Anant Settings > Connected apps > *Sync tasks with Techo Solar*. Migrate
-  adds the switch switched off. Techo Solar's own "Sync approvals with Anant tasks" must be on too.
+- **On by default:** Anant Settings > Connected apps > *Sync tasks with Techo Solar* is on for a new
+  site (company rule: connected apps sync once installed); switch it off there. A site that had
+  Anant before keeps its own choice. Techo Solar's own "Sync approvals with Anant tasks" must be on
+  too, and nothing syncs while Techo Solar is not installed.
 - **Task Owner:** a new task is owned by the user Techo Solar names, else whoever made the record,
   else the user Techo Solar acts as.
 - **Workflow:** with a Task workflow active, Techo Solar never moves it. Its approval steps go to the
@@ -112,7 +115,10 @@ Techo Solar.
   meaning and roles, states with no meaning and steps that cannot run on the site, and switches
   the live workflow (asking where open tasks in states the new one lacks should go).
 - **Permissions are role permissions.** Role Permissions decide what each role may do, User
-  Permissions on Company and Project decide which records people see. Task team members get the task
+  Permissions on Company and Project decide which records people see. People who decide, set Anant
+  up or view reports see every Anant record (review rounds, inspections, requests, the activity
+  log) in Desk lists and the REST API, across the whole site; give them a User Permission on Company
+  to keep them to their own companies (every Anant record carries its company). Task team members get the task
   shared with them. Reviewers, inspectors and invitees outside the team get read access only while
   they need it: it is taken back when the review ends, the inspection closes or the invitation is
   declined (recorded in **Anant Task Share**). A share given by hand is never taken back.
@@ -188,7 +194,7 @@ bench --site <site> execute anant.legacy.v1_import.lock_v1_records
 | Review Queue | Review submitted work, Decide |
 | Quality inspections | Carry out quality inspections, Manage quality inspections, Decide |
 | Safety inspections | Carry out safety inspections, Manage safety inspections, Decide |
-| Reports | View reports, Decide, Manage quality / safety inspections |
+| Reports: Task Delivery, Project Summary, Inspection Results, Time in State (standard Script Reports) | View reports (report on Anant Activity) |
 | Anant Settings (Workflows, Features, Companies, Connections) | Set up Anant (write on Anant Settings) |
 
 The Task form gains a stage track, a **Task** menu (Request collaboration, Ask for more time, Hand
@@ -200,6 +206,10 @@ Also in this version:
 - **Review levels.** A Task workflow with several review states (for example Tech Lead review, then
   Team Lead approval) becomes a review chain: earlier levels recommend, the final level decides.
   A project can skip earlier levels ("Final approver only").
+- **Notifications by email.** Anant's notifications show in the bell and, with *Email notifications*
+  on in Anant Settings, also go by email through Anant's own Notification Type. Each person can
+  untick Anant under Email notifications in their own Notification Settings. Needs an outgoing
+  email account.
 - **Out of office.** Reviewers, approvers, inspectors and managers name a delegate for a date
   range (optionally one company), up to the limit in Anant Settings (30 days by default). The
   delegate must be an active desk user who can see the company. The delegate acts with the absent
@@ -223,11 +233,12 @@ anant/
                       templates, requests, extension_flow, sla, activity
   services/stage_map.py   the read model (live workflow, task state, map row, stage); imports no other service
   services/kanban.py      the "Anant Stages" board
-  services/connected_apps.py  tasks written by Techo Solar (off until switched on in Anant Settings)
+  services/connected_apps.py  tasks written by Techo Solar (on by default, switch in Anant Settings)
   legacy/             the one-time Anant v1 import (not loaded in normal use)
   api/                whitelisted endpoints for the screens (each checks access first)
   anant/doctype/      the 16 doctypes
   anant/page/         desk pages
+  anant/report/       the Script Reports (their figures come from api/home.py, reports)
   public/js/          shared UI, dialogs, Task form additions (anant.bundle.js on every Desk page;
                       the anant_inspections bundle loads only on the inspection pages)
   tests/              end-to-end tests
