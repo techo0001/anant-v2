@@ -10,8 +10,9 @@ import frappe
 
 
 def execute():
-	if frappe.db.exists("Page", "anant-setup"):
-		frappe.delete_doc("Page", "anant-setup", force=True, ignore_permissions=True, ignore_missing=True)
+	# delete_doc on a Page is refused outside developer mode, so remove its rows directly
+	frappe.db.delete("Has Role", {"parenttype": "Page", "parent": "anant-setup"})
+	frappe.db.delete("Page", {"name": "anant-setup"})
 	name = frappe.db.get_value("Custom Field", {"dt": "Workflow", "fieldname": "anant_check_flaws"})
 	if name:
 		frappe.delete_doc("Custom Field", name, force=True, ignore_permissions=True, ignore_missing=True)
