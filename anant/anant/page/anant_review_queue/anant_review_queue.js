@@ -76,7 +76,7 @@ anant.ui.register("anant-review-queue", __("Review Queue"), (page) => {
 		const tabs = [
 			{ key: "mine", label: __("Needs my action"), rows: mine },
 			...(others.length || d.can_decide ? [{ key: "others", label: __("Waiting on other roles"), rows: others }] : []),
-			...(waiting.length ? [{ key: "steps", label: __("Other steps"), rows: waiting }] : []),
+			{ key: "steps", label: __("Other steps"), rows: waiting },
 		];
 		if (!tabs.some((t) => t.key === view.tab)) view.tab = "mine";
 		const tab = tabs.find((t) => t.key === view.tab);

@@ -106,11 +106,16 @@ anant.task_form.menu = (frm, p) => {
 
 	const f = p.features;
 	const can_act = p.is_member || p.can_decide || p.can_handover || p.is_admin;
+	// the intro bar shows on every tab; the form's dashboard now sits in the Connections tab
 	if (can_act && open && !f.enable_collaboration && !f.enable_extensions && !f.enable_handover) {
-		frm.dashboard.set_headline(
+		frm.set_intro(
 			__("Collaboration, Ask for more time, Hand over and Leave this task are switched off. An Anant administrator can turn them on in Anant Settings > Features."),
 			"yellow"
 		);
+		frm.__anant_intro = true;
+	} else if (frm.__anant_intro) {
+		frm.set_intro();
+		frm.__anant_intro = false;
 	}
 	if (can_act && open) {
 		// Request collaboration works for the team and for managers not on it. The other requests are the
