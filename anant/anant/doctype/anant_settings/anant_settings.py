@@ -5,4 +5,7 @@ from frappe.model.document import Document
 
 
 class AnantSettings(Document):
-	pass
+	def on_update(self):
+		from anant.services.connected_apps import on_settings_update
+
+		on_settings_update(self)
