@@ -68,7 +68,8 @@ def _other(app: str, name: str):
 		return None
 	try:
 		return frappe.get_attr(f"{app}.connected_apps.{name}")
-	except (ImportError, AttributeError):
+	except Exception:  # not in this bench (Frappe's AppNotInstalledError), or an older version without it
+		frappe.clear_last_message()
 		return None
 
 
@@ -416,16 +417,27 @@ def task_summary(tasks: list[str]) -> dict[str, dict]:
 	if not tasks:
 		return {}
 	wf_field = state_field()
-	fields = ["name", "anant_stage", "anant_task_owner", "exp_end_date", "status"] + ([wf_field] if wf_field else [])
+	fields = ["name", "anant_stage", "exp_end_date", "status"] + ([wf_field] if wf_field else [])
+	rows = frappe.get_list("Task", filters={"name": ["in", tasks]}, fields=fields)
+	# the Task Owner is the team row with the Owner role
+	owner_of = dict(
+		frappe.get_all(
+			"Anant Task Member",
+			filters={"parenttype": "Task", "parent": ["in", [t.name for t in rows] or [""]], "member_role": team.OWNER},
+			fields=["parent", "user"],
+			as_list=True,
+		)
+	)
 	out = {}
-	for t in frappe.get_list("Task", filters={"name": ["in", tasks]}, fields=fields):
+	for t in rows:
+		owner = owner_of.get(t.name)
 		closed = t.anant_stage in CLOSED_STAGES or t.status in ("Completed", "Cancelled")
 		late = bool(t.exp_end_date and getdate(t.exp_end_date) < getdate(today()) and not closed)
 		out[t.name] = {
 			"stage": _(t.anant_stage or ""),
 			"state": _(t.get(wf_field) or "") if wf_field else "",
-			"owner": t.anant_task_owner,
-			"owner_name": frappe.utils.get_fullname(t.anant_task_owner) if t.anant_task_owner else "",
+			"owner": owner,
+			"owner_name": frappe.utils.get_fullname(owner) if owner else "",
 			"late": late,
 			"days_late": (getdate(today()) - getdate(t.exp_end_date)).days if late else 0,
 		}
