@@ -1651,6 +1651,11 @@ class TestReviewLevels(AnantTestCase):
 		self.assertEqual(task.anant_stage, "In review")
 		rnd = reviews.open_round(task.name)
 		self.assertEqual(frappe.db.get_value("Anant Review Round", rnd, "current_level"), 1)
+		# the Tech Lead is told which level is waiting
+		subject = frappe.db.get_value(
+			"Notification Log", {"for_user": "anant.techlead@example.com", "document_name": task.name}, "subject"
+		)
+		self.assertIn("is waiting for your review (Level 1 of 2: Tech Lead Review)", subject or "")
 		# the Team Lead cannot decide before the Tech Lead
 		frappe.set_user(u("pm"))
 		self.assertRaises(frappe.ValidationError, reviews.decide, rnd, "Approved", "")
