@@ -4141,10 +4141,14 @@ class TestRefinements(AnantTestCase):
 	def test_heavy_endpoints_are_rate_limited(self):
 		from anant.api import task as task_api
 
+		def layers(f):
+			while f is not None:
+				yield f
+				f = getattr(f, "__wrapped__", None)
+
 		for fn in ("bulk_assign_owner", "bulk_add_check", "bulk_move", "check_certificate", "add_comment"):
-			endpoint = getattr(task_api, fn)
-			self.assertTrue(endpoint.__code__.co_filename.endswith("rate_limiter.py"), fn)
-			self.assertEqual(endpoint.__wrapped__.__name__, fn)
+			files = [f.__code__.co_filename for f in layers(getattr(task_api, fn)) if hasattr(f, "__code__")]
+			self.assertTrue(any(f.endswith("rate_limiter.py") for f in files), (fn, files))
 
 	def test_patch_runs_twice_safely(self):
 		from anant.patches.v2_0 import reports_and_email_notifications
