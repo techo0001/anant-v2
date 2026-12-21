@@ -71,3 +71,21 @@ def enable_workflow(workflow: str, state_mapping: str | dict | None = None):
 	_guard()
 	mapping = frappe.parse_json(state_mapping) if isinstance(state_mapping, str) and state_mapping else (state_mapping or {})
 	return workflows.enable_workflow(workflow, mapping or None)
+
+
+@frappe.whitelist(methods=["GET"])
+def connected_apps():
+	"""Each connected Techo app: installed or not, and whether both sides allow the link."""
+	_guard()
+	from anant.services import connected_apps as apps
+
+	return apps.status()
+
+
+@frappe.whitelist(methods=["POST"])
+def sync_connected_apps():
+	"""Sync now: catch up both sides of every connected app that is switched on, in the background."""
+	_guard()
+	from anant.services import connected_apps as apps
+
+	return apps.sync_now()

@@ -31,6 +31,8 @@ before_install = "anant.install.before_install"
 after_install = "anant.install.after_install"
 after_migrate = "anant.install.after_migrate"
 before_uninstall = "anant.install.before_uninstall"
+# a connected Techo app installed later catches up with Anant (services/connected_apps.py)
+after_app_install = "anant.services.connected_apps.after_app_install"
 
 boot_session = "anant.api.home.boot_session"
 

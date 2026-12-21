@@ -4,13 +4,14 @@ bench --site <test-site> run-tests --app anant
 """
 
 from contextlib import contextmanager
+from unittest.mock import patch
 
 import frappe
 from frappe.tests import IntegrationTestCase
 from frappe.utils import add_days, getdate, today
 
 from anant.constants import CAN_DECIDE, CAN_REVIEW
-from anant.services import checks, levels, requests, reviews, workflows
+from anant.services import checks, levels, requests, reviews, team, workflows
 from anant.services.access import clear_cache, grant, has_access, revoke, roles_with
 
 PW = "Anant-test-1!"
@@ -4176,3 +4177,145 @@ class TestRefinements(AnantTestCase):
 		reports_and_email_notifications.execute()
 		self.assertFalse(frappe.db.exists("Page", "anant-reports"))
 		self.assertTrue(frappe.db.get_single_value("Anant Settings", "email_notifications"))
+
+
+class TestConnectedAppsRccAndEps(AnantTestCase):
+	"""Techo RCC and Techo EPS: the shared connected-apps convention and what Anant gives each."""
+
+	def _linked(self, *apps):
+		from anant.services import connected_apps
+
+		return patch.object(connected_apps, "linked", lambda app: app in apps)
+
+	def test_every_app_has_a_switch_and_a_status(self):
+		from anant.services import connected_apps
+
+		meta = frappe.get_meta("Anant Settings")
+		for switch, _label in connected_apps.CONNECTED_APPS.values():
+			self.assertTrue(meta.has_field(switch), switch)
+			self.assertEqual(meta.get_field(switch).default, "1", switch)
+		rows = {r["app"]: r for r in connected_apps.status()}
+		self.assertEqual(set(rows), {"techo_solar", "resource_control_centre", "techo_eps"})
+		# none of them is installed on the test site, so nothing is linked
+		self.assertFalse(any(r["linked"] for r in rows.values()))
+
+	def test_a_link_needs_both_sides(self):
+		from anant.services import connected_apps
+
+		with patch.object(connected_apps, "_installed", lambda app: True):
+			frappe.db.set_single_value("Anant Settings", "sync_techo_eps", 1)
+			frappe.clear_cache(doctype="Anant Settings")
+			with patch.object(connected_apps, "_other", lambda app, name: (lambda me: me == "anant")):
+				self.assertTrue(connected_apps.linked("techo_eps"))
+			with patch.object(connected_apps, "_other", lambda app, name: (lambda me: False)):
+				self.assertFalse(connected_apps.linked("techo_eps"))
+			# an app without the convention yet: Anant's switch decides
+			with patch.object(connected_apps, "_other", lambda app, name: None):
+				self.assertTrue(connected_apps.linked("techo_eps"))
+
+	def test_installing_an_app_later_catches_up(self):
+		from anant.services import connected_apps
+
+		with patch.object(frappe, "enqueue") as enqueue:
+			connected_apps.after_app_install("resource_control_centre")
+			connected_apps.after_app_install("some_other_app")
+		self.assertEqual(enqueue.call_count, 1)
+		self.assertEqual(enqueue.call_args.kwargs["apps"], ["resource_control_centre"])
+
+	def test_planned_people_join_the_team(self):
+		from anant.services import connected_apps
+
+		task = self.make_task()
+		with self._linked("resource_control_centre"):
+			added = connected_apps.add_planned_people("resource_control_centre", task.name, [u("helper"), u("helper"), "Guest"])
+			again = connected_apps.add_planned_people("resource_control_centre", task.name, [u("helper")])
+		self.assertEqual(added, [u("helper")])
+		self.assertEqual(again, [])
+		task.reload()
+		row = next(r for r in task.anant_team if r.user == u("helper"))
+		self.assertEqual((row.member_role, row.share, row.joined_via), ("Contributor", 0, "Planned"))
+		self.assertEqual(team.task_owner(task), u("owner"))  # the owner keeps the whole share
+		self.assertTrue(
+			frappe.db.exists("Anant Activity", {"task": task.name, "activity_type": connected_apps.ACTIVITY_TYPE})
+		)
+		# switched off: nothing changes
+		other = self.make_task()
+		self.assertEqual(connected_apps.add_planned_people("resource_control_centre", other.name, [u("helper")]), [])
+
+	def test_workload_and_task_status_for_rcc(self):
+		from anant.services import connected_apps
+
+		late = self.make_task(helpers=("helper",))
+		frappe.db.set_value("Task", late.name, "exp_end_date", add_days(today(), -2))
+		counts = connected_apps.open_tasks_by_user([u("helper"), u("pm")])
+		self.assertGreaterEqual(counts[u("helper")], 1)
+		self.assertEqual(counts[u("pm")], 0)
+		ahead = connected_apps.open_tasks_by_user([u("helper")], start=add_days(today(), 30))
+		self.assertLess(ahead[u("helper")], counts[u("helper")])
+		summary = connected_apps.task_summary([late.name])[late.name]
+		self.assertTrue(summary["late"])
+		self.assertEqual(summary["owner"], u("owner"))
+		# RCC issues: nothing to show while RCC's Issue table is not on the site
+		with self._linked("resource_control_centre"):
+			self.assertEqual(connected_apps.rcc_issue_alerts(late), [])
+
+	def test_eps_presets_point_at_the_team_table(self):
+		from anant.services import connected_apps
+
+		(preset,) = connected_apps.eps_presets()
+		table = frappe.get_meta("Task").get_field(preset["share_table"])
+		self.assertEqual(table.options, "Anant Task Member")
+		self.assertTrue(frappe.get_meta("Anant Task Member").has_field(preset["share_column"]))
+		task = self.make_task(helpers=("helper",))
+		self.assertEqual(connected_apps.team_members(task.name), [u("owner"), u("helper")])
+
+	def test_points_come_from_eps_only_when_linked(self):
+		from anant.services import connected_apps
+
+		task = self.make_task()
+		fake = {"additional_points": 5, "earned": 12, "project_remaining": 80}
+		self.assertIsNone(connected_apps.eps_points(task=task))
+		with self._linked("techo_eps"), patch.object(connected_apps, "_other", lambda app, name: (lambda *a: fake)):
+			self.assertEqual(connected_apps.eps_points(task=task), fake)
+
+	def test_quality_marks_are_stamped_when_done_and_cannot_be_set_by_hand(self):
+		from anant.services import quality_marks
+
+		task = self.make_task()
+		task = self.act("owner", task, "Start")
+		task = self.act("owner", task, "Submit for Review")
+		frappe.set_user(u("pm"))
+		reviews.decide(reviews.open_round(task.name), "Approved", "")
+		frappe.set_user("Administrator")
+		marks = quality_marks.marks(task.name, 0, add_days(today(), -3), None)
+		self.assertEqual(marks, {"anant_first_pass": 1, "anant_days_late": 3, "anant_inspections_first_pass": 0})
+		doc = frappe.get_doc("Task", task.name)
+		quality_marks.stamp(doc, None, "In review", "Done")
+		self.assertEqual(doc.anant_first_pass, 1)
+		# staying Done: a value typed in is put back
+		before = frappe._dict(doc.as_dict())
+		doc.anant_first_pass, doc.anant_days_late = 0, 99
+		quality_marks.stamp(doc, before, "Done", "Done")
+		self.assertEqual((doc.anant_first_pass, doc.anant_days_late), (1, before.anant_days_late))
+		# reopened: cleared
+		quality_marks.stamp(doc, before, "Done", "In progress")
+		self.assertEqual((doc.anant_first_pass, doc.anant_days_late, doc.anant_inspections_first_pass), (0, 0, 0))
+
+	def test_settings_endpoints_need_setup(self):
+		from anant.api.settings import connected_apps as status_endpoint
+		from anant.api.settings import sync_connected_apps
+
+		for user in (u("owner"), u("pm")):
+			frappe.set_user(user)
+			self.assertRaises(frappe.PermissionError, status_endpoint)
+			self.assertRaises(frappe.PermissionError, sync_connected_apps)
+		frappe.set_user("Administrator")
+		self.assertEqual(len(status_endpoint()), 3)
+		self.assertEqual(sync_connected_apps(), [])  # nothing installed, nothing to sync
+
+	def test_patch_runs_twice_safely(self):
+		from anant.patches.v2_0 import connect_rcc_and_eps
+
+		connect_rcc_and_eps.execute()
+		connect_rcc_and_eps.execute()
+		self.assertTrue(frappe.get_meta("Task").has_field("anant_first_pass"))

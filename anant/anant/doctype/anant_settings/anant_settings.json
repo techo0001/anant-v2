@@ -24,6 +24,9 @@
   "max_delegation_days",
   "connected_apps_section",
   "sync_techo_solar",
+  "sync_rcc",
+  "sync_techo_eps",
+  "connected_apps_html",
   "companies_tab",
   "company_settings_html",
   "connections_tab",
@@ -148,6 +151,25 @@
    "description": "On by default: Techo Solar makes and updates tasks for its field records, with a Task Owner. With a task workflow active, Techo Solar's approval steps are written to the Activity log and the workflow is not moved. \"Sync approvals with Anant tasks\" in Techo Solar Settings must be on too. Switch off to stop the sync."
   },
   {
+   "default": "1",
+   "description": "On by default: Techo RCC adds the people a submitted Final Planning books for a task to its team, its open Issues show on the Task form, and it reads Anant's workload and task status for staffing. Techo RCC's own switch for Anant must be on too.",
+   "fieldname": "sync_rcc",
+   "fieldtype": "Check",
+   "label": "Sync with Techo RCC"
+  },
+  {
+   "default": "1",
+   "description": "On by default: Techo EPS can split task points by the Anant team's shares, checks the team before an approval, and its points show on the Task form and My Work. Techo EPS's own switch for Anant must be on too.",
+   "fieldname": "sync_techo_eps",
+   "fieldtype": "Check",
+   "label": "Sync with Techo EPS"
+  },
+  {
+   "fieldname": "connected_apps_html",
+   "fieldtype": "HTML",
+   "label": "Connected apps status"
+  },
+  {
    "fieldname": "companies_tab",
    "fieldtype": "Tab Break",
    "label": "Companies"
@@ -171,7 +193,7 @@
  "index_web_pages_for_search": 0,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-21 12:00:00.000000",
+ "modified": "2026-12-21 15:00:00.000000",
  "modified_by": "Administrator",
  "module": "Anant",
  "name": "Anant Settings",

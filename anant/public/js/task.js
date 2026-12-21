@@ -75,6 +75,15 @@ anant.task_form.track = (frm, p) => {
 			return `<div class="anant-banner${a.colour === "red" ? " is-red" : ""}" role="alert">${anant.esc(a.label)}: ${links}</div>`;
 		})
 		.join("");
+	// Techo EPS points on the task (shown when sync with Techo EPS is on)
+	const pt = p.points;
+	const points = pt
+		? `<div class="anant-form-points text-muted small">${[
+			pt.additional_points ? __("Additional points: {0}", [pt.additional_points]) : "",
+			pt.earned ? __("Points earned: {0}", [pt.earned]) : "",
+			pt.project_remaining != null ? __("Project points left: {0}", [pt.project_remaining]) : "",
+		].filter(Boolean).join(" · ")}</div>`
+		: "";
 	const remarks = p.feedback
 		? anant.ui.feedback(p.feedback)
 		: p.amendment_remarks
@@ -87,7 +96,7 @@ anant.task_form.track = (frm, p) => {
 		<div class="anant-form-bar"><div>${anant.ui.state_pill(p.display_state || p.stage, p.states)}
 		${anant.ui.level_badge(p.review_level)} ${anant.ui.rework_badge(p.rework_count)} ${anant.ui.blocked_badge(p.blocked_by)}</div>
 		<button class="btn btn-xs btn-default" data-anant-drawer>${__("Quick view")}</button></div>
-		${p.states ? anant.ui.track(p.display_state, p.states) : anant.ui.track(p.stage)}${remarks}
+		${p.states ? anant.ui.track(p.display_state, p.states) : anant.ui.track(p.stage)}${points}${remarks}
 		${(p.waits_for || []).length || (p.needed_by || []).length ? `<div class="anant-form-deps">${anant.ui.dependency_list(p)}</div>` : ""}</div>`;
 	frm.dashboard.clear_headline && frm.dashboard.clear_headline();
 	if (frm.__anant_section) frm.__anant_section.remove();

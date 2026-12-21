@@ -206,6 +206,16 @@ def _my_tasks(user, open_limit=None):
 	return tasks, more
 
 
+def _points_this_month(user: str):
+	"""Techo EPS points this person earned this month, or None when EPS is not connected."""
+	from frappe.utils import get_first_day
+
+	from anant.services import connected_apps
+
+	points = connected_apps.eps_points(users=[user], from_date=get_first_day(today()), to_date=today())
+	return None if points is None else points.get(user, 0)
+
+
 @frappe.whitelist(methods=["GET"])
 def my_work(open_limit: int | None = None):
 	require_any_access(CAN_WORK)
@@ -284,6 +294,7 @@ def my_work(open_limit: int | None = None):
 		"more": more,  # open tasks beyond this page: the screen offers "Show more"
 		"open_limit": _page_size(open_limit),
 		"delegation": _delegation_info(user),
+		"points_this_month": _points_this_month(user),
 		"first_name": (frappe.db.get_value("User", user, "first_name") or ""),
 		"states": states,
 		"by_state": by_state,
