@@ -85,7 +85,8 @@
    "in_standard_filter": 1,
    "label": "Status",
    "options": "Waiting for approval\nWaiting for answer\nAccepted\nDeclined\nWithdrawn",
-   "read_only": 1
+   "read_only": 1,
+   "search_index": 1
   },
   {
    "fieldname": "requested_by",
@@ -175,7 +176,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-10 10:00:00.000000",
+ "modified": "2026-12-21 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Anant",
  "name": "Anant Collaboration Request",

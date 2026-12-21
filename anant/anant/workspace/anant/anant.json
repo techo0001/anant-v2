@@ -1,7 +1,7 @@
 {
  "app": "anant",
  "charts": [],
- "content": "[{\"id\": \"anhdr0001\", \"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h4\\\"><b>Anant</b></span>\", \"col\": 12}}, {\"id\": \"ansc00000\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"My Work\", \"col\": 3}}, {\"id\": \"ansc00001\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Team Board\", \"col\": 3}}, {\"id\": \"ansc00009\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Stage board\", \"col\": 3}}, {\"id\": \"ansc00002\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Approvals\", \"col\": 3}}, {\"id\": \"ansc00003\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Review Queue\", \"col\": 3}}, {\"id\": \"ansc00004\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Quality inspections\", \"col\": 3}}, {\"id\": \"ansc00005\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Safety inspections\", \"col\": 3}}, {\"id\": \"ansc00006\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Reports\", \"col\": 3}}, {\"id\": \"ansc00007\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Anant Settings\", \"col\": 3}}, {\"id\": \"ansc00008\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Tasks\", \"col\": 3}}, {\"id\": \"ancard001\", \"type\": \"card\", \"data\": {\"card_name\": \"Records\", \"col\": 6}}, {\"id\": \"ancard002\", \"type\": \"card\", \"data\": {\"card_name\": \"Setup\", \"col\": 6}}]",
+ "content": "[{\"id\": \"anhdr0001\", \"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h4\\\"><b>Anant</b></span>\", \"col\": 12}}, {\"id\": \"ansc00000\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"My Work\", \"col\": 3}}, {\"id\": \"ansc00001\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Team Board\", \"col\": 3}}, {\"id\": \"ansc00009\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Stage board\", \"col\": 3}}, {\"id\": \"ansc00002\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Approvals\", \"col\": 3}}, {\"id\": \"ansc00003\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Review Queue\", \"col\": 3}}, {\"id\": \"ansc00004\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Quality inspections\", \"col\": 3}}, {\"id\": \"ansc00005\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Safety inspections\", \"col\": 3}}, {\"id\": \"ansc00006\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Reports\", \"col\": 3}}, {\"id\": \"ansc00007\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Anant Settings\", \"col\": 3}}, {\"id\": \"ansc00008\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Tasks\", \"col\": 3}}, {\"id\": \"ancard001\", \"type\": \"card\", \"data\": {\"card_name\": \"Records\", \"col\": 6}}, {\"id\": \"ancard003\", \"type\": \"card\", \"data\": {\"card_name\": \"Reports\", \"col\": 6}}, {\"id\": \"ancard002\", \"type\": \"card\", \"data\": {\"card_name\": \"Setup\", \"col\": 6}}]",
  "creation": "2026-12-08 09:00:00.000000",
  "custom_blocks": [],
  "docstatus": 0,
@@ -94,6 +94,54 @@
   {
    "hidden": 0,
    "is_query_report": 0,
+   "label": "Reports",
+   "link_count": 4,
+   "onboard": 0,
+   "type": "Card Break"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Task Delivery",
+   "link_count": 0,
+   "link_to": "Anant Task Delivery",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Project Summary",
+   "link_count": 0,
+   "link_to": "Anant Project Summary",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Inspection Results",
+   "link_count": 0,
+   "link_to": "Anant Inspection Results",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Time in State",
+   "link_count": 0,
+   "link_to": "Anant Time in State",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
    "label": "Setup",
    "link_count": 6,
    "onboard": 0,
@@ -160,7 +208,7 @@
    "type": "Link"
   }
  ],
- "modified": "2026-12-21 11:00:00.000000",
+ "modified": "2026-12-21 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Anant",
  "name": "Anant",
@@ -227,8 +275,8 @@
    "color": "Grey",
    "doc_view": "",
    "label": "Reports",
-   "link_to": "anant-reports",
-   "type": "Page"
+   "link_to": "Anant Task Delivery",
+   "type": "Report"
   },
   {
    "color": "Grey",

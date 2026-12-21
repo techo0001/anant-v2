@@ -2,7 +2,7 @@
 
 import frappe
 from frappe import _
-from frappe.utils import add_days, getdate, today
+from frappe.utils import add_days, cint, getdate, today
 
 from anant.constants import (
 	CAN_DECIDE,
@@ -14,6 +14,7 @@ from anant.constants import (
 	CLOSED_STAGES,
 	FEATURES,
 	RESULT_CHECK_STATUSES,
+	STAGE_DONE,
 	STAGES,
 	TASK_STATUS_STAGE,
 )
@@ -137,48 +138,62 @@ def boot_session(bootinfo):
 	}
 
 
-# Open tasks are listed in full (up to a high limit); finished ones only the most recent. A
-# person's or team's history of closed tasks must never push their open work off the list (audit
-# F-17).
-OPEN_LIMIT = 2000
+# Open tasks are listed newest first, a page at a time (the screens have a "Show more" button);
+# finished ones only the most recent. A person's or team's history of closed tasks must never push
+# their open work off the list (audit F-17), and nor must cancelled tasks.
+OPEN_LIMIT = 500  # open tasks per page
+OPEN_LIMIT_MAX = 5000  # the most "Show more" can reach in one request
 RECENT_CLOSED = 200
 REPORT_LIMIT = 20000
+IN_BATCH = 1000  # names per query when a report looks up records for many tasks
 
 
-def _open_and_recent(filters: dict, open_limit: int, closed_limit: int) -> list:
-	done = list(CLOSED_STAGES)
+def _page_size(open_limit) -> int:
+	"""How many open tasks a list asks for: a page (OPEN_LIMIT) unless "Show more" asks for more."""
+	return max(1, min(cint(open_limit) or OPEN_LIMIT, OPEN_LIMIT_MAX))
+
+
+def _open_and_recent(filters: dict, open_limit: int, closed_limit: int, skip_cancelled: bool = False):
+	"""(tasks, more): open tasks newest first and the most recently finished ones; more is True when
+	there are open tasks beyond open_limit. skip_cancelled leaves cancelled tasks out of the query
+	itself, so they never take the places of finished ones."""
+	done = [STAGE_DONE] if skip_cancelled else list(CLOSED_STAGES)
 	open_tasks = frappe.get_all(
 		"Task",
-		filters={**filters, "anant_stage": ["not in", done], "status": ["not in", ["Completed", "Cancelled"]]},
+		filters={**filters, "anant_stage": ["not in", list(CLOSED_STAGES)], "status": ["not in", ["Completed", "Cancelled"]]},
 		fields=_task_fields(),
 		order_by="creation desc",  # every Anant list shows the newest first
-		limit=open_limit,
+		limit=open_limit + 1,
 	)
+	more = len(open_tasks) > open_limit
+	open_tasks = open_tasks[:open_limit]
 	seen = {t.name for t in open_tasks}
+	closed_filters = {**filters, "status": ["!=", "Cancelled"]} if skip_cancelled else filters
 	closed = frappe.get_all(
 		"Task",
-		filters=filters,
-		or_filters=[["anant_stage", "in", done], ["status", "in", ["Completed", "Cancelled"]]],
+		filters=closed_filters,
+		or_filters=[["anant_stage", "in", done], ["status", "in", ["Completed"] if skip_cancelled else ["Completed", "Cancelled"]]],
 		fields=_task_fields(),
 		order_by="modified desc",
 		limit=closed_limit,
 	)
 	tasks = open_tasks + [t for t in closed if t.name not in seen]
 	tasks.sort(key=lambda t: str(t.get("creation") or ""), reverse=True)
-	return tasks
+	return tasks, more
 
 
-def _my_tasks(user):
+def _my_tasks(user, open_limit=None):
+	"""(tasks, more) for My Work."""
 	names = frappe.get_all(
 		"Anant Task Member",
 		filters={"parenttype": "Task", "user": user},
 		fields=["parent", "member_role", "share"],
 	)
 	if not names:
-		return []
+		return [], False
 	role_of = {n.parent: n for n in names}
-	tasks = _open_and_recent(
-		{"name": ["in", list(role_of)]}, open_limit=OPEN_LIMIT, closed_limit=RECENT_CLOSED
+	tasks, more = _open_and_recent(
+		{"name": ["in", list(role_of)]}, open_limit=_page_size(open_limit), closed_limit=RECENT_CLOSED
 	)
 	_with_stage(tasks)
 	_with_blockers(tasks)
@@ -188,14 +203,14 @@ def _my_tasks(user):
 		t.my_role = role_of[t.name].member_role
 		t.my_share = role_of[t.name].share
 		t.overdue = bool(t.exp_end_date and getdate(t.exp_end_date) < getdate(today()) and not t.is_closed)
-	return tasks
+	return tasks, more
 
 
 @frappe.whitelist(methods=["GET"])
-def my_work():
+def my_work(open_limit: int | None = None):
 	require_any_access(CAN_WORK)
 	user = frappe.session.user
-	tasks = _my_tasks(user)
+	tasks, more = _my_tasks(user, open_limit)
 	by_stage = {s: [] for s in STAGES}
 	for t in tasks:
 		by_stage.setdefault(t.anant_stage or STAGES[0], []).append(t)
@@ -266,6 +281,8 @@ def my_work():
 		h.to_name = full_name(h.ask_user)
 	open_count = len([t for t in tasks if not t.is_closed])
 	return {
+		"more": more,  # open tasks beyond this page: the screen offers "Show more"
+		"open_limit": _page_size(open_limit),
 		"delegation": _delegation_info(user),
 		"first_name": (frappe.db.get_value("User", user, "first_name") or ""),
 		"states": states,
@@ -298,9 +315,11 @@ def _visible_companies(user):
 	return visible_companies(user)
 
 
-def _team_tasks(project=None, person=None, with_actions=False, extra_filters=None, whole_period=False):
-	"""Tasks for Team Board (open ones, and the most recent finished ones) or, with whole_period,
-	for Reports: every task in the period, finished or not."""
+def _team_tasks(
+	project=None, person=None, with_actions=False, extra_filters=None, whole_period=False, open_limit=None
+):
+	"""(tasks, more): tasks for Team Board (open ones a page at a time, and the most recent finished
+	ones) or, with whole_period, for the reports: every task in the period, finished or not."""
 	user = frappe.session.user
 	filters = {"status": ["!=", "Cancelled"], "is_template": 0, **(extra_filters or {})}
 	projects = _visible_projects(user)
@@ -318,10 +337,13 @@ def _team_tasks(project=None, person=None, with_actions=False, extra_filters=Non
 			"Anant Task Member", filters={"parenttype": "Task", "user": person}, pluck="parent"
 		)
 		filters["name"] = ["in", names or [""]]
+	more = False
 	if whole_period:
 		tasks = frappe.get_all("Task", filters=filters, fields=_task_fields(), order_by="creation desc", limit=REPORT_LIMIT)
 	else:
-		tasks = _open_and_recent(filters, open_limit=OPEN_LIMIT, closed_limit=RECENT_CLOSED)
+		tasks, more = _open_and_recent(
+			filters, open_limit=_page_size(open_limit), closed_limit=RECENT_CLOSED, skip_cancelled=True
+		)
 	cancelled = workflows.cancelled_state_names()
 	tasks = [t for t in _with_stage(tasks) if t.anant_stage != "Cancelled" and t.display_state not in cancelled]
 	if with_actions:
@@ -343,13 +365,13 @@ def _team_tasks(project=None, person=None, with_actions=False, extra_filters=Non
 		t.owner_user = owner
 		t.owner_name = full_name(owner)
 		t.overdue = bool(t.exp_end_date and getdate(t.exp_end_date) < getdate(today()) and not t.is_closed)
-	return tasks
+	return tasks, more
 
 
 @frappe.whitelist(methods=["GET"])
-def team_board(project: str | None = None, person: str | None = None):
+def team_board(project: str | None = None, person: str | None = None, open_limit: int | None = None):
 	require_any_access(CAN_DECIDE)
-	tasks = _team_tasks(project, person, with_actions=True)
+	tasks, more = _team_tasks(project, person, with_actions=True, open_limit=open_limit)
 	by_stage = {s: [] for s in STAGES if s != "Cancelled"}
 	for t in tasks:
 		by_stage.setdefault(t.anant_stage or STAGES[0], []).append(t)
@@ -378,6 +400,8 @@ def team_board(project: str | None = None, person: str | None = None):
 	if companies is not None:
 		project_filters["company"] = ["in", companies]
 	return {
+		"more": more,  # open tasks beyond this page: the screen offers "Show more"
+		"open_limit": _page_size(open_limit),
 		"delegation": _delegation_info(frappe.session.user),
 		"states": states,
 		"by_state": by_state,
@@ -398,71 +422,27 @@ def team_board(project: str | None = None, person: str | None = None):
 	}
 
 
-@frappe.whitelist(methods=["POST"])
-def export_report(rows: str | list, fmt: str = "xlsx"):
-	"""The Reports screen as an Excel or PDF file. rows are the tables on screen, one list per line
-	(empty lines between tables), as the screen's CSV download builds them."""
-	import html
-
-	from frappe.utils import cstr, today
-
-	require_any_access(CAN_REPORTS, CAN_DECIDE, CAN_SETUP, CAN_MANAGE_QUALITY, CAN_MANAGE_SAFETY)
-	rows = frappe.parse_json(rows) if isinstance(rows, str) else rows
-	if not isinstance(rows, list) or len(rows) > 20000:
-		frappe.throw(_("Nothing to download."))
-	rows = [[cstr(c)[:2000] if not isinstance(c, (int, float)) else c for c in (r or [])][:50] for r in rows]
-	name = f"anant-report-{today()}"
-	if fmt == "xlsx":
-		from frappe.utils.xlsxutils import make_xlsx
-
-		safe = [[("'" + c) if isinstance(c, str) and c[:1] in ("=", "+", "-", "@") else c for c in r] for r in rows]
-		frappe.response["filename"] = f"{name}.xlsx"
-		frappe.response["filecontent"] = make_xlsx(safe, "Anant report").getvalue()
-		frappe.response["type"] = "binary"
-		return
-	if fmt != "pdf":
-		frappe.throw(_("Pick CSV, Excel or PDF."))
-	from frappe.utils.pdf import get_pdf
-
-	parts, table = [], []
-
-	def flush():
-		if not table:
-			return
-		head, *body = table
-		parts.append(
-			"<table><thead><tr>"
-			+ "".join(f"<th>{html.escape(cstr(c))}</th>" for c in head)
-			+ "</tr></thead><tbody>"
-			+ "".join("<tr>" + "".join(f"<td>{html.escape(cstr(c))}</td>" for c in r) + "</tr>" for r in body)
-			+ "</tbody></table>"
-		)
-		table.clear()
-
-	title, *rest = rows or [[]]
-	for r in rest:
-		if not r:
-			flush()
-		else:
-			table.append(r)
-	flush()
-	doc = f"""<html><head><meta charset="utf-8"><style>
-		body {{ font-family: sans-serif; font-size: 10px; }}
-		h1 {{ font-size: 16px; margin: 0 0 4px; }} .sub {{ color: #666; margin-bottom: 12px; }}
-		table {{ width: 100%; border-collapse: collapse; margin-bottom: 14px; page-break-inside: auto; }}
-		th, td {{ border: 1px solid #ddd; padding: 4px 6px; text-align: left; }} th {{ background: #f3f3f3; }}
-		tr {{ page-break-inside: avoid; }}
-	</style></head><body><h1>{html.escape(cstr(title[0] if title else _("Anant report")))}</h1>
-	<div class="sub">{html.escape(" · ".join(cstr(c) for c in title[1:] if cstr(c)))}</div>{"".join(parts)}</body></html>"""
-	frappe.local.response.filename = f"{name}.pdf"
-	frappe.local.response.filecontent = get_pdf(doc, {"orientation": "Landscape"})
-	frappe.local.response.type = "pdf"
+def _get_in(doctype: str, field: str, values: list, **kwargs) -> list:
+	"""frappe.get_all with `field in values`, asked in batches so a report over thousands of tasks
+	never sends one huge query."""
+	filters = kwargs.pop("filters", {}) or {}
+	out = []
+	values = list(values)
+	for i in range(0, len(values), IN_BATCH):
+		out += frappe.get_all(doctype, filters={**filters, field: ["in", values[i : i + IN_BATCH]]}, **kwargs)
+	return out
 
 
-@frappe.whitelist(methods=["GET"])
-def reports(project: str | None = None, from_date: str | None = None, to_date: str | None = None):
-	"""Management reports. With dates, a task counts when it was made before the end date and
-	something happened on it (it changed) on or after the start date."""
+def reports(
+	project: str | None = None,
+	from_date: str | None = None,
+	to_date: str | None = None,
+	company: str | None = None,
+):
+	"""The figures behind Anant's Script Reports (anant/anant/report/). With dates, a task counts
+	when it was made before the end date and something happened on it (it changed) on or after the
+	start date. Not an endpoint: the reports are opened in the standard report view, which checks
+	"report" on Anant Activity (View reports)."""
 	require_any_access(CAN_REPORTS, CAN_DECIDE, CAN_SETUP, CAN_MANAGE_QUALITY, CAN_MANAGE_SAFETY)
 	# dates are part of the query, so the report limit (REPORT_LIMIT) applies to the tasks in the period
 	dates = {}
@@ -470,7 +450,10 @@ def reports(project: str | None = None, from_date: str | None = None, to_date: s
 		dates["modified"] = [">=", f"{getdate(from_date)} 00:00:00"]
 	if to_date:
 		dates["creation"] = ["<=", f"{getdate(to_date)} 23:59:59.999999"]
-	tasks = _team_tasks(project, extra_filters=dates, whole_period=True)
+	if company:
+		dates["company"] = company
+	tasks, _more = _team_tasks(project, extra_filters=dates, whole_period=True)
+	truncated = len(tasks) >= REPORT_LIMIT
 	stage_counts = {s: 0 for s in STAGES}
 	for t in tasks:
 		stage_counts[t.anant_stage or STAGES[0]] = stage_counts.get(t.anant_stage or STAGES[0], 0) + 1
@@ -478,12 +461,9 @@ def reports(project: str | None = None, from_date: str | None = None, to_date: s
 	state_counts = {m["name"]: 0 for m in states}
 	for t in tasks:
 		state_counts[t.display_state] = state_counts.get(t.display_state, 0) + 1
-	names = [t.name for t in tasks] or [""]
-	rounds = frappe.get_all(
-		"Anant Review Round",
-		filters={"task": ["in", names]},
-		fields=["task", "round_no", "status", "decision"],
-		order_by="task asc, round_no asc",
+	names = [t.name for t in tasks]
+	rounds = _get_in(
+		"Anant Review Round", "task", names, fields=["task", "round_no", "status", "decision"], order_by="task asc, round_no asc"
 	)
 	by_task_rounds: dict = {}
 	for r in rounds:
@@ -498,9 +478,11 @@ def reports(project: str | None = None, from_date: str | None = None, to_date: s
 	failing_points: dict = {}
 	check_names: dict = {}
 	for kind, doctype in (("Quality", "Anant Quality Inspection"), ("Safety", "Anant Safety Inspection")):
-		rows = frappe.get_all(
+		rows = _get_in(
 			doctype,
-			filters={"task": ["in", names], "status": ["in", [*RESULT_CHECK_STATUSES, "Postponed"]]},
+			"task",
+			names,
+			filters={"status": ["in", [*RESULT_CHECK_STATUSES, "Postponed"]]},
 			fields=["name", "task", "status", "recheck_of"],
 		)
 		counts = {}
@@ -517,9 +499,11 @@ def reports(project: str | None = None, from_date: str | None = None, to_date: s
 	for doctype, parents in check_names.items():
 		if not parents:
 			continue
-		for r in frappe.get_all(
+		for r in _get_in(
 			"Quality Inspection Reading",
-			filters={"parenttype": doctype, "parent": ["in", parents], "status": "Rejected"},
+			"parent",
+			parents,
+			filters={"parenttype": doctype, "status": "Rejected"},
 			fields=["specification"],
 		):
 			failing_points[r.specification] = failing_points.get(r.specification, 0) + 1
@@ -572,6 +556,10 @@ def reports(project: str | None = None, from_date: str | None = None, to_date: s
 				"done": t.display_state in done_states if done_states else t.anant_stage == "Done",
 				"late": bool(t.overdue),
 				"days_late": (getdate(today()) - getdate(t.exp_end_date)).days if t.overdue else 0,
+				"exp_end_date": t.exp_end_date,
+				"company": t.get("company"),
+				"rounds": max((r.round_no for r in by_task_rounds.get(t.name, [])), default=0),
+				"rework": int(t.anant_rework_count or 0),
 				"reviewed": t.name in reviewed_names,
 				"first_pass": t.name in first_pass_names,
 				"first_inspections": first[0] if first else 0,
@@ -579,6 +567,8 @@ def reports(project: str | None = None, from_date: str | None = None, to_date: s
 			}
 		)
 	return {
+		"truncated": truncated,
+		"limit": REPORT_LIMIT,
 		"states": states,
 		"state_counts": state_counts,
 		"state_cycle_time": _state_cycle_time([t.name for t in tasks], states),
@@ -602,7 +592,7 @@ def reports(project: str | None = None, from_date: str | None = None, to_date: s
 		"cycle_time": _stage_cycle_time([t.name for t in tasks]),
 		"failing_points": [
 			{"check_point": k, "failures": v}
-			for k, v in sorted(failing_points.items(), key=lambda kv: -kv[1])[:10]
+			for k, v in sorted(failing_points.items(), key=lambda kv: -kv[1])
 		],
 		"rework_by_project": sorted(
 			[
@@ -621,9 +611,11 @@ def _stage_cycle_time(task_names: list[str]) -> dict:
 
 	if not task_names:
 		return {}
-	rows = frappe.get_all(
+	rows = _get_in(
 		"Anant Activity",
-		filters={"task": ["in", task_names], "activity_type": "Stage change"},
+		"task",
+		task_names,
+		filters={"activity_type": "Stage change"},
 		fields=["task", "to_stage", "on"],
 		order_by="task asc, creation asc",
 	)
@@ -651,9 +643,11 @@ def _state_cycle_time(task_names: list[str], states: list[dict]) -> dict:
 
 	if not task_names:
 		return {}
-	rows = frappe.get_all(
+	rows = _get_in(
 		"Anant Activity",
-		filters={"task": ["in", task_names], "activity_type": "Stage change"},
+		"task",
+		task_names,
+		filters={"activity_type": "Stage change"},
 		fields=["task", "to_stage", "workflow_state", "on"],
 		order_by="task asc, creation asc",
 	)

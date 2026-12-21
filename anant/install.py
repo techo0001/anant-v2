@@ -42,6 +42,7 @@ TASK_FIELDS = [
 		"in_list_view": 1,
 		"in_standard_filter": 1,
 		"no_copy": 1,
+		"search_index": 1,
 		"description": "Set by Anant from the workflow state.",
 	},
 	{
@@ -495,6 +496,7 @@ def check_versions():
 
 def after_install():
 	setup()
+	email_anant_notifications()
 	setup_default_access()
 	setup_service_levels()
 	setup_extension_workflow()
@@ -523,6 +525,7 @@ def setup():
 	ensure_roles()
 	ensure_role_profiles()
 	setup_settings()
+	ensure_notification_type()
 	setup_quality_action_permissions()
 	setup_template_permissions()
 	setup_site_role_permissions()
@@ -795,8 +798,41 @@ def setup_settings():
 	settings = frappe.get_doc("Anant Settings")
 	for f in FEATURES:
 		settings.set(f, 1)
+	settings.email_notifications = 1
+	settings.sync_techo_solar = 1  # company rule: connected apps sync once installed (switch off here)
 	settings.flags.ignore_permissions = True
 	settings.save()
+
+
+def ensure_notification_type():
+	"""Anant's own Notification Type (Frappe 16), made when missing. A site may switch it off."""
+	from anant.services.activity import NOTIFICATION_TYPE
+
+	if not frappe.db.exists("DocType", "Notification Type") or frappe.db.exists("Notification Type", NOTIFICATION_TYPE):
+		return
+	frappe.get_doc({"doctype": "Notification Type", "type_name": NOTIFICATION_TYPE, "enabled": 1}).insert(
+		ignore_permissions=True
+	)
+
+
+def email_anant_notifications():
+	"""Tick Anant under Email notifications for people whose Notification Settings were made before
+	Anant was installed (people added later get every enabled type ticked by Frappe). Run on
+	install and by a patch, never on migrate, so someone who unticks it stays unticked."""
+	from anant.services.activity import NOTIFICATION_TYPE
+
+	ensure_notification_type()
+	if not frappe.db.exists("Notification Type", NOTIFICATION_TYPE):
+		return
+	if not frappe.get_meta("Notification Settings").has_field("email_notification_types"):
+		return
+	for name in frappe.get_all("Notification Settings", pluck="name"):
+		settings = frappe.get_doc("Notification Settings", name)
+		if any(r.notification_type == NOTIFICATION_TYPE for r in settings.email_notification_types):
+			continue
+		settings.append("email_notification_types", {"notification_type": NOTIFICATION_TYPE})
+		settings.flags.ignore_permissions = True
+		settings.save()
 
 
 def setup_extension_workflow():

@@ -31,7 +31,7 @@ from anant.services.access import (
 	require_access,
 	require_any_access,
 )
-from anant.services.common import full_name, get_task
+from anant.services.common import full_name, get_task, per_user_limit
 from anant.services.settings import (
 	get_settings,
 	requires_feature,  # noqa: E402
@@ -629,6 +629,7 @@ def drawer_detail(task: str):
 
 
 @frappe.whitelist(methods=["POST"])
+@per_user_limit(60, 60)
 def add_comment(task: str, content: str):
 	"""A plain comment on the task, the same as one written on the standard form."""
 	doc = get_task(task)
@@ -693,6 +694,7 @@ def _bulk(tasks, fn, key: str = CAN_DECIDE) -> dict:
 
 
 @frappe.whitelist(methods=["POST"])
+@per_user_limit(20, 60)
 def bulk_assign_owner(tasks: str | list, owner: str):
 	"""Make `owner` the Task Owner of each task (the previous owner's share moves to them)."""
 	from anant.services import team as team_service
@@ -726,11 +728,13 @@ def bulk_assign_owner(tasks: str | list, owner: str):
 
 
 @frappe.whitelist(methods=["POST"])
+@per_user_limit(20, 60)
 def bulk_add_check(tasks: str | list, template: str):
 	return _bulk(tasks, lambda doc: checks.add_planned(doc.name, template))
 
 
 @frappe.whitelist(methods=["POST"])
+@per_user_limit(20, 60)
 def bulk_move(tasks: str | list, stage: str | None = None, notes: str | None = None, state: str | None = None):
 	"""Move each task to a workflow state (or, for older callers, an Anant stage) with a step the
 	signed-in user may take. Sending back needs the reason for amendment, which is written to
@@ -830,6 +834,7 @@ def check_templates():
 
 
 @frappe.whitelist(methods=["GET"])
+@per_user_limit(30, 60)
 def check_certificate(doctype: str, name: str):
 	"""The finished check's certificate as a PDF. Anant checks access (the task, or the check
 	duties) itself, because the people who need the certificate (project managers, the task's

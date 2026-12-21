@@ -45,7 +45,7 @@ anant.ui.register("anant-help", __("Help"), (page) => {
 				__("Decide requests on {0}: more time, hand overs, people leaving a task and collaboration with people outside the project.", [link("anant-approvals", __("Approvals"))]),
 				__("Move a task to someone else with Hand over task. The new owner accepts it."),
 				__("You do not start or submit work on tasks you are not on; that is for the task users."),
-				__("See the numbers on {0}. Click a card to list the tasks it counts.", [link("anant-reports", __("Reports"))]),
+				__("See the numbers in the reports: {0}, {1}, {2} and {3}. Each one can be downloaded, printed or emailed on a schedule.", [link("query-report/Anant Task Delivery", __("Task Delivery")), link("query-report/Anant Project Summary", __("Project Summary")), link("query-report/Anant Inspection Results", __("Inspection Results")), link("query-report/Anant Time in State", __("Time in State"))]),
 			],
 		},
 		{
