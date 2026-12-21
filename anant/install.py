@@ -241,15 +241,6 @@ WORKFLOW_FIELDS = [
 		"no_copy": 1,
 		"insert_after": "send_email_alert",
 	},
-	{
-		"fieldname": "anant_check_flaws",
-		"label": "Show Anant's advice about this workflow",
-		"fieldtype": "Check",
-		"default": "1",
-		"insert_after": "anant_template",
-		"depends_on": "eval:doc.document_type == 'Task'",
-		"description": "Anant Setup lists steps that look wrong (a stuck state, a way round a review). Advice never stops the workflow.",
-	},
 ]
 
 # Inspection templates are standard Quality Inspection Templates: Anant adds which kind of
@@ -432,7 +423,7 @@ ADMIN_ROLES = ("System Manager", ROLE_ADMIN)
 # Who checked is on permission level 1, which the task's own people cannot read (blind audit).
 INSPECTOR_HIDDEN_FROM = ("Anant Team Member", "Anant Viewer")
 
-# Role profiles offered in the Setup Wizard. Created once; never changed afterwards.
+# Role profiles Anant offers. Created once; never changed afterwards.
 ROLE_PROFILES = {
 	"Anant Team Member": (ROLE_MEMBER,),
 	"Anant Project Manager": (ROLE_PM, "Projects User"),
@@ -512,7 +503,7 @@ def _bring_in_tasks():
 	try:
 		backfill.enqueue()  # only when tasks lack a stage, a team or their shares
 	except Exception:
-		# no background workers (e.g. during a fresh install): Anant Setup has a button for it
+		# no background workers (e.g. during a fresh install): the next bench migrate queues it again
 		frappe.log_error(title="Anant: could not queue bringing in existing tasks")
 
 

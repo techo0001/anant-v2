@@ -52,7 +52,6 @@ anant.SCREENS = [
 	{ route: "anant-quality-inspections", label: __("Quality inspections"), icon: "badge-check", access: ["QUALITY", "MANAGE_QUALITY", "DECIDE"] },
 	{ route: "anant-safety-inspections", label: __("Safety inspections"), icon: "shield-check", access: ["SAFETY", "MANAGE_SAFETY", "DECIDE"] },
 	{ route: "anant-reports", label: __("Reports"), icon: "chart-column", access: ["REPORTS", "DECIDE", "MANAGE_QUALITY", "MANAGE_SAFETY"] },
-	{ route: "anant-setup", label: __("Anant Setup"), icon: "settings", access: ["SETUP"] },
 	{ route: "anant-settings", label: __("Settings"), icon: "sliders-horizontal", access: ["SETUP"] },
 	{ route: "anant-help", label: __("Help"), icon: "circle-question-mark", access: Object.keys(anant.ACCESS) },
 ];
@@ -663,7 +662,7 @@ anant.ui.missing_access = (name) => {
 	return screen.access.map((d) => anant.ACCESS_LABELS[d] || d);
 };
 
-// opts.needs: script bundles only this page uses (setup, inspections), loaded when it opens, so
+// opts.needs: script bundles only this page uses (inspections), loaded when it opens, so
 // they are not parsed on every Desk page for everyone.
 anant.ui.register = (name, title, build, opts = {}) => {
 	frappe.pages[name].on_page_load = function (wrapper) {
@@ -672,7 +671,7 @@ anant.ui.register = (name, title, build, opts = {}) => {
 		const missing = anant.ui.missing_access(name);
 		if (missing) {
 			page.$body.html(anant.ui.empty(
-				__("{0} needs one of these permissions: {1}. Ask your Anant administrator to give one of them to one of your roles in Anant Setup > Roles and permissions.",
+				__("{0} needs one of these permissions: {1}. Ask your administrator to give one of them to one of your roles in Role Permission Manager.",
 					[title, missing.join(", ")])
 			));
 			return;

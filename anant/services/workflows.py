@@ -50,7 +50,7 @@ def adopt_workflow() -> dict:
 	site's approval workflow behind the administrator's back.
 
 	- If the active workflow has steps whose conditions cannot run on this site (for example rules
-	  that read Anant v1 records), the problem is logged; Anant Setup lists the broken steps.
+	  that read Anant v1 records), the problem is logged; the Workflows tab of Anant Settings lists the broken steps.
 	- If the workflow in use says nothing yet about what its states mean to Anant, the suggested
 	  meanings (read from its state names and statuses) are filled in on its states, where the
 	  administrator can change them in the Workflow builder. Meanings already set are left alone.
@@ -329,7 +329,6 @@ def build_map(workflow: str | None, rows: list[dict] | None = None):
 		changes_actions="\n".join(
 			sorted({t.action for t in wf.transitions if t.get("anant_reason") == REASON_YES and t.action})
 		),
-		flaw_check_enabled=cint(wf.get("anant_check_flaws") if wf.get("anant_check_flaws") is not None else 1),
 		flags=frappe._dict(),
 	)
 	wf_map.states = [
@@ -648,85 +647,6 @@ def check_map_fatal(wf_map) -> list[str]:
 	return problems
 
 
-def check_map_flaws(wf_map) -> list[str]:
-	"""Advice about the workflow, in plain words. These never stop a workflow from being used."""
-	flaws = []
-	if not wf_map or not wf_map.get("workflow"):
-		return flaws
-	wf = frappe.get_cached_doc("Workflow", wf_map.workflow)
-	rows = {r.workflow_state: r for r in wf_map.states}
-	flags = {s: _row_flags(r) for s, r in rows.items()}
-	done_states = {s for s, f in flags.items() if f["is_closed"] and not f["is_cancelled"]}
-	ended = {s for s, f in flags.items() if f["is_closed"] or f["is_cancelled"]}
-	if not done_states:
-		flaws.append(_("No state is ticked as Closed (done), so tasks could never finish."))
-	exits = {t.state for t in wf.transitions}
-	for s in wf.states:
-		if s.state not in ended and s.state not in exits:
-			flaws.append(_("'{0}' has no step out of it, so tasks there would be stuck.").format(s.state))
-	start = wf.states[0].state if wf.states else None
-	reached = {start} if start else set()
-	queue = [start] if start else []
-	while queue:
-		cur = queue.pop(0)
-		for t in wf.transitions:
-			if t.state == cur and t.next_state not in reached:
-				reached.add(t.next_state)
-				queue.append(t.next_state)
-	for s in wf.states:
-		if s.state not in reached:
-			flaws.append(_("No step leads to '{0}', so tasks can never get there.").format(s.state))
-	for t in wf.transitions:
-		r = rows.get(t.state)
-		if r is None or r.open_review or t.state in ended:
-			continue
-		if not cint(t.allow_self_approval):
-			flaws.append(
-				_(
-					"Step '{0}' from '{1}' does not allow self approval, so people cannot take it on tasks "
-					"they created themselves. Tick 'Allow Self Approval' on it in the workflow if they should."
-				).format(t.action, t.state)
-			)
-	gated = gated_states(wf, wf_map)
-	if gated:
-		for t in wf.transitions:
-			if t.next_state in done_states and t.state not in gated | done_states:
-				flaws.append(
-					_("'{0}' can go straight to '{1}' without passing a review or inspection.").format(t.state, t.next_state)
-				)
-	review_roles = set()
-	for r in wf_map.states:
-		if r.open_review:
-			review_roles |= {t.allowed for t in wf.transitions if t.state == r.workflow_state and t.next_state not in ended - done_states}
-	for role in sorted(review_roles):
-		if role in ("All", "Administrator", "System Manager"):
-			continue
-		holders = frappe.get_all("Has Role", filters={"role": role, "parenttype": "User"}, pluck="parent", distinct=True)
-		if not frappe.db.count("User", {"name": ["in", holders or [""]], "enabled": 1, "user_type": "System User"}):
-			flaws.append(_("Nobody has the role '{0}' yet, so nobody can act at its review step.").format(role))
-	edit_roles = {s.state: s.allow_edit for s in wf.states}
-	no_edit: dict[str, list[str]] = {}  # one line per role, listing its steps
-	for t in wf.transitions:
-		if (
-			edit_roles.get(t.state)
-			and t.allowed != edit_roles[t.state]
-			and t.allowed not in ("All", "Desk User")
-			and edit_roles[t.state] not in ("All", "Desk User")
-		):
-			step = f"'{t.action}' from '{t.state}'"
-			if step not in no_edit.setdefault(t.allowed, []):
-				no_edit[t.allowed].append(step)
-	for role, steps in no_edit.items():
-		flaws.append(
-			_(
-				"People with the role '{0}' cannot edit tasks where they take these steps, so they "
-				"should take them from Anant's screens (Review Queue or the task drawer): {1}."
-			).format(role, ", ".join(steps))
-		)
-	seen = set()
-	return [f for f in flaws if not (f in seen or seen.add(f))]
-
-
 # ---------------------------------------------------------------- broken transition conditions
 
 _DOCTYPE_IN_CONDITION = re.compile(
@@ -922,28 +842,20 @@ def save_map(
 	company: str | None = None,
 	activate: bool = False,
 	changes_actions: str | None = None,
-	flaw_check_enabled: int | None = None,
 ):
 	"""Write what each state means (rows) onto the workflow's own states, the way the Workflow
 	builder does, and switch the workflow on when asked. Returns (map, problems): problems are
-	the ones that stop the workflow from being used, and nothing is written then. Advice from the
-	flaw check is on the map (wf_map.flags.flaws) and never stops it. company is not used: a
+	the ones that stop the workflow from being used, and nothing is written then. company is not used: a
 	workflow means the same for every company (use step conditions for company differences)."""
 	from anant.services import levels
 
 	rows = levels.detect(workflow, normalise_rows(workflow, rows))
 	probe = build_map(workflow, rows)
-	if flaw_check_enabled is not None:
-		probe.flaw_check_enabled = cint(flaw_check_enabled)
 	problems = check_map_fatal(probe)
-	flaws = check_map_flaws(probe) if cint(probe.flaw_check_enabled) else []
 	if problems:
 		probe.status = "Draft"
-		probe.flags.flaws = flaws
 		return probe, problems
 	write_meanings(probe, changes_actions)
-	if flaw_check_enabled is not None and frappe.get_meta("Workflow").has_field("anant_check_flaws"):
-		frappe.db.set_value("Workflow", workflow, "anant_check_flaws", cint(flaw_check_enabled), update_modified=False)
 	frappe.clear_document_cache("Workflow", workflow)
 	clear_meta_cache()
 	if activate:
@@ -957,7 +869,6 @@ def save_map(
 	frappe.clear_document_cache("Workflow", workflow)
 	clear_meta_cache()
 	wf_map = build_map(workflow) or probe
-	wf_map.flags.flaws = flaws
 	if wf_map.status == "Active":
 		from anant.services import backfill
 
@@ -1329,7 +1240,7 @@ def _current_states(field: str | None) -> dict[str, int]:
 
 def switch_preview(workflow: str, company: str | None = None) -> dict:
 	"""What enabling `workflow` would do: open tasks in states the workflow does not have, open
-	tasks with no state yet, and the problems and advice for its map."""
+	tasks with no state yet, and the problems that stop its map from being used."""
 	wf = _task_workflow(workflow)
 	target_states = [s.state for s in wf.states]
 	new_field = wf.workflow_state_field or "workflow_state"
@@ -1344,7 +1255,6 @@ def switch_preview(workflow: str, company: str | None = None) -> dict:
 		empty_count = _current_states(new_field).get("", 0)
 	wf_map = _map_for_switch(workflow, company)
 	fatal = check_map_fatal(wf_map)
-	flaws = check_map_flaws(wf_map) if cint(wf_map.flaw_check_enabled) else []
 	return {
 		"workflow": workflow,
 		"current_workflow": current,
@@ -1353,13 +1263,10 @@ def switch_preview(workflow: str, company: str | None = None) -> dict:
 		"conflicts": conflicts,
 		"empty_count": empty_count,
 		"fatal": fatal,
-		"flaws": flaws,
 	}
 
 
-def enable_workflow(
-	workflow: str, state_mapping: dict | None = None, company: str | None = None, skip_flaw_check: bool = False
-) -> dict:
+def enable_workflow(workflow: str, state_mapping: dict | None = None, company: str | None = None) -> dict:
 	"""Switch Anant (and the site) to `workflow`. Open tasks in states the workflow does not have
 	move to the states given in `state_mapping`; open tasks with no state get its first state."""
 	from anant.services import activity
@@ -1391,7 +1298,6 @@ def enable_workflow(
 	frappe.clear_cache(doctype="Task")
 	clear_meta_cache()
 	new_field = state_field() or wf.workflow_state_field or "workflow_state"
-	flaws = [] if (skip_flaw_check or not cint(wf_map.flaw_check_enabled)) else (wf_map.flags.get("flaws") or [])
 	stage_of = {r.workflow_state: r.stage for r in wf_map.states}
 	migrated = 0
 	moved_names: list[str] = []
@@ -1440,7 +1346,6 @@ def enable_workflow(
 	return {
 		"workflow": workflow,
 		"status": wf_map.status,
-		"flaws": flaws,
 		"migrated": migrated,
 	}
 

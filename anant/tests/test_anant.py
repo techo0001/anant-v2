@@ -268,9 +268,8 @@ class TestTeamAndStages(AnantTestCase):
 			r["is_closed"] = 0
 			r["stage"] = "In progress" if r["stage"] == "Done" else r["stage"]
 		wf_map = workflows.build_map(WF, rows)
-		# no closed state is advice, not a problem that stops the workflow
+		# no closed state does not stop the workflow from being used
 		self.assertFalse(workflows.check_map_fatal(wf_map))
-		self.assertTrue(any("Closed (done)" in p for p in workflows.check_map_flaws(wf_map)))
 
 
 class TestReviewsAndChecks(AnantTestCase):
@@ -792,7 +791,7 @@ class TestOldWorkflowCopy(AnantTestCase):
 
 	def test_migrate_never_switches_or_copies_the_live_workflow(self):
 		"""Audit F-01: migrate leaves a broken live workflow in place (shown as needing review) and
-		makes no working copy; the administrator decides in Anant Setup."""
+		makes no working copy; the administrator decides in Anant Settings."""
 		old = self.make_old_workflow()
 		try:
 			workflows.set_workflow_active(old.name)
@@ -804,10 +803,10 @@ class TestOldWorkflowCopy(AnantTestCase):
 			self.assertEqual(
 				set(frappe.get_all("Workflow", filters={"name": ["like", f"{old.name} (working copy%"]}, pluck="name")), copies
 			)
-			# Anant Setup points the administrator at it
-			from anant.api.setup import state
+			# the Workflows tab of Anant Settings points the administrator at it
+			from anant.api.settings import workflow_state
 
-			self.assertIn(old.name, state()["needs_review"])
+			self.assertIn(old.name, workflow_state()["needs_review"])
 		finally:
 			workflows.set_workflow_active(WF)
 			workflows.save_map(WF, workflows.suggested_rows(WF), None, activate=True)
@@ -2209,8 +2208,6 @@ class TestCustomWorkflows(AnantTestCase):
 
 	def test_map_accepts_approved_state(self):
 		self.assertIn("Approved", workflows.gated_states(frappe.get_doc("Workflow", CUSTOM_WF), self.wf_map))
-		warnings = workflows.check_map_flaws(self.wf_map)
-		self.assertTrue(any("Start Over" in w for w in warnings))
 		# "Approved" with a step on to "Completed" is suggested as In progress, not Done
 		suggested = {r["workflow_state"]: r["stage"] for r in workflows.suggested_rows(CUSTOM_WF)}
 		self.assertEqual(suggested["Approved"], "In progress")
@@ -2444,8 +2441,6 @@ class TestAuditFollowUp(AnantTestCase):
 		)
 		wf = frappe.get_doc("Workflow", GATE_WF)
 		self.assertEqual(workflows.gated_states(wf, wf_map), {"Under Review"})
-		flaws = workflows.check_map_flaws(wf_map)
-		self.assertTrue(any("Changes Needed" in p and "Completed" in p for p in flaws), flaws)
 
 	def test_certificate_says_lifted_once_passed(self):
 		import re
@@ -2546,11 +2541,11 @@ SITE_LEAD, DEPT_HEAD = "Site Lead", "Department Head"
 
 
 def _switch(workflow, moves=None, default="Working"):
-	"""Enable a workflow the way Anant Setup does, sending open tasks in states it does not have
+	"""Enable a workflow the way Anant Settings does, sending open tasks in states it does not have
 	to `default` unless `moves` says otherwise."""
 	pv = workflows.switch_preview(workflow)
 	mapping = {c["state"]: (moves or {}).get(c["state"], default) for c in pv["conflicts"]}
-	return workflows.enable_workflow(workflow, mapping, skip_flaw_check=True)
+	return workflows.enable_workflow(workflow, mapping)
 
 
 class TestNativeWorkflows(AnantTestCase):
@@ -2669,11 +2664,11 @@ class TestNativeWorkflows(AnantTestCase):
 		task = self.act("owner", task, "Start")
 		return self.act("owner", task, "Submit for Review")
 
-	def test_setup_shows_live_states_and_roles(self):
-		from anant.api import setup
+	def test_settings_show_live_states_and_roles(self):
+		from anant.api import settings
 
 		clear_meanings(NATIVE_B)
-		state = setup.state()
+		state = settings.workflow_state()
 		wf = next(w for w in state["workflows"] if w.name == NATIVE_B)
 		self.assertFalse(wf.loaded)
 		self.assertEqual([s["name"] for s in wf.states], ["To Do", "Working", "Engineer Check", "Director Sign-off", "Done", "Cancelled", "On Hold", "Archived"])
@@ -2688,18 +2683,14 @@ class TestNativeWorkflows(AnantTestCase):
 		self.assertFalse(meta["Approved"]["is_closed"])  # a hop on to Completed
 		self.assertEqual(meta["Department Head Review"]["roles"], [DEPT_HEAD])
 
-	def test_flaws_are_advice_and_broken_steps_block(self):
+	def test_broken_steps_block_and_nothing_else_does(self):
 		wf_map = workflows._map_for_switch(NATIVE_B)
-		flaws = " | ".join(workflows.check_map_flaws(wf_map))
-		self.assertIn("self approval", flaws)
-		self.assertIn("'On Hold' has no step out", flaws)
-		self.assertIn("No step leads to 'Archived'", flaws)
-		self.assertIn("'Working' can go straight to 'Done'", flaws)
 		self.assertFalse(workflows.check_map_fatal(wf_map))
+		self.assertNotIn("flaws", workflows.switch_preview(NATIVE_B))
 		self.assertTrue(workflows.check_map_fatal(workflows._map_for_switch(NATIVE_BROKEN)))
-		self.assertRaises(frappe.ValidationError, workflows.enable_workflow, NATIVE_BROKEN, None, None, True)
+		self.assertRaises(frappe.ValidationError, workflows.enable_workflow, NATIVE_BROKEN, None, None)
 		self.assertEqual(workflows.active_workflow(), NATIVE_A)
-		# advice never stops a workflow: B is enabled with its flaws, then A again
+		# a stuck or unreachable state does not stop a workflow: B is enabled, then A again
 		res = _switch(NATIVE_B)
 		self.assertEqual(workflows.active_workflow(), NATIVE_B)
 		self.assertEqual(res["status"], "Active")
@@ -2963,9 +2954,9 @@ class TestMeaningsOnWorkflow(AnantTestCase):
 		wf = frappe.get_doc("Workflow", WF)
 		self._state(wf, "Working").anant_meaning = None
 		wf.save()
-		from anant.api.setup import state
+		from anant.api.settings import workflow_state
 
-		self.assertIn(WF, state()["needs_review"])
+		self.assertIn(WF, workflow_state()["needs_review"])
 
 	def test_step_reason_set_in_the_builder_comes_first(self):
 		if not frappe.get_meta("Workflow Transition").has_field("anant_reason"):
@@ -3002,7 +2993,7 @@ class TestMeaningsOnWorkflow(AnantTestCase):
 
 
 class TestSetupScreen(AnantTestCase):
-	"""Patch 3: what the Anant Setup > Workflows screen and the task tabs read."""
+	"""Patch 3: what the Workflows tab of Anant Settings and the task tabs read."""
 
 	def test_states_follow_the_flow_with_their_meanings(self):
 		meta = {m["name"]: m for m in workflows.states_meta(None, WF)}
@@ -3336,15 +3327,17 @@ class TestPr3ListsReportsWording(AnantTestCase):
 		self.assertFalse(row["done"])
 		self.assertIn("first_inspections", row)
 
-	def test_setup_needs_write_on_anant_settings(self):
-		from anant.api.setup import state
+	def test_settings_workflows_need_write_on_anant_settings(self):
+		from anant.api.settings import enable_workflow, make_working_copy, switch_preview, workflow_state
 
-		frappe.set_user(u("owner"))
-		self.assertRaises(frappe.PermissionError, state)
-		frappe.set_user(u("pm"))
-		self.assertRaises(frappe.PermissionError, state)
+		for user in (u("owner"), u("pm")):
+			frappe.set_user(user)
+			self.assertRaises(frappe.PermissionError, workflow_state)
+			self.assertRaises(frappe.PermissionError, switch_preview, WF)
+			self.assertRaises(frappe.PermissionError, enable_workflow, WF)
+			self.assertRaises(frappe.PermissionError, make_working_copy, WF)
 		frappe.set_user("Administrator")
-		self.assertTrue(state()["workflows"])
+		self.assertTrue(workflow_state()["workflows"])
 
 
 class TestPr4SecurityAndDataSafety(AnantTestCase):
@@ -3979,3 +3972,39 @@ class TestConnectedAppsNoWorkflow(TestNoWorkflow):
 		self.assertEqual(task.description, "Kept")
 		logs = _connected_logs(task.name)
 		self.assertTrue(any("It stays at" in s for s in logs), logs)
+
+
+class TestSettingsReplaceSetup(AnantTestCase):
+	"""Anant Setup is gone: its parts are tabs of Anant Settings, and sample data, "Existing tasks"
+	and the workflow flaw check went with it."""
+
+	def test_settings_hold_what_setup_held(self):
+		meta = frappe.get_meta("Anant Settings")
+		for field in ("workflows_html", "company_settings_html", "standard_screens_html", "enable_reviews"):
+			self.assertTrue(meta.has_field(field), field)
+		for field in ("demo_project", "setup_complete"):
+			self.assertFalse(meta.has_field(field), field)
+		self.assertFalse(frappe.db.exists("Page", "anant-setup"))
+		self.assertFalse(frappe.get_meta("Workflow").has_field("anant_check_flaws"))
+		self.assertFalse(hasattr(workflows, "check_map_flaws"))
+
+	def test_patch_removes_the_old_page_and_field(self):
+		from frappe.custom.doctype.custom_field.custom_field import create_custom_field
+
+		from anant.patches.v2_0 import settings_replace_setup
+
+		create_custom_field("Workflow", {"fieldname": "anant_check_flaws", "label": "Old advice", "fieldtype": "Check"})
+		if not frappe.db.exists("Page", "anant-setup"):
+			frappe.get_doc(
+				{"doctype": "Page", "name": "anant-setup", "page_name": "anant-setup", "title": "Anant Setup", "module": "Anant", "standard": "No"}
+			).db_insert()  # a Page is only made through insert() in developer mode
+		settings_replace_setup.execute()
+		settings_replace_setup.execute()  # running it again is harmless
+		self.assertFalse(frappe.db.exists("Page", "anant-setup"))
+		self.assertFalse(frappe.db.exists("Custom Field", {"dt": "Workflow", "fieldname": "anant_check_flaws"}))
+
+	def test_someone_who_only_sets_anant_up_starts_in_settings(self):
+		from anant.constants import CAN_SETUP, HOME_BY_ACCESS
+
+		self.assertEqual(HOME_BY_ACCESS[-1], (CAN_SETUP, "anant-settings"))
+		self.assertNotIn("anant-setup", {page for _key, page in HOME_BY_ACCESS})

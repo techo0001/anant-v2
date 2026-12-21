@@ -14,7 +14,7 @@ anant.checks.screen = (page, kind) => {
 		page.set_primary_action(__("New inspection"), () =>
 			anant.get("task.check_templates").then((templates) => {
 				const mine = templates.filter((t) => t.check_type === kind);
-				if (!mine.length) return frappe.msgprint(__("There are no inspection templates you can add. Add one in Anant Setup."));
+				if (!mine.length) return frappe.msgprint(__("There are no inspection templates you can add. Add one in Quality Inspection Template and mark it Quality or Safety under Anant."));
 				frappe.prompt(
 					[
 						{ fieldtype: "Link", fieldname: "task", label: __("Task"), options: "Task", reqd: 1 },
@@ -38,7 +38,6 @@ anant.checks.screen = (page, kind) => {
 					<p><b>${safety ? __("No safety inspection templates yet.") : __("No quality inspection templates yet.")}</b>
 					${__("Inspections are made from templates. Add a template with its inspection points, then a project manager adds it to a task (Task form, Reviews and inspections), or a template rule adds it on its own. The inspection opens when the task reaches a workflow step that needs inspections, and the inspector records it here.")}</p>
 					<button class="btn btn-default btn-sm" data-act="new-template">${__("Add a template")}</button>
-					${anant.can("SETUP") ? `<button class="btn btn-default btn-sm" data-act="samples">${__("Load sample templates")}</button>` : ""}
 				</div>`;
 			page.$body.html(`
 				${how}
@@ -62,11 +61,6 @@ anant.checks.screen = (page, kind) => {
 				const name = $b.data("name");
 				const act = $b.data("act");
 				if (act === "new-template") return frappe.new_doc("Quality Inspection Template", { anant_inspection_type: kind });
-				if (act === "samples")
-					return anant.call("setup.load_sample_templates", {}, $b).then((made) => {
-						frappe.show_alert({ message: __("{0} sample templates added.", [made.length]), indicator: "green" });
-						render();
-					});
 				if (act === "record") return anant.dialogs.record_check(doctype, name).then(render);
 				if (act === "stop") return anant.dialogs.stop_work(name).then(render);
 				if (act === "open")

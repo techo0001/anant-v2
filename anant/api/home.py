@@ -464,7 +464,7 @@ def reports(project: str | None = None, from_date: str | None = None, to_date: s
 	"""Management reports. With dates, a task counts when it was made before the end date and
 	something happened on it (it changed) on or after the start date."""
 	require_any_access(CAN_REPORTS, CAN_DECIDE, CAN_SETUP, CAN_MANAGE_QUALITY, CAN_MANAGE_SAFETY)
-	# dates are part of the query, so the 1000-task limit applies to the tasks in the period
+	# dates are part of the query, so the report limit (REPORT_LIMIT) applies to the tasks in the period
 	dates = {}
 	if from_date:
 		dates["modified"] = [">=", f"{getdate(from_date)} 00:00:00"]

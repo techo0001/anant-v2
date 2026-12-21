@@ -108,7 +108,7 @@ anant.task_form.menu = (frm, p) => {
 	const can_act = p.is_member || p.can_decide || p.can_handover || p.is_admin;
 	if (can_act && open && !f.enable_collaboration && !f.enable_extensions && !f.enable_handover) {
 		frm.dashboard.set_headline(
-			__("Collaboration, Ask for more time, Hand over and Leave this task are switched off. An Anant administrator can turn them on in Anant Setup > Features or with the Setup Wizard."),
+			__("Collaboration, Ask for more time, Hand over and Leave this task are switched off. An Anant administrator can turn them on in Anant Settings > Features."),
 			"yellow"
 		);
 	}
