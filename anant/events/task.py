@@ -17,7 +17,7 @@ from anant.constants import (
 	STAGE_IN_REVIEW,
 	STAGE_NOT_STARTED,
 )
-from anant.services import activity, checks, levels, reviews, team, workflows
+from anant.services import activity, checks, levels, quality_marks, reviews, team, workflows
 from anant.services.common import deciders_for, full_name
 from anant.services.settings import company_settings, get_settings
 
@@ -83,6 +83,7 @@ def validate(doc, method=None):
 	doc.anant_stage = new_stage
 	doc.flags.anant_old_stage = old_stage
 	doc.flags.anant_old_state = old_state
+	quality_marks.stamp(doc, before, old_stage, new_stage)
 
 
 def _team_key(task) -> list[tuple]:

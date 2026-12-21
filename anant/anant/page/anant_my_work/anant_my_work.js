@@ -15,6 +15,7 @@ anant.ui.register("anant-my-work", __("My Work"), (page) => {
 					{ key: "late", label: __("Late"), value: d.counts.overdue, tone: d.counts.overdue ? "late" : "" },
 					{ key: "week", label: __("Due this week"), value: d.counts.due_this_week },
 					{ key: "review", label: __("In review"), value: d.counts.in_review },
+					...(d.points_this_month == null ? [] : [{ key: "points", label: __("Points this month"), value: d.points_this_month }]),
 				])}
 				<div class="anant-grid-2">
 					<div class="anant-col-main">${anant.ui.section(__("My tasks"), '<div class="anant-stage-tabs"></div>')}</div>
@@ -41,7 +42,8 @@ anant.ui.register("anant-my-work", __("My Work"), (page) => {
 				review: [__("In review"), (t) => { const m = meta(t); return !!(m && (m.open_review || m.checks_must_pass)); }],
 			};
 			anant.ui.bind_cards(page.$body.find(".anant-number-cards"), (key) => {
-				const [label, test] = CARD[key] || [null, null];
+				if (!CARD[key]) return; // Points this month lists no tasks
+				const [label, test] = CARD[key];
 				tabs.show(anant.ui.ALL_ACTIVE, label, test);
 			});
 			anant.ui.bind_task_actions(page.$body, () => render());

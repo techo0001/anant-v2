@@ -76,26 +76,50 @@ Migrate never gives Anant permissions, and neither does anything else in Anant: 
 Role Permission Manager. Service levels, notifications and the request approval workflow are made once (on install,
 or by the patch that brought them in); after that they are yours to change.
 
-## Connected apps (Techo Solar)
+## Connected apps (Techo Solar, Techo RCC, Techo EPS)
 
-Techo Solar makes and moves tasks for its field records through `anant/services/connected_apps.py`
-(`sync_on`, `save_task`). It looks these up by name and never imports Anant; Anant never imports
-Techo Solar.
+Every Techo app follows the same convention, so any of them can be used alone or together, installed
+in any order:
 
-- **On by default:** Anant Settings > Connected apps > *Sync tasks with Techo Solar* is on for a new
-  site (company rule: connected apps sync once installed); switch it off there. A site that had
-  Anant before keeps its own choice. Techo Solar's own "Sync approvals with Anant tasks" must be on
-  too, and nothing syncs while Techo Solar is not installed.
-- **Task Owner:** a new task is owned by the user Techo Solar names, else whoever made the record,
-  else the user Techo Solar acts as.
-- **Workflow:** with a Task workflow active, Techo Solar never moves it. Its approval steps go to the
-  Activity log ("Connected app"). With no workflow, the stage moves only when Anant's checks allow it;
-  a refused move keeps the stage, saves the other values and says why in the Activity log.
-- **What it may write:** Task fields such as subject, project, dates and its own `techo_*` fields;
-  never Anant's fields, the status, the workflow state, the team, templates or dependencies.
-- **Site alerts:** with the switch on, the Task form shows a Stop Work Order in force, an approved or
-  active grid shutdown, and open condition (CBM) alerts at the task's plant site, read with the
-  person's own permissions.
+- **No app imports another.** Each has a `connected_apps` module (Anant's is
+  `anant/services/connected_apps.py`); the others look its functions up by name and carry on
+  without them.
+- **A switch for each app, on by default.** Anant Settings > Connected apps has *Sync tasks with
+  Techo Solar*, *Sync with Techo RCC* and *Sync with Techo EPS*, on for a new site (company rule)
+  and switched on for existing sites by a patch. A link runs only while both apps allow it (each app
+  has its own switch for Anant), and never while the other app is not installed. The status table
+  under the switches shows which links are in sync.
+- **Installed later, caught up.** Frappe tells every app when another is installed
+  (`after_app_install`); each app then catches up the data it owns, in a background job. **Sync now**
+  in Anant Settings runs both sides again.
+
+**Techo Solar** makes and moves tasks for its field records (`save_task`):
+- a new task is owned by the user Techo Solar names, else whoever made the record, else the user
+  Techo Solar acts as;
+- with a Task workflow active, Techo Solar never moves it. Its approval steps go to the Activity log
+  ("Connected app"). With no workflow, the stage moves only when Anant's checks allow it; a refused
+  move keeps the stage, saves the other values and says why in the Activity log;
+- it may write Task fields such as subject, project, dates and its own `techo_*` fields; never Anant's
+  fields, the status, the workflow state, the team, templates or dependencies;
+- the Task form shows a Stop Work Order in force, an approved or active grid shutdown, and open
+  condition (CBM) alerts at the task's plant site, read with the person's own permissions.
+
+**Techo RCC** (Resource Control Centre):
+- when a Final Planning is submitted, the employees it confirms for each task join that task's team
+  (`add_planned_people`): as contributors with no share, or as Task Owner when the task has none.
+  They show as joined via *Planned*, the Activity log says so, and a finished task is left alone;
+- open RCC Issues that list a task under Affected Tasks show on its Task form;
+- RCC's staffing screens read Anant's workload (open tasks per person, however they joined:
+  `open_tasks_by_user`) and each task's stage, Task Owner and lateness (`task_summary`).
+
+**Techo EPS**:
+- EPS builds a ready-made Share component, *Anant task team*, from `eps_presets`: it splits a task's
+  points by the team's shares of work. An EPS administrator adds it to a structure;
+- EPS asks Anant who earns from a task (`team_members`) so nobody approves work they earn from;
+- when a task is done Anant stamps *Approved first time*, *Days late when done* and *Inspections
+  passed first time* on it (`services/quality_marks.py`), so EPS rules can give bonuses or
+  deductions for them. They are worked out by Anant and cannot be set by hand;
+- the Task form shows the task's EPS points, and My Work shows *Points this month*.
 
 ## How it fits the standard Projects app
 
@@ -233,7 +257,8 @@ anant/
                       templates, requests, extension_flow, sla, activity
   services/stage_map.py   the read model (live workflow, task state, map row, stage); imports no other service
   services/kanban.py      the "Anant Stages" board
-  services/connected_apps.py  tasks written by Techo Solar (on by default, switch in Anant Settings)
+  services/connected_apps.py  Techo Solar, Techo RCC and Techo EPS (switches in Anant Settings)
+  services/quality_marks.py   how a task went, stamped when it is done (for EPS rules)
   legacy/             the one-time Anant v1 import (not loaded in normal use)
   api/                whitelisted endpoints for the screens (each checks access first)
   anant/doctype/      the 16 doctypes
@@ -261,8 +286,7 @@ to `main` (`.github/workflows/ci.yml`), together with `ruff check`.
 
 ## Not in this version
 
-- Performance points (EPS). The **Anant Activity** log records every stage change, review, inspection,
-  hand over and extension so points can be added later without changing the core.
+- Points of Anant's own: points come from Techo EPS when it is installed (see Connected apps).
 
 ## License
 

@@ -122,6 +122,36 @@ TASK_FIELDS = [
 		"description": "How many times the work was sent back for amendment.",
 	},
 	{
+		"fieldname": "anant_first_pass",
+		"label": "Approved first time",
+		"fieldtype": "Check",
+		"default": "0",
+		"insert_after": "anant_rework_count",
+		"read_only": 1,
+		"no_copy": 1,
+		"description": "Set when the task is done: approved on a review without ever being sent back. EPS rules can read it.",
+	},
+	{
+		"fieldname": "anant_days_late",
+		"label": "Days late when done",
+		"fieldtype": "Int",
+		"default": "0",
+		"insert_after": "anant_first_pass",
+		"read_only": 1,
+		"no_copy": 1,
+		"description": "Set when the task is done: days past the due date. EPS rules can read it.",
+	},
+	{
+		"fieldname": "anant_inspections_first_pass",
+		"label": "Inspections passed first time",
+		"fieldtype": "Check",
+		"default": "0",
+		"insert_after": "anant_days_late",
+		"read_only": 1,
+		"no_copy": 1,
+		"description": "Set when the task is done: every first inspection passed (re-inspections not counted). EPS rules can read it.",
+	},
+	{
 		"fieldname": "anant_panel",
 		"fieldtype": "HTML",
 		"insert_after": "anant_rework_count",
@@ -498,6 +528,9 @@ def after_install():
 	setup()
 	email_anant_notifications()
 	setup_default_access()
+	from anant.services import connected_apps
+
+	connected_apps.catch_up_installed()
 	setup_service_levels()
 	setup_extension_workflow()
 	_bring_in_tasks()
@@ -799,7 +832,10 @@ def setup_settings():
 	for f in FEATURES:
 		settings.set(f, 1)
 	settings.email_notifications = 1
-	settings.sync_techo_solar = 1  # company rule: connected apps sync once installed (switch off here)
+	# company rule: connected apps sync once installed (switch off here)
+	settings.sync_techo_solar = 1
+	settings.sync_rcc = 1
+	settings.sync_techo_eps = 1
 	settings.flags.ignore_permissions = True
 	settings.save()
 

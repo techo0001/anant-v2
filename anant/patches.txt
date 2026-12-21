@@ -28,3 +28,4 @@ anant.patches.v2_0.workflow_maps_onto_workflows
 anant.patches.v2_0.remove_v1_sidebar
 anant.patches.v2_0.settings_replace_setup
 anant.patches.v2_0.reports_and_email_notifications
+anant.patches.v2_0.connect_rcc_and_eps

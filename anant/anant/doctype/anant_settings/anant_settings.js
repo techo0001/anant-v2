@@ -8,8 +8,36 @@ frappe.ui.form.on("Anant Settings", {
 		anant_workflows(frm);
 		anant_company_settings(frm);
 		anant_standard_screens(frm);
+		anant_connected_apps(frm);
 	},
 });
+
+// ---------------------------------------------------------------- Connected apps
+
+// Each connected Techo app: installed or not, and whether both sides allow the link. A link runs
+// only while the switch here and the app's own switch for Anant are both on.
+const anant_connected_apps = (frm) => {
+	const field = frm.get_field("connected_apps_html");
+	if (!field || !window.anant || !anant.call) return;
+	anant.get("settings.connected_apps").then((apps) => {
+		const state = (a) => {
+			if (!a.installed) return `<span class="indicator-pill gray">${__("Not installed")}</span>`;
+			if (a.linked) return `<span class="indicator-pill green">${__("In sync")}</span>`;
+			if (!a.anant_on) return `<span class="indicator-pill orange">${__("Switched off here")}</span>`;
+			return `<span class="indicator-pill orange">${__("Switched off in {0}", [anant_esc(a.label)])}</span>`;
+		};
+		field.$wrapper.html(`<div class="table-responsive"><table class="table table-sm">
+			<thead><tr><th>${__("App")}</th><th>${__("Status")}</th></tr></thead>
+			<tbody>${apps.map((a) => `<tr><td>${anant_esc(a.label)}</td><td>${state(a)}</td></tr>`).join("")}</tbody></table></div>
+			<p class="text-muted small">${__("An app installed later catches up by itself. Sync now brings both sides up to date again, in the background.")}</p>
+			<button class="btn btn-xs btn-default" data-sync-now ${apps.some((a) => a.linked) ? "" : "disabled"}>${__("Sync now")}</button>`);
+		field.$wrapper.find("[data-sync-now]").on("click", function () {
+			anant.call("settings.sync_connected_apps", {}, this).then((started) =>
+				frappe.show_alert({ message: __("Syncing with {0}.", [started.length ? started.join(", ") : __("no app")]), indicator: "green" })
+			);
+		});
+	});
+};
 
 const anant_esc = (v) => frappe.utils.escape_html(v == null ? "" : String(v));
 
