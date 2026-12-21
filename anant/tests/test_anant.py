@@ -4107,9 +4107,13 @@ class TestRefinements(AnantTestCase):
 			self.assertEqual((report.report_type, report.ref_doctype), ("Script Report", "Anant Activity"))
 			result = run(name, filters={})
 			self.assertTrue(result["columns"], name)
-		rows = run("Anant Task Delivery", filters={"show": "Late"})["result"]
+		late_run = run("Anant Task Delivery", filters={"show": "Late"})
+		rows = late_run["result"]
 		self.assertIn(late.name, [r["task"] for r in rows])
 		self.assertTrue(all(r["days_late"] > 0 for r in rows))
+		# with Show set, the first card counts the rows shown, not every task
+		shown = late_run["report_summary"][0]
+		self.assertEqual((shown["label"], shown["value"]), ("Shown", len(rows)))
 		# "View reports" (report on Anant Activity) decides who opens them
 		frappe.set_user(u("owner"))
 		self.assertRaises(frappe.PermissionError, run, "Anant Task Delivery", filters={})
@@ -4319,3 +4323,48 @@ class TestConnectedAppsRccAndEps(AnantTestCase):
 		connect_rcc_and_eps.execute()
 		connect_rcc_and_eps.execute()
 		self.assertTrue(frappe.get_meta("Task").has_field("anant_first_pass"))
+
+	def test_a_failed_write_from_a_connected_app_leaves_nothing(self):
+		from anant.services import connected_apps
+
+		task = self.make_task()
+		before = len(task.anant_team)
+
+		def breaks(app, task_name, users, reference=None):
+			doc = frappe.get_doc("Task", task_name)
+			team.add_member(doc, u("helper"), member_role=team.HELPER, share=0, via="Planned")
+			doc.save(ignore_permissions=True)
+			raise RuntimeError("a bug half way")
+
+		with patch.object(connected_apps, "_add_planned_people", breaks):
+			self.assertRaises(
+				RuntimeError, connected_apps.add_planned_people, "resource_control_centre", task.name, [u("helper")]
+			)
+		task.reload()
+		self.assertEqual(len(task.anant_team), before)  # the half-made row was rolled back
+
+	def test_status_shows_the_other_apps_last_catch_up(self):
+		from anant.services import connected_apps
+
+		record = {"by": "Techo Solar", "on": "2026-12-21 16:00:00", "made": {"Anant tasks": 4}}
+		with (
+			patch.object(connected_apps, "_installed", lambda app: app == "techo_solar"),
+			patch.object(connected_apps, "_other", lambda app, name: (lambda me: record) if name == "last_catch_up" else None),
+		):
+			rows = {r["app"]: r for r in connected_apps.status()}
+		self.assertEqual(rows["techo_solar"]["catch_ups"], [record])
+		self.assertEqual(rows["techo_eps"]["catch_ups"], [])
+		self.assertIsNone(connected_apps.last_catch_up("techo_solar"))  # Anant copies nothing in
+
+	def test_switching_a_link_back_on_catches_up(self):
+
+		settings = frappe.get_single("Anant Settings")
+		settings.sync_techo_eps = 0
+		settings.save()
+		settings.sync_techo_eps = 1
+		with self._linked("techo_eps"), patch.object(frappe, "enqueue") as enqueue:
+			settings.save()
+		self.assertEqual(enqueue.call_args.kwargs["apps"], ["techo_eps"])
+		with self._linked("techo_eps"), patch.object(frappe, "enqueue") as enqueue:
+			settings.save()  # no switch changed
+		enqueue.assert_not_called()

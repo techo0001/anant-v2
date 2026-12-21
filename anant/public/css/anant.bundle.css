@@ -119,6 +119,9 @@
 .anant-row-due { color: var(--text-muted); font-size: var(--text-sm); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .anant-row-due.is-late { color: var(--red-600, #c0392b); font-weight: 600; }
 .anant-row-person, .anant-row-share { font-size: var(--text-sm); white-space: nowrap; }
+/* long subjects wrap inside their column instead of running under the owner's name */
+.anant-row-main { min-width: 0; overflow-wrap: anywhere; }
+.anant-row-person { max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
 .anant-task-link { font-weight: 500; color: var(--text-color); }
 .anant-item { display: flex; gap: 12px; align-items: flex-start; padding: 10px 0; border-bottom: 1px solid var(--border-color); }
 .anant-item:last-child { border-bottom: 0; }

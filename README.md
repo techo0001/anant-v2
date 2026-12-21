@@ -90,8 +90,12 @@ in any order:
   has its own switch for Anant), and never while the other app is not installed. The status table
   under the switches shows which links are in sync.
 - **Installed later, caught up.** Frappe tells every app when another is installed
-  (`after_app_install`); each app then catches up the data it owns, in a background job. **Sync now**
-  in Anant Settings runs both sides again.
+  (`after_app_install`); each app then catches up the data it owns, in a background job. A link
+  switched back on catches up too. **Sync now** in Anant Settings runs both sides again.
+- **Catch-ups are safe and told.** One catch-up of a link runs at a time (a file lock in the app
+  that writes, and one queued job per kind), a second run only fills what is missing, and the app
+  that made something records it and tells the System Managers. The status table shows the last
+  catch-up of each link. A write another app asks Anant for lands whole or not at all.
 
 **Techo Solar** makes and moves tasks for its field records (`save_task`):
 - a new task is owned by the user Techo Solar names, else whoever made the record, else the user

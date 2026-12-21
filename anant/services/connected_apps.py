@@ -95,6 +95,48 @@ def catch_up(app: str) -> dict:
 	return {"app": app, "linked": linked(app)}
 
 
+def last_catch_up(app: str) -> dict | None:
+	"""What Anant's last catch-up with an app made. Anant copies nothing in, so always None; the other
+	apps record their own (and tell the System Managers) and Anant's status table shows theirs."""
+	return None
+
+
+def _catch_ups(app: str) -> list[dict]:
+	"""The last catch-up of the link, as the other app recorded it."""
+	theirs = _other(app, "last_catch_up")
+	if not theirs:
+		return []
+	try:
+		found = theirs(APP)
+	except Exception:
+		frappe.log_error(title=f"Anant: reading the last catch-up from {app_label(app)} failed")
+		return []
+	return [found] if found else []
+
+
+def on_settings_update(doc):
+	"""Anant Settings saved: a link switched back on catches up what was missed while it was off."""
+	if frappe.flags.in_install or frappe.flags.in_migrate or frappe.flags.in_patch:
+		return  # install and migrate run their own catch-up
+	before = doc.get_doc_before_save()
+	if not before:
+		return
+	apps = [
+		app
+		for app, (field, _label) in CONNECTED_APPS.items()
+		if doc.get(field) and not before.get(field) and linked(app)
+	]
+	if apps:
+		frappe.enqueue(
+			"anant.services.connected_apps._run_catch_up",
+			apps=apps,
+			queue="long",
+			enqueue_after_commit=True,
+			job_id="anant_catch_up_switched_on",
+			deduplicate=True,
+		)
+
+
 def _run_catch_up(apps: list[str], both_sides: bool = True):
 	for app in apps:
 		if not linked(app):
@@ -129,7 +171,12 @@ def catch_up_installed():
 	apps = [a for a in CONNECTED_APPS if _installed(a)]
 	if apps:
 		frappe.enqueue(
-			"anant.services.connected_apps._run_catch_up", apps=apps, enqueue_after_commit=True, queue="long"
+			"anant.services.connected_apps._run_catch_up",
+			apps=apps,
+			enqueue_after_commit=True,
+			queue="long",
+			job_id="anant_catch_up_installed",
+			deduplicate=True,
 		)
 
 
@@ -137,7 +184,13 @@ def sync_now() -> list[str]:
 	"""The Sync now button in Anant Settings: both sides of every link that is switched on."""
 	apps = [a for a in CONNECTED_APPS if linked(a)]
 	if apps:
-		frappe.enqueue("anant.services.connected_apps._run_catch_up", apps=apps, queue="long")
+		frappe.enqueue(
+			"anant.services.connected_apps._run_catch_up",
+			apps=apps,
+			queue="long",
+			job_id="anant_catch_up_now",
+			deduplicate=True,
+		)
 	return [app_label(a) for a in apps]
 
 
@@ -155,6 +208,7 @@ def status() -> list[dict]:
 				"installed": installed,
 				"anant_on": bool(feature_on(switch)),
 				"linked": installed and linked(app),
+				"catch_ups": _catch_ups(app) if installed else [],
 			}
 		)
 	return out
@@ -183,6 +237,18 @@ def _owner(owner: str | None, reference) -> str:
 	frappe.throw(_("No enabled user to own this task."), title=_("Task Owner needed"))
 
 
+def _all_or_nothing(fn, *args, **kwargs):
+	"""Run a write another app asked for so that it lands whole or not at all: on any error its
+	writes are rolled back before the error goes back to the caller, so a caller that logs the
+	error and carries on (a catch-up) never commits half a task."""
+	frappe.db.savepoint("anant_connected_write")
+	try:
+		return fn(*args, **kwargs)
+	except Exception:
+		frappe.db.rollback(save_point="anant_connected_write")
+		raise
+
+
 def save_task(
 	app: str,
 	values: dict,
@@ -199,6 +265,21 @@ def save_task(
 	stage: the Anant stage the app's record has reached (one of constants.STAGES), if any.
 	reference: the app's record, linked from the Activity log line.
 	"""
+	return _all_or_nothing(
+		_save_task, app, values, task=task, stage=stage, owner=owner, note=note, reference=reference
+	)
+
+
+def _save_task(
+	app: str,
+	values: dict,
+	*,
+	task: str | None = None,
+	stage: str | None = None,
+	owner: str | None = None,
+	note: str | None = None,
+	reference=None,
+) -> str | None:
 	if not sync_on(app):
 		return None
 	if stage and stage not in STAGES:
@@ -336,6 +417,10 @@ def add_planned_people(app: str, task: str, users: list[str], reference=None) ->
 	Planning confirms) to its team. A task with no Task Owner gets the first of them as owner, the
 	others join as contributors with no share. Nothing changes on a finished task, for someone
 	already on the team, or for a disabled user. Returns the users added."""
+	return _all_or_nothing(_add_planned_people, app, task, users, reference=reference)
+
+
+def _add_planned_people(app: str, task: str, users: list[str], reference=None) -> list[str]:
 	if not linked(app) or not frappe.db.exists("Task", task):
 		return []
 	doc = frappe.get_doc("Task", task)

@@ -436,7 +436,7 @@ def _arrived(task, rnd, row, wf_map):
 	for user in people + [d for d in _delegates_of(people, task) if d not in team]:
 		share_read(task.name, user, "Review", rnd)  # "Open task" works from the Review Queue (and for anyone covering)
 	if is_multi(wf_map):
-		activity.notify(people, _("{0} is waiting for {1}").format(task.subject, label_of(row)), doc=task)
+		activity.notify(people, _("{0} is waiting for your review ({1})").format(task.subject, label_of(row)), doc=task)
 
 
 # ---------------------------------------------------------------- acting at a level from Anant

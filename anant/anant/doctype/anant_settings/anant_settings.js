@@ -26,10 +26,19 @@ const anant_connected_apps = (frm) => {
 			if (!a.anant_on) return `<span class="indicator-pill orange">${__("Switched off here")}</span>`;
 			return `<span class="indicator-pill orange">${__("Switched off in {0}", [anant_esc(a.label)])}</span>`;
 		};
+		// what the other app's last catch-up made (it also tells the System Managers)
+		const caught = (a) =>
+			(a.catch_ups || [])
+				.map((c) => `<div class="small text-muted">${__("{0}, {1}: {2}", [
+					anant_esc(c.by),
+					anant_esc(frappe.datetime.str_to_user(c.on)),
+					anant_esc(Object.entries(c.made || {}).map(([what, n]) => `${n} ${what}`).join(", ")),
+				])}</div>`)
+				.join("");
 		field.$wrapper.html(`<div class="table-responsive"><table class="table table-sm">
-			<thead><tr><th>${__("App")}</th><th>${__("Status")}</th></tr></thead>
-			<tbody>${apps.map((a) => `<tr><td>${anant_esc(a.label)}</td><td>${state(a)}</td></tr>`).join("")}</tbody></table></div>
-			<p class="text-muted small">${__("An app installed later catches up by itself. Sync now brings both sides up to date again, in the background.")}</p>
+			<thead><tr><th>${__("App")}</th><th>${__("Status")}</th><th>${__("Last catch-up")}</th></tr></thead>
+			<tbody>${apps.map((a) => `<tr><td>${anant_esc(a.label)}</td><td>${state(a)}</td><td>${caught(a)}</td></tr>`).join("")}</tbody></table></div>
+			<p class="text-muted small">${__("An app installed later, or a link switched back on, catches up by itself, and System Managers are told what it made. Sync now brings both sides up to date again, in the background.")}</p>
 			<button class="btn btn-xs btn-default" data-sync-now ${apps.some((a) => a.linked) ? "" : "disabled"}>${__("Sync now")}</button>`);
 		field.$wrapper.find("[data-sync-now]").on("click", function () {
 			anant.call("settings.sync_connected_apps", {}, this).then((started) =>
@@ -182,6 +191,8 @@ const anant_workflows_panel = ($p, s, render) => {
 				size: "large",
 				fields,
 				primary_action_label: __("Enable"),
+				secondary_action_label: __("Cancel"),
+				secondary_action() { d.hide(); },
 				primary_action(v) {
 					const mapping = {};
 					pv.conflicts.forEach((c, i) => (mapping[c.state] = v["map_" + i]));

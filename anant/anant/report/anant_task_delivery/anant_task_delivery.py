@@ -21,7 +21,7 @@ def execute(filters=None):
 	test = SHOW.get(filters.show)
 	if test:
 		rows = [r for r in rows if test(r)]
-	return columns(), [row(r) for r in rows], message(data), chart(data), summary(data)
+	return columns(), [row(r) for r in rows], message(data), chart(data), summary(data, rows if test else None)
 
 
 def columns():
@@ -71,12 +71,17 @@ def chart(data):
 	}
 
 
-def summary(data):
+def summary(data, shown=None):
+	"""Cards for every task in the filters. With Show set, a first card counts the tasks shown, so the
+	totals beside it are not mistaken for the list's."""
 	rows = data["task_rows"]
 	fp = data["first_pass"]
 	late = sum(1 for r in rows if r["late"])
-	return [
-		{"value": data["total"], "label": _("Tasks"), "datatype": "Int", "indicator": "Blue"},
+	cards = []
+	if shown is not None:
+		cards.append({"value": len(shown), "label": _("Shown"), "datatype": "Int", "indicator": "Orange"})
+	return cards + [
+		{"value": data["total"], "label": _("All tasks") if shown is not None else _("Tasks"), "datatype": "Int", "indicator": "Blue"},
 		{"value": sum(1 for r in rows if r["done"]), "label": _("Done"), "datatype": "Int", "indicator": "Green"},
 		{"value": late, "label": _("Late"), "datatype": "Int", "indicator": "Red" if late else "Green"},
 		{"value": percent(fp["percent"]), "label": _("First-pass yield (reviews)"), "datatype": "Percent", "indicator": "Blue"},

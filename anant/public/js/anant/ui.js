@@ -520,7 +520,10 @@ anant.ui.stage_tabs = ($el, by_stage, render_list, opts = {}) => {
 	}
 	let groups = [];
 	let active = opts.active || null;
-	let query = "";
+	// the search survives a redraw after an action on this page (cleared on reload)
+	const search_key = opts.search_key || window.location.pathname;
+	anant.ui._searches = anant.ui._searches || {};
+	let query = anant.ui._searches[search_key] || "";
 	let filter = null; // {label, test}: set by a number card, shown as a chip above the list
 	const build = () => {
 		groups = opts.states
@@ -574,8 +577,9 @@ anant.ui.stage_tabs = ($el, by_stage, render_list, opts = {}) => {
 		draw_tabs();
 		draw_list();
 	});
-	$el.find("[data-anant-search]").on("input", frappe.utils.debounce(function () {
+	$el.find("[data-anant-search]").val(query).on("input", frappe.utils.debounce(function () {
 		query = $(this).val() || "";
+		anant.ui._searches[search_key] = query;
 		draw_tabs();
 		draw_list();
 	}, 200));
