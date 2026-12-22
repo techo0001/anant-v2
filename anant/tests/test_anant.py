@@ -94,6 +94,17 @@ def u(key):
 	return USERS[key][0]
 
 
+
+def drop_delegations(filters):
+	"""Delete out of office records the way ending them does: the roles they lent come off first."""
+	from anant.services import delegation_roles
+	from anant.services.access import clear_delegation_cache
+
+	for name in frappe.get_all("Anant Delegation", filters=filters, pluck="name"):
+		delegation_roles.release(frappe.get_doc("Anant Delegation", name))
+	frappe.db.delete("Anant Delegation", filters)
+	clear_delegation_cache()
+
 def delegate_and_accept(to_user, from_date, to_date, reason=None, company=None):
 	"""Out of office from the signed-in user to `to_user`, accepted by `to_user`, as it is used."""
 	from anant.api.task import answer_delegation, set_delegation
@@ -165,6 +176,11 @@ class AnantTestCase(IntegrationTestCase):
 	def tearDown(self):
 		frappe.set_user("Administrator")
 		frappe.flags.anant_submission_notes = None
+		# no test leaves a stand-in holding someone else's roles
+		from anant.services import delegation_roles
+
+		for name in frappe.get_all("Anant Delegation", filters={"roles_lent": ["is", "set"]}, pluck="name"):
+			delegation_roles.release(frappe.get_doc("Anant Delegation", name))
 
 	def make_task(self, owner="owner", helpers=()):
 		frappe.set_user("Administrator")
@@ -225,6 +241,16 @@ class TestInstall(AnantTestCase):
 		)
 		self.assertIn("Anant Project Manager", roles_with(CAN_DECIDE))
 		self.assertTrue(frappe.db.exists("Permission Type", "anant_review_round_decide"))
+
+	def test_settings_page_is_for_people_who_set_anant_up(self):
+		from anant import install
+
+		install.setup_settings_page_roles()
+		page = frappe.get_doc("Page", "anant-settings")
+		frappe.set_user(u("pm"))
+		self.assertFalse(page.is_permitted())
+		frappe.set_user("Administrator")
+		self.assertTrue(page.is_permitted())
 
 	def test_connections_have_their_own_tab(self):
 		from anant import install
@@ -1470,7 +1496,7 @@ class TestCheckOutcomes(AnantTestCase):
 class TestDelegation(AnantTestCase):
 	def tearDown(self):
 		super().tearDown()
-		frappe.db.delete("Anant Delegation", {"from_user": u("pm")})
+		drop_delegations({"from_user": u("pm")})
 		from anant.services.access import clear_delegation_cache
 
 		clear_delegation_cache()
@@ -1513,6 +1539,59 @@ class TestDelegation(AnantTestCase):
 		frappe.set_user(u("so"))
 		self.assertNotIn(task.name, [r.task for r in reviews.queue()])
 		self.assertRaises(frappe.PermissionError, reviews.decide, reviews.open_round(task.name), "Approved", "")
+
+	def test_the_stand_in_holds_the_roles_for_the_dates_only(self):
+		from anant.api.task import answer_delegation, end_delegation, set_delegation
+		from anant.services import delegation_roles
+		from anant.services.access import acting_for
+
+		pm_role = "Anant Project Manager"
+		self.assertNotIn(pm_role, frappe.get_roles(u("so")))
+		frappe.set_user(u("pm"))
+		doc = set_delegation(u("so"), today(), add_days(today(), 3), "Leave")
+		self.assertNotIn(pm_role, frappe.get_roles(u("so")))  # nothing until they accept
+		frappe.set_user(u("so"))
+		answer_delegation(doc["name"], 1)
+		frappe.set_user("Administrator")
+		frappe.clear_cache(user=u("so"))
+		self.assertIn(pm_role, frappe.get_roles(u("so")))
+		self.assertIn(pm_role, frappe.db.get_value("Anant Delegation", doc["name"], "roles_lent"))
+		# still marked as acting for the person away
+		self.assertEqual(acting_for(CAN_DECIDE, user=u("so")), u("pm"))
+		# a save of their User record that drops the role is undone by the daily job
+		frappe.db.delete("Has Role", {"parenttype": "User", "parent": u("so"), "role": pm_role})
+		delegation_roles.daily()
+		frappe.clear_cache(user=u("so"))
+		self.assertIn(pm_role, frappe.get_roles(u("so")))
+		# ended early: the role comes off, their own roles stay
+		frappe.set_user(u("pm"))
+		end_delegation(doc["name"])
+		frappe.set_user("Administrator")
+		frappe.clear_cache(user=u("so"))
+		self.assertNotIn(pm_role, frappe.get_roles(u("so")))
+		self.assertIn("Anant Safety Officer", frappe.get_roles(u("so")))
+
+	def test_later_periods_start_and_finished_ones_end(self):
+		from anant.api.task import answer_delegation, set_delegation
+		from anant.services import delegation_roles
+
+		pm_role = "Anant Project Manager"
+		frappe.set_user(u("pm"))
+		doc = set_delegation(u("so"), add_days(today(), 2), add_days(today(), 4))
+		frappe.set_user(u("so"))
+		answer_delegation(doc["name"], 1)
+		frappe.set_user("Administrator")
+		frappe.clear_cache(user=u("so"))
+		self.assertNotIn(pm_role, frappe.get_roles(u("so")))  # not started yet
+		frappe.db.set_value("Anant Delegation", doc["name"], {"from_date": today()})
+		delegation_roles.daily()
+		frappe.clear_cache(user=u("so"))
+		self.assertIn(pm_role, frappe.get_roles(u("so")))
+		frappe.db.set_value("Anant Delegation", doc["name"], {"from_date": add_days(today(), -3), "to_date": add_days(today(), -1)})
+		delegation_roles.daily()
+		frappe.clear_cache(user=u("so"))
+		self.assertNotIn(pm_role, frappe.get_roles(u("so")))
+		self.assertFalse(frappe.db.get_value("Anant Delegation", doc["name"], "roles_lent"))
 
 	def test_the_delegate_accepts_first(self):
 		from anant.api.task import answer_delegation, set_delegation
@@ -1920,7 +1999,7 @@ class TestReviewLevels(AnantTestCase):
 			)
 		finally:
 			frappe.set_user("Administrator")
-			frappe.db.delete("Anant Delegation", {"from_user": u("pm")})
+			drop_delegations({"from_user": u("pm")})
 			clear_delegation_cache()
 
 	def test_v1_conditions_are_translated(self):
@@ -2106,9 +2185,10 @@ class TestAuditPermissions(AnantTestCase):
 			frappe.set_user("Administrator")
 			_company_settings(company, hide_inspector_from_team=0)
 
-	def test_setting_anant_up_is_never_delegated(self):
+	def test_out_of_office_hands_on_everything_including_setup(self):
 		from anant.services.access import clear_delegation_cache, has_access
 
+		self.assertNotIn("System Manager", frappe.get_roles(u("so")))
 		d = frappe.get_doc(
 			{"doctype": "Anant Delegation", "from_user": "Administrator", "to_user": u("so"),
 			 "from_date": add_days(today(), -1), "to_date": add_days(today(), 1), "reason": "Test", "active": 1,
@@ -2117,10 +2197,14 @@ class TestAuditPermissions(AnantTestCase):
 		try:
 			clear_delegation_cache()
 			self.assertTrue(has_access(CAN_DECIDE, u("so")))
-			self.assertFalse(has_access("setup", u("so")))
+			self.assertTrue(has_access("setup", u("so")))
+			self.assertIn("System Manager", frappe.get_roles(u("so")))
 		finally:
 			frappe.delete_doc("Anant Delegation", d.name, ignore_permissions=True, force=True)
 			clear_delegation_cache()
+		frappe.clear_cache(user=u("so"))
+		self.assertNotIn("System Manager", frappe.get_roles(u("so")))
+		self.assertFalse(has_access("setup", u("so")))
 
 	def test_photo_is_attached_when_readings_are_saved(self):
 		task = self.make_task()
@@ -2138,7 +2222,7 @@ class TestAuditStateMachine(AnantTestCase):
 
 	def tearDown(self):
 		super().tearDown()
-		frappe.db.delete("Anant Delegation", {"from_user": u("pm")})
+		drop_delegations({"from_user": u("pm")})
 		from anant.services.access import clear_delegation_cache
 
 		clear_delegation_cache()
@@ -2545,7 +2629,7 @@ class TestAuditFollowUp(AnantTestCase):
 
 	def tearDown(self):
 		super().tearDown()
-		frappe.db.delete("Anant Delegation", {"from_user": u("sm")})
+		drop_delegations({"from_user": u("sm")})
 		from anant.services.access import clear_delegation_cache
 
 		clear_delegation_cache()
@@ -2797,7 +2881,7 @@ class TestNativeWorkflows(AnantTestCase):
 	@classmethod
 	def tearDownClass(cls):
 		frappe.set_user("Administrator")
-		frappe.db.delete("Anant Delegation", {"from_user": "anant.depthead@example.com"})
+		drop_delegations({"from_user": "anant.depthead@example.com"})
 		_switch(WF)
 		take_all_access(SITE_LEAD, DEPT_HEAD)
 		clear_meanings(NATIVE_A, NATIVE_B, NATIVE_BROKEN)
@@ -2815,7 +2899,7 @@ class TestNativeWorkflows(AnantTestCase):
 		super().tearDown()
 		from anant.services.access import clear_delegation_cache
 
-		frappe.db.delete("Anant Delegation", {"from_user": "anant.depthead@example.com"})
+		drop_delegations({"from_user": "anant.depthead@example.com"})
 		clear_delegation_cache()
 
 	def submitted(self):
@@ -2953,7 +3037,7 @@ class TestSecurityFollowUp(AnantTestCase):
 
 	def tearDown(self):
 		super().tearDown()
-		frappe.db.delete("Anant Delegation", {"from_user": u("pm")})
+		drop_delegations({"from_user": u("pm")})
 		from anant.services.access import clear_delegation_cache
 
 		clear_delegation_cache()
@@ -3505,7 +3589,7 @@ class TestPr4SecurityAndDataSafety(AnantTestCase):
 	def tearDown(self):
 		super().tearDown()
 		frappe.flags.in_import = False
-		frappe.db.delete("Anant Delegation", {"from_user": ["in", [u("pm"), u("owner")]]})
+		drop_delegations({"from_user": ["in", [u("pm"), u("owner")]]})
 		from anant.services.access import clear_delegation_cache
 
 		clear_delegation_cache()

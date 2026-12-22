@@ -564,12 +564,42 @@ def setup():
 	setup_site_role_permissions()
 	lock_service_doctypes()
 	setup_project_access()
+	setup_settings_page_roles()
 	setup_workflow_templates()
 	mark_workflow_templates()
 	set_template_meanings()
 	add_indexes()
 	frappe.db.commit()
 	adopt_workflow()
+
+
+SETTINGS_PAGE = "anant-settings"
+
+
+def setup_settings_page_roles():
+	"""Only people who may set Anant up see the Settings page and its sidebar link. The page itself
+	allows the roles that have that permission out of the box; any other role given it in Role
+	Permission Manager is added through the page's Custom Role (the record "Role Permission for
+	Page and Report" edits), kept to exactly the roles that have the permission."""
+	from anant.constants import CAN_SETUP
+	from anant.services.access import clear_cache, roles_with
+
+	if not frappe.db.exists("Page", SETTINGS_PAGE):
+		return
+	clear_cache()
+	shipped = set(frappe.get_all("Has Role", filters={"parenttype": "Page", "parent": SETTINGS_PAGE}, pluck="role"))
+	extra = sorted(roles_with(CAN_SETUP) - shipped)
+	name = frappe.db.get_value("Custom Role", {"page": SETTINGS_PAGE})
+	if not extra:
+		if name:
+			frappe.delete_doc("Custom Role", name, ignore_permissions=True, force=True)
+		return
+	doc = frappe.get_doc("Custom Role", name) if name else frappe.new_doc("Custom Role")
+	if name and sorted(r.role for r in doc.roles) == extra:
+		return
+	doc.page = SETTINGS_PAGE
+	doc.set("roles", [{"role": r} for r in extra])
+	doc.save(ignore_permissions=True)
 
 
 def mark_workflow_templates():

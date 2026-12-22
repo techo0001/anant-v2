@@ -5,6 +5,12 @@
 // - Connections: the standard screens where the rest is set (permissions, templates, service levels).
 frappe.ui.form.on("Anant Settings", {
 	refresh(frm) {
+		// only people who may set Anant up (their own permission, or covering for someone who has it)
+		if (window.anant && anant.can && !anant.can("SETUP") && frappe.session.user !== "Administrator") {
+			frappe.show_alert({ message: __("You do not have permission to open Anant Settings."), indicator: "orange" });
+			frappe.set_route("anant");
+			return;
+		}
 		anant_workflows(frm);
 		anant_company_settings(frm);
 		anant_standard_screens(frm);

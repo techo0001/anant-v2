@@ -17,6 +17,7 @@
   "active",
   "status",
   "answer_notes",
+  "roles_lent",
   "reason_section",
   "reason"
  ],
@@ -99,6 +100,13 @@
    "depends_on": "eval:doc.status!=\"Waiting for answer\""
   },
   {
+   "fieldname": "roles_lent",
+   "fieldtype": "Small Text",
+   "label": "Roles given for these dates",
+   "read_only": 1,
+   "description": "Roles the person acting got from this out of office. They come off when it ends."
+  },
+  {
    "fieldname": "reason_section",
    "fieldtype": "Section Break"
   },
@@ -110,7 +118,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-22 12:30:00.000000",
+ "modified": "2026-12-22 13:30:00.000000",
  "modified_by": "Administrator",
  "module": "Anant",
  "name": "Anant Delegation",

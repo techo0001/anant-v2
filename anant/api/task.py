@@ -5,7 +5,6 @@ Every method checks access before it does anything and accepts only the HTTP met
 
 import frappe
 from frappe import _
-from frappe.utils import getdate, today
 
 from anant.constants import (
 	CAN_ASSIGN,
@@ -841,12 +840,10 @@ def answer_delegation(name: str, accept: int, notes: str | None = None):
 		doc.active = 0
 	doc.flags.anant_answer = True
 	doc.save(ignore_permissions=True)
-	from anant.services import activity, levels
-	from anant.services.access import clear_delegation_cache
+	# saving it gave them the roles (and task shares) of the person away, from its first day
+	# (AnantDelegation.on_update; a daily job starts later periods and ends finished ones)
+	from anant.services import activity
 
-	clear_delegation_cache()
-	if accept and getdate(doc.from_date) <= getdate(today()) <= getdate(doc.to_date):
-		levels.share_with_delegate(doc.from_user, doc.to_user, doc.company)
 	activity.notify(
 		doc.from_user,
 		(_("{0} accepted to act for you from {1} to {2}") if accept else _("{0} declined to act for you from {1} to {2}")).format(
@@ -864,7 +861,7 @@ def end_delegation(name: str):
 	if doc.from_user != frappe.session.user and not has_access(CAN_SETUP, own_only=True):
 		frappe.throw(_("Only the person who is away can end this."), frappe.PermissionError)
 	doc.active = 0
-	doc.save(ignore_permissions=True)
+	doc.save(ignore_permissions=True)  # takes back the roles it gave (AnantDelegation.on_update)
 	return {"ok": 1}
 
 

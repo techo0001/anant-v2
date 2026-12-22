@@ -69,7 +69,15 @@ class AnantDelegation(Document):
 				)
 			)
 
+	def on_update(self):
+		# the person acting holds the roles of the person away while it is accepted and in its dates
+		from anant.services import delegation_roles
+
+		delegation_roles.sync(self)
+
 	def on_trash(self):
+		from anant.services import delegation_roles
 		from anant.services.access import clear_delegation_cache
 
+		delegation_roles.release(self)
 		clear_delegation_cache()

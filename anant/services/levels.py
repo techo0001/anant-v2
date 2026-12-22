@@ -488,9 +488,10 @@ def _delegates_of(people, task=None) -> list[str]:
 	return out
 
 
-def share_with_delegate(from_user: str, to_user: str, company: str | None = None):
+def share_with_delegate(from_user: str, to_user: str, company: str | None = None, reference=None):
 	"""When someone starts covering for `from_user`, let them open the tasks now waiting at a
-	review level where `from_user` acts."""
+	review level where `from_user` acts. With the delegation as `reference`, the shares are taken
+	back when it ends (delegation_roles.release)."""
 	from anant.services.reviews import OPEN
 	from anant.services.team import share_read
 
@@ -520,7 +521,10 @@ def share_with_delegate(from_user: str, to_user: str, company: str | None = None
 		if not user_can_access_project(to_user, task.get("project"), task.get("company")):
 			continue  # the person covering cannot see this project, so it is not shared with them
 		if from_user in people_at(task, row, team):
-			share_read(task.name, to_user, "Review", _round_for(task.name))
+			if reference is not None:
+				share_read(task.name, to_user, "Out of office", reference)
+			else:
+				share_read(task.name, to_user, "Review", _round_for(task.name))
 
 
 @clears_acting_for

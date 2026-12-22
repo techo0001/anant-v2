@@ -12,9 +12,11 @@ from contextlib import contextmanager
 import frappe
 from frappe import _
 
-from anant.constants import ACCESS_KEYS, ACCESS_LABELS, ACCESS_RULES, CAN_SETUP, HOME_BY_ACCESS
+from anant.constants import ACCESS_KEYS, ACCESS_LABELS, ACCESS_RULES, HOME_BY_ACCESS
 
-NOT_DELEGATED = {CAN_SETUP}
+# Out of office hands on everything the person away has, setting Anant up included (their roles
+# too: delegation_roles). Kept as a set so a permission can be held back again in one place.
+NOT_DELEGATED: set[str] = set()
 
 # roles that cover everyone (or nobody in particular): a permission given to them would open
 # Anant's screens, and the Project access that comes with them, to every user or to visitors
@@ -97,7 +99,11 @@ def access_list(user: str | None = None, own_only: bool = False, company: str | 
 def _own_access(user: str) -> set[str]:
 	if user == "Administrator":
 		return set(ACCESS_KEYS)
-	roles = set(frappe.get_roles(user))
+	from anant.services.delegation_roles import roles_lent_to
+
+	# roles held only while standing in for someone count as theirs (through the delegation), so
+	# what is done with them is marked as acting for that person and stays in their company
+	roles = set(frappe.get_roles(user)) - roles_lent_to(user)
 	return {key for key, key_roles in access_roles().items() if roles & key_roles}
 
 
@@ -495,6 +501,7 @@ def on_permission_change(doc, method=None):
 		return
 	if frappe.flags.in_install or frappe.flags.in_migrate or frappe.flags.in_patch:
 		return
-	from anant.install import setup_project_access
+	from anant.install import setup_project_access, setup_settings_page_roles
 
 	setup_project_access()
+	setup_settings_page_roles()
