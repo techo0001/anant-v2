@@ -99,12 +99,20 @@ def access_list(user: str | None = None, own_only: bool = False, company: str | 
 def _own_access(user: str) -> set[str]:
 	if user == "Administrator":
 		return set(ACCESS_KEYS)
-	from anant.services.delegation_roles import roles_lent_to
-
 	# roles held only while standing in for someone count as theirs (through the delegation), so
 	# what is done with them is marked as acting for that person and stays in their company
-	roles = set(frappe.get_roles(user)) - roles_lent_to(user)
+	roles = own_roles(user)
 	return {key for key, key_roles in access_roles().items() if roles & key_roles}
+
+
+def own_roles(user: str | None = None) -> set[str]:
+	"""The user's roles without those an Out of office lends them (delegation_roles). Anant decides
+	whose step something is from these, so a stand-in acts for the person away (marked so, in their
+	company, never on their own tasks); Frappe's own permission checks see every role."""
+	from anant.services.delegation_roles import roles_lent_to
+
+	user = user or frappe.session.user
+	return set(frappe.get_roles(user)) - roles_lent_to(user)
 
 
 def has_access(key: str, user: str | None = None, own_only: bool = False, company: str | None = None) -> bool:
@@ -156,16 +164,15 @@ def acting_for_workflow_roles(roles, company: str | None = None, user: str | Non
 	"""The person `user` covers for (Out of office) who holds one of the workflow roles `roles`,
 	when `user` does not hold one themselves. None when they hold one, or no delegation covers it
 	for this company."""
-	import frappe.permissions as perms
 
 	user = user or frappe.session.user
 	roles = set(roles or ())
-	if not roles or user == "Administrator" or set(perms.get_roles(user)) & roles:
+	if not roles or user == "Administrator" or own_roles(user) & roles:
 		return None
 	for row in delegations_to(user):
 		if row.company and company and row.company != company:
 			continue
-		if set(perms.get_roles(row.from_user)) & roles:
+		if own_roles(row.from_user) & roles:
 			return row.from_user
 	return None
 

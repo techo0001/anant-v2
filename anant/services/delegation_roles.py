@@ -26,8 +26,11 @@ SHARE_REASON = "Out of office"
 
 def lendable_roles(user: str) -> set[str]:
 	"""The desk roles of `user` that a stand-in can take on."""
+	from anant.services.access import own_roles
+
 	desk = set(frappe.get_all("Role", filters={"desk_access": 1, "disabled": 0}, pluck="name"))
-	return (set(frappe.get_roles(user)) & desk) - NEVER_LENT
+	# their own roles: what someone else lent them is not theirs to pass on
+	return (own_roles(user) & desk) - NEVER_LENT
 
 
 def _lent(doc) -> set[str]:

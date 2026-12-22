@@ -20,6 +20,7 @@ from anant.services.access import (
 	clears_acting_for,
 	delegations_to,
 	has_access,
+	own_roles,
 	require_access,
 	require_any_access,
 	user_can_access_project,
@@ -132,14 +133,13 @@ def _step_for(user, ext, task, approve: bool = True):
 	"""The workflow step `user` may take on the request now, and who they act for (None when it
 	is their own role). A delegate takes the step of the person they cover for, never someone on
 	the task."""
-	import frappe.permissions as perms
 
 	from anant.services.team import is_involved
 
 	if ext.get("needs_higher_approval"):
 		# decided alone by the rule's higher approver (or Administrator); the usual steps do not apply
 		return (HIGHER if extension_rules.is_higher_approver(user, ext) else None), None
-	step = extension_flow.pick(ext, perms.get_roles(user), approve)
+	step = extension_flow.pick(ext, list(own_roles(user)), approve)
 	if step or user == "Administrator":
 		return step, None
 	for row in delegations_to(user):
@@ -147,7 +147,7 @@ def _step_for(user, ext, task, approve: bool = True):
 			continue
 		if is_involved(task, row.from_user):
 			continue
-		step = extension_flow.pick(ext, perms.get_roles(row.from_user), approve)
+		step = extension_flow.pick(ext, list(own_roles(row.from_user)), approve)
 		if step:
 			return step, row.from_user
 	return None, None

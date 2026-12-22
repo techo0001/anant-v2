@@ -23,7 +23,7 @@ from anant.constants import (
 	STAGE_IN_REVIEW,
 )
 from anant.services import activity, workflows
-from anant.services.access import clears_acting_for, require_access, user_can_access_project
+from anant.services.access import clears_acting_for, own_roles, require_access, user_can_access_project
 from anant.services.common import full_name, not_on_own_task
 
 OUTCOMES = ("Recommended approval", "Recommended changes", "Passed on", "Approved", "Sent back", "Skipped")
@@ -84,7 +84,6 @@ def roles_at(workflow: str, state: str, wf_map=None) -> list[str]:
 def acted_role(task, state: str, action: str, user: str | None = None, boss: str | None = None) -> str | None:
 	"""The workflow role someone used to take `action` from `state`: the first role on a matching
 	step that they (or the person they cover for) hold."""
-	import frappe.permissions as perms
 
 	workflow = workflows.active_workflow()
 	if not workflow or not state:
@@ -98,7 +97,7 @@ def acted_role(task, state: str, action: str, user: str | None = None, boss: str
 		return None
 	if user == "Administrator" or len(allowed) == 1:
 		return allowed[0]
-	held = set(perms.get_roles(user)) | (set(perms.get_roles(boss)) if boss else set())
+	held = own_roles(user) | (own_roles(boss) if boss else set())
 	return next((r for r in allowed if r in held), allowed[0])
 
 
@@ -553,7 +552,7 @@ def act(round_name: str, action: str, notes: str | None = None):
 	# level, or for older setups the review or decide permission
 	frappe.flags.anant_acting_for = None
 	boss = acting_for_workflow_roles(roles, task.company, me)
-	if not boss and me != "Administrator" and not (set(frappe.get_roles(me)) & set(roles)):
+	if not boss and me != "Administrator" and not (own_roles(me) & set(roles)):
 		boss = acting_for(CAN_DECIDE if is_final(row, wf_map) else CAN_REVIEW, task.company, me)
 	if boss and is_involved(task, boss):
 		frappe.throw(
@@ -655,7 +654,7 @@ def round_view(rnd, task=None, wf_map=None, actions=None) -> dict:
 def approves_at_a_level(user: str) -> bool:
 	"""True when one of the user's roles takes a step at a review level of a live workflow map (for
 	example a Director who approves through the workflow role, with no Anant permission)."""
-	mine = set(frappe.get_roles(user))
+	mine = own_roles(user)
 	wf_map = workflows.get_map()
 	if not wf_map:
 		return False
@@ -674,7 +673,7 @@ def waiting_steps(user: str | None = None, limit: int = 100) -> list[dict]:
 		return []
 	companies = {None}
 	wf = frappe.get_cached_doc("Workflow", workflow)
-	mine = set(frappe.get_roles(user))
+	mine = own_roles(user)
 	states = set()
 	for company in companies:
 		wf_map = workflows.get_map(company)

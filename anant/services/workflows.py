@@ -1110,7 +1110,9 @@ def transitions_for_many(tasks, user: str | None = None) -> dict[str, list[dict]
 		return out
 
 	wf = frappe.get_cached_doc("Workflow", active_workflow())
-	roles = set(frappe.get_roles(user))
+	from anant.services.access import own_roles
+
+	roles = own_roles(user)
 	by_state: dict[str, list] = {}
 	for tr in wf.transitions:
 		if user == "Administrator" or tr.allowed in roles:
