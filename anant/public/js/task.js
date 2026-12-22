@@ -118,7 +118,7 @@ anant.task_form.menu = (frm, p) => {
 	// the intro bar shows on every tab; the form's dashboard now sits in the Connections tab
 	if (can_act && open && !f.enable_collaboration && !f.enable_extensions && !f.enable_handover) {
 		frm.set_intro(
-			__("Collaboration, Ask for more time, Hand over and Leave this task are switched off. An Anant administrator can turn them on in Anant Settings > Features."),
+			__("Collaboration, Deadline Extension, Hand over and Leave this task are switched off. An Anant administrator can turn them on in Anant Settings > Features."),
 			"yellow"
 		);
 		frm.__anant_intro = true;
@@ -132,7 +132,7 @@ anant.task_form.menu = (frm, p) => {
 		if (f.enable_collaboration)
 			frm.add_custom_button(__("Request collaboration"), () => { anant.dialogs.ask_for_help(task, me && me.share).then(done); }, group);
 		if (p.is_member && f.enable_extensions && !p.open_requests.extension)
-			frm.add_custom_button(__("Ask for more time"), () => { anant.dialogs.ask_for_time(task, frm.doc.exp_end_date).then(done); }, group);
+			frm.add_custom_button(__("Deadline Extension"), () => { anant.dialogs.ask_for_time(task, frm.doc.exp_end_date).then(done); }, group);
 		if (p.is_member && f.enable_handover && !p.open_requests.handover)
 			frm.add_custom_button(__("Leave this task"), () => { anant.dialogs.leave(task, p.exit_checklist).then(done); }, group);
 		// Only people with the "Nominate hand over" permission hand a task over to someone else.

@@ -40,18 +40,16 @@ anant.dialogs.ask_for_time = (task, current_end) =>
 	anant.get("task.extension_rule", { task }).then((rule) => {
 		const limits = [];
 		if (rule) {
-			if (rule.max_days) limits.push(__("up to {0} days per request", [rule.max_days]));
+			if (rule.max_days) limits.push(__("up to {0} days", [rule.max_days]));
 			if (rule.max_extensions) limits.push(__("{0} of {1} extensions used", [rule.extensions_used, rule.max_extensions]));
-			if (rule.min_days_before_due) limits.push(__("ask at least {0} days before the due date", [rule.min_days_before_due]));
+			if (rule.min_days_before_due) limits.push(__("ask {0}+ days before the due date", [rule.min_days_before_due]));
 		}
-		const after = rule && rule.if_not_met === "Send to a higher approver"
-			? __("A request past these limits goes to a higher approver.")
-			: __("A request past these limits cannot be sent.");
+		const after = rule && rule.if_not_met === "Send to a higher approver" ? __("Over the limit goes to a higher approver.") : "";
 		const rule_note = rule && limits.length
-			? `<p class="text-muted small">${anant.esc(__("Rule {0}: {1}.", [rule.name, limits.join(", ")]))} ${anant.esc(after)}</p>`
+			? `<p class="text-muted small">${anant.esc(__("Limits: {0}.", [limits.join(" · ")]))} ${anant.esc(after)}</p>`
 			: "";
 		return anant.dialogs._run(
-			__("Ask for more time"),
+			__("Deadline Extension"),
 			[
 				...(rule_note ? [{ fieldtype: "HTML", fieldname: "rule_note", options: rule_note }] : []),
 				{ fieldtype: "Date", fieldname: "new_end_date", label: __("New due date"), reqd: 1,
@@ -491,7 +489,7 @@ anant.dialogs.decide_request = (r) =>
 				args.days = cint(d.get_value("days"));
 				if (args.days < 1) return frappe.msgprint(__("Give at least 1 day."));
 				if (r.max_days && !r.needs_higher_approval && frappe.session.user !== "Administrator" && args.days > r.max_days)
-					return frappe.msgprint(__("The rule allows up to {0} days per request.", [r.max_days]));
+					return frappe.msgprint(__("Up to {0} days can be given.", [r.max_days]));
 			}
 			if (r.needs_new_owner) {
 				args.to_user = d.get_value("to_user");

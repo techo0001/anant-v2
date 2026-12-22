@@ -58,9 +58,9 @@ def request_extension(task_name: str, new_end_date: str, reason: str, evidence: 
 	frappe.db.get_value("Task", task_name, "name", for_update=True)  # one request at a time
 	task = get_task(task_name)
 	if not is_member(task):
-		frappe.throw(_("Only the task users can ask for more time."), frappe.PermissionError)
+		frappe.throw(_("Only the task users can ask for a Deadline Extension."), frappe.PermissionError)
 	if frappe.db.exists("Anant Deadline Extension", {"task": task.name, "status": "Waiting for approval"}):
-		frappe.throw(_("A request for more time is already waiting on this task."))
+		frappe.throw(_("A Deadline Extension request is already waiting on this task."))
 	current = getdate(task.exp_end_date) if task.exp_end_date else None
 	new = getdate(new_end_date)
 	if current and new <= current:
@@ -184,9 +184,7 @@ def decide_extension(name: str, approve: bool, notes: str | None = None, days: i
 	if not step:
 		if ext.get("needs_higher_approval"):
 			frappe.throw(
-				_("This request went past the rule {0}, so only someone with the {1} role decides it.").format(
-					ext.extension_rule, ext.higher_approver_role
-				),
+				_("Only someone with the {0} role can decide this request.").format(ext.higher_approver_role),
 				frappe.PermissionError,
 			)
 		frappe.throw(_("This step is waiting on someone else."), frappe.PermissionError)
@@ -243,7 +241,7 @@ def _give_days(ext, days: int, higher: bool = False):
 	if days < 1:
 		frappe.throw(_("Give at least 1 day."))
 	if cint(ext.max_days) and days > cint(ext.max_days) and not higher:
-		frappe.throw(_("The rule {0} allows up to {1} days per request.").format(ext.extension_rule, ext.max_days))
+		frappe.throw(_("Up to {0} days can be given.").format(ext.max_days))
 	start = getdate(ext.current_end_date) if ext.current_end_date else getdate(frappe.utils.today())
 	ext.extra_days = days
 	ext.new_end_date = frappe.utils.add_days(start, days)

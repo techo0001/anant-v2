@@ -56,7 +56,7 @@ def _condition_holds(row, task) -> bool:
 
 
 def summary(task) -> dict | None:
-	"""What the rule on `task` asks of a request, for the Ask for more time dialog."""
+	"""What the rule on `task` asks of a request, for the Deadline Extension dialog."""
 	rule = rule_for(task)
 	if not rule:
 		return None
@@ -87,24 +87,22 @@ def check_request(task, user: str, extra_days: int, evidence: str | None):
 	from anant.services.team import task_owner
 
 	if rule.who_can_ask == OWNER_ONLY and task_owner(task) != user:
-		frappe.throw(_("Only the Task Owner can ask for more time on this task ({0}).").format(rule.name), frappe.PermissionError)
+		frappe.throw(_("Only the Task Owner can ask for a Deadline Extension on this task."), frappe.PermissionError)
 	if cint(rule.evidence_required) and not (evidence or "").strip():
-		frappe.throw(_("Add evidence to ask for more time on this task ({0}).").format(rule.name))
+		frappe.throw(_("Add evidence to ask for a Deadline Extension on this task."))
 
 	breaches = []
 	if cint(rule.max_days) and extra_days > cint(rule.max_days):
-		breaches.append(_("Asks for {0} days; the rule allows up to {1} per request.").format(extra_days, rule.max_days))
+		breaches.append(_("{0} days asked, limit {1}").format(extra_days, rule.max_days))
 	used = approved_count(task.name)
 	if cint(rule.max_extensions) and used >= cint(rule.max_extensions):
-		breaches.append(_("This task already had {0} extensions; the rule allows {1}.").format(used, rule.max_extensions))
+		breaches.append(_("{0} extensions already, limit {1}").format(used, rule.max_extensions))
 	if cint(rule.min_days_before_due) and task.get("exp_end_date"):
 		left = date_diff(getdate(task.exp_end_date), getdate(today()))
 		if left < cint(rule.min_days_before_due):
-			breaches.append(
-				_("Asked {0} days before the due date; the rule asks for at least {1}.").format(max(left, 0), rule.min_days_before_due)
-			)
+			breaches.append(_("asked {0} days before the due date, needs {1}").format(max(left, 0), rule.min_days_before_due))
 	if breaches and (rule.if_not_met != ESCALATE or not rule.higher_approver_role):
-		frappe.throw(_("This request does not meet the rule {0}:").format(rule.name) + "<br>" + "<br>".join(breaches))
+		frappe.throw(_("Deadline Extension not allowed: {0}.").format("; ".join(breaches)))
 	return rule, breaches
 
 

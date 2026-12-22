@@ -472,7 +472,7 @@ def decide_time(name: str, approve: int, notes: str | None = None, days: int | N
 @frappe.whitelist(methods=["GET"])
 @requires_feature("enable_extensions")
 def extension_rule(task: str):
-	"""The deadline extension rule on a task, for the Ask for more time dialog (None when no rule
+	"""The deadline extension rule on a task, for the Deadline Extension dialog (None when no rule
 	applies)."""
 	from anant.services import extension_rules
 

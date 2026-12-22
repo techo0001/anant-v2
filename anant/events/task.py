@@ -200,7 +200,7 @@ def _check_protected_fields(doc, before):
 		return
 	labels = ", ".join(_(frappe.get_meta("Task").get_label(f)) for f in changed)
 	frappe.throw(
-		_("Only a project manager can change {0} on a task. Use the Anant requests (for example Ask for more time) instead.").format(labels),
+		_("Only a project manager can change {0} on a task. Use the Anant requests (for example Deadline Extension) instead.").format(labels),
 		frappe.PermissionError,
 		title=_("Not allowed"),
 	)
