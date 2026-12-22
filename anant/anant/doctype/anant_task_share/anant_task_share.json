@@ -41,7 +41,7 @@
    "in_list_view": 1,
    "in_standard_filter": 1,
    "label": "Reason",
-   "options": "Review\nInspection\nInvitation",
+   "options": "Review\nInspection\nInvitation\nOut of office",
    "reqd": 1
   },
   {
@@ -70,7 +70,7 @@
  "in_create": 1,
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-11 18:00:00.000000",
+ "modified": "2026-12-22 13:30:00.000000",
  "modified_by": "Administrator",
  "module": "Anant",
  "name": "Anant Task Share",
