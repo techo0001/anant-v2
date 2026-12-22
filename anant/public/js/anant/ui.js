@@ -43,14 +43,15 @@ anant.ACCESS_LABELS = {
 	LEVEL_REVIEW: __("A review step in the task workflow"),
 };
 
-// Screens in sidebar order, with the permissions that show them.
+// Screens in sidebar order, with the permissions that show them and, for some, the feature switch
+// in Anant Settings that has to be on.
 anant.SCREENS = [
 	{ route: "anant-my-work", label: __("My Work"), icon: "house", access: ["WORK"] },
 	{ route: "anant-team-board", label: __("Team Board"), icon: "layout-dashboard", access: ["DECIDE"] },
 	{ route: "anant-approvals", label: __("Approvals"), icon: "inbox", access: ["DECIDE"] },
 	{ route: "anant-review-queue", label: __("Review Queue"), icon: "clipboard-check", access: ["REVIEW", "DECIDE", "LEVEL_REVIEW"] },
-	{ route: "anant-quality-inspections", label: __("Quality inspections"), icon: "badge-check", access: ["QUALITY", "MANAGE_QUALITY", "DECIDE"] },
-	{ route: "anant-safety-inspections", label: __("Safety inspections"), icon: "shield-check", access: ["SAFETY", "MANAGE_SAFETY", "DECIDE"] },
+	{ route: "anant-quality-inspections", label: __("Quality inspections"), icon: "badge-check", access: ["QUALITY", "MANAGE_QUALITY", "DECIDE"], feature: "enable_quality_checks" },
+	{ route: "anant-safety-inspections", label: __("Safety inspections"), icon: "shield-check", access: ["SAFETY", "MANAGE_SAFETY", "DECIDE"], feature: "enable_safety_checks" },
 	{ route: "query-report/Anant Task Delivery", label: __("Reports"), icon: "chart-column", access: ["REPORTS"] },
 	{ route: "anant-settings", label: __("Settings"), icon: "sliders-horizontal", access: ["SETUP"] },
 	{ route: "anant-help", label: __("Help"), icon: "circle-question-mark", access: Object.keys(anant.ACCESS) },
@@ -61,6 +62,20 @@ anant.can = (key) => (anant.boot().access || []).includes(anant.ACCESS[key] || k
 anant.feature = (key) => !!(anant.boot().features || {})[key];
 
 anant.esc = (v) => frappe.utils.escape_html(v == null ? "" : String(v));
+
+// Screens whose feature is switched off in Anant Settings leave the sidebar. Frappe builds the
+// sidebar on the server from permissions alone, so this is a style rule on the screen's link; it
+// keeps working when the desk redraws the sidebar. Run again after Anant Settings is saved.
+anant.ui.hide_switched_off = () => {
+	const off = anant.SCREENS.filter((s) => s.feature && !anant.feature(s.feature));
+	const css = off
+		.map((s) => `.sidebar-item-container:has(a.item-anchor[href$="/${s.route}"]) { display: none; }`)
+		.join("\n");
+	let $style = $("#anant-switched-off");
+	if (!$style.length) $style = $('<style id="anant-switched-off"></style>').appendTo("head");
+	$style.text(css);
+};
+$(() => frappe.boot && anant.ui.hide_switched_off());
 
 anant.ui.stage = (key) => anant.STAGES.find((s) => s.key === key) || anant.STAGES[0];
 
@@ -185,7 +200,12 @@ anant.ui.delegation_banner = (info) => {
 // quality and safety managers), so they need not open My Work to set it.
 anant.ui.out_of_office_button = (page, refresh) => {
 	if (!["DECIDE", "REVIEW", "MANAGE_QUALITY", "MANAGE_SAFETY"].some((k) => anant.can(k))) return;
-	page.add_inner_button(__("Out of office"), () => anant.dialogs.out_of_office().then(() => refresh()));
+	// The handler returns nothing on purpose: Frappe shows a page button as busy until a promise it
+	// returns settles, and the dialog's promise only settles on Save, so closing the dialog would
+	// leave the button spinning and unclickable.
+	page.add_inner_button(__("Out of office"), () => {
+		anant.dialogs.out_of_office().then(() => refresh());
+	});
 };
 anant.ui.bind_delegation = ($el, refresh) =>
 	$el.find("[data-end-delegation]").on("click", function () {
@@ -682,6 +702,13 @@ anant.ui.register = (name, title, build, opts = {}) => {
 	frappe.pages[name].on_page_load = function (wrapper) {
 		let render = () => {};
 		const page = anant.ui.page(wrapper, title, { on_refresh: () => render() });
+		const screen = anant.SCREENS.find((s) => s.route === name);
+		if (screen && screen.feature && !anant.feature(screen.feature)) {
+			page.$body.html(anant.ui.empty(
+				__("{0} are switched off. An Anant administrator can turn them on in Anant Settings > Features.", [title])
+			));
+			return;
+		}
 		const missing = anant.ui.missing_access(name);
 		if (missing) {
 			page.$body.html(anant.ui.empty(

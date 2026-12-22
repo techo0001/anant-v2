@@ -10,6 +10,13 @@ frappe.ui.form.on("Anant Settings", {
 		anant_standard_screens(frm);
 		anant_connected_apps(frm);
 	},
+	after_save(frm) {
+		// Show or hide the inspection screens in the sidebar straight away, without a reload.
+		const boot = (frappe.boot.anant = frappe.boot.anant || { access: [], features: {} });
+		boot.features = boot.features || {};
+		for (const key of ["enable_quality_checks", "enable_safety_checks"]) boot.features[key] = !!frm.doc[key];
+		if (window.anant && anant.ui && anant.ui.hide_switched_off) anant.ui.hide_switched_off();
+	},
 });
 
 // ---------------------------------------------------------------- Connected apps
