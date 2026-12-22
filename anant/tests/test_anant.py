@@ -2111,7 +2111,8 @@ class TestAuditPermissions(AnantTestCase):
 
 		d = frappe.get_doc(
 			{"doctype": "Anant Delegation", "from_user": "Administrator", "to_user": u("so"),
-			 "from_date": add_days(today(), -1), "to_date": add_days(today(), 1), "reason": "Test", "active": 1}
+			 "from_date": add_days(today(), -1), "to_date": add_days(today(), 1), "reason": "Test", "active": 1,
+			 "status": "Accepted"}
 		).insert(ignore_permissions=True)
 		try:
 			clear_delegation_cache()
@@ -3023,6 +3024,7 @@ class TestSecurityFollowUp(AnantTestCase):
 				"to_date": add_days(today(), 2),
 				"company": first,
 				"active": 1,
+				"status": "Accepted",
 			}
 		).insert()
 		from anant.services.access import clear_delegation_cache

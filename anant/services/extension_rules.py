@@ -141,6 +141,7 @@ def decide_alone(ext, approve: bool):
 	"""A higher approver's decision: take the request's workflow steps through to Approved (or
 	Rejected) in one go, whatever step it was waiting at."""
 	from anant.services import extension_flow
+	from anant.services.access import lent_roles
 
 	wf = extension_flow.workflow()
 	roles = [t.allowed for t in wf.transitions] if wf else []
@@ -150,5 +151,7 @@ def decide_alone(ext, approve: bool):
 		step = extension_flow.pick(ext, roles, approve)
 		if not step:
 			frappe.throw(_("The approval workflow has no step to {0} this request.").format(_("approve") if approve else _("reject")))
-		extension_flow.run(ext, step)
+		# the standard workflow checks the step's role on save; the higher approver may not hold it
+		with lent_roles({step.allowed}):
+			extension_flow.run(ext, step)
 	return ext

@@ -311,6 +311,20 @@ def acting_roles(boss: str | None):
 		frappe.local.anant_borrowed_roles = before
 
 
+@contextmanager
+def lent_roles(roles):
+	"""The signed-in user has `roles` as well, for this block only: a deadline extension rule's
+	higher approver takes the request's workflow steps, whose roles they need not hold. The caller
+	has already checked that they may decide."""
+	_install_role_hooks()
+	before = getattr(frappe.local, "anant_borrowed_roles", None)
+	frappe.local.anant_borrowed_roles = (frappe.session.user, set(roles))
+	try:
+		yield
+	finally:
+		frappe.local.anant_borrowed_roles = before
+
+
 def can_act_on(task, key: str, user: str | None = None) -> bool:
 	"""Has the permission for this task: their own, or through a delegation that covers the task's
 	company from someone who is not on the task."""
