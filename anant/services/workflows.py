@@ -1024,8 +1024,11 @@ def transitions_for(task) -> list[dict]:
 		return []
 	wf_map = get_map(task.company)
 	rows = {r.workflow_state: r for r in (wf_map.states if wf_map else [])}
+	from anant.services.access import without_lent_roles
+
 	try:
-		transitions = get_transitions(task)
+		with without_lent_roles():
+			transitions = get_transitions(task)
 	except frappe.PermissionError:
 		return []
 	except Exception:

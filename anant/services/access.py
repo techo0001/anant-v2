@@ -285,10 +285,14 @@ def _install_role_hooks():
 	def wrap(base):
 		def roles(username=None, *args, **kwargs):
 			out = base(username, *args, **kwargs)
+			who = username or frappe.session.user
+			hidden = getattr(frappe.local, "anant_hidden_roles", None)
 			state = getattr(frappe.local, "anant_borrowed_roles", None)
+			if hidden and who == hidden[0]:
+				out = sorted(set(out) - hidden[1])
 			if state:
 				me, extra = state
-				if (username or frappe.session.user) == me:
+				if who == me:
 					return sorted(set(out) | extra)
 			return out
 
@@ -322,6 +326,27 @@ def acting_roles(boss: str | None):
 		yield
 	finally:
 		frappe.local.anant_borrowed_roles = before
+
+
+@contextmanager
+def without_lent_roles():
+	"""Inside this block the standard workflow sees the signed-in user without the roles an Out of
+	office lends them (roles borrowed for the person they act for, acting_roles, still count), so
+	the steps Anant offers are their own or are taken for that person."""
+	from anant.services.delegation_roles import roles_lent_to
+
+	user = frappe.session.user
+	hide = roles_lent_to(user)
+	if not hide:
+		yield
+		return
+	_install_role_hooks()
+	before = getattr(frappe.local, "anant_hidden_roles", None)
+	frappe.local.anant_hidden_roles = (user, set(hide))
+	try:
+		yield
+	finally:
+		frappe.local.anant_hidden_roles = before
 
 
 @contextmanager
