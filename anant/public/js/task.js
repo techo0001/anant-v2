@@ -140,16 +140,11 @@ anant.task_form.menu = (frm, p) => {
 			frm.add_custom_button(__("Hand over task"), () => { anant.dialogs.hand_over(task, p.team).then(done); }, group);
 	}
 
-	// The forward step as the main button, other steps under "Next step". the standard Actions
-	// menu still lists every workflow step.
+	// The forward step as the main button. The other steps are in the standard Actions menu, which
+	// lists every workflow step.
 	if (!open || p.stopped_by) return;
-	const steps = p.transitions || [];
-	const forward = anant.ui.forward_step(steps);
-	const run = (t) => anant.dialogs.run_step(task, t).then(done);
-	if (forward) frm.add_custom_button(__(forward.action), () => { run(forward); }).addClass("btn-primary");
-	steps
-		.filter((t) => t !== forward)
-		.forEach((t) => frm.add_custom_button(__(t.action), () => { run(t); }, __("Next step")));
+	const forward = anant.ui.forward_step(p.transitions || []);
+	if (forward) frm.add_custom_button(__(forward.action), () => { anant.dialogs.run_step(task, forward).then(done); }).addClass("btn-primary");
 };
 
 anant.task_form.panel = (frm, p) => {

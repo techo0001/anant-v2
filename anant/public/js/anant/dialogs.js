@@ -34,21 +34,39 @@ anant.dialogs._run = (title, fields, primary, method, build_args, opts = {}) =>
 		if (opts.on_show) opts.on_show(d);
 	});
 
+// The task's deadline extension rule (if any) shapes the dialog: what it allows and asks for is
+// said up front, and evidence becomes required when the rule says so.
 anant.dialogs.ask_for_time = (task, current_end) =>
-	anant.dialogs._run(
-		__("Ask for more time"),
-		[
-			{ fieldtype: "Date", fieldname: "new_end_date", label: __("New due date"), reqd: 1,
-				description: current_end ? __("Now due {0}", [anant.ui.date(current_end)]) : "" },
-			{ fieldtype: "Small Text", fieldname: "reason", label: __("Why do you need more time?"), reqd: 1 },
-			{ fieldtype: "Attach", fieldname: "evidence", label: __("Evidence"),
-				description: __("Add evidence such as delivery notes or photos") },
-		],
-		__("Send request"),
-		"task.ask_for_time",
-		(v) => ({ task, ...v }),
-		{ done: __("Request sent"), intro: __("Your project manager approves first. Some companies add a second step.") }
-	);
+	anant.get("task.extension_rule", { task }).then((rule) => {
+		const limits = [];
+		if (rule) {
+			if (rule.max_days) limits.push(__("up to {0} days per request", [rule.max_days]));
+			if (rule.max_extensions) limits.push(__("{0} of {1} extensions used", [rule.extensions_used, rule.max_extensions]));
+			if (rule.min_days_before_due) limits.push(__("ask at least {0} days before the due date", [rule.min_days_before_due]));
+		}
+		const after = rule && rule.if_not_met === "Send to a higher approver"
+			? __("A request past these limits goes to a higher approver.")
+			: __("A request past these limits cannot be sent.");
+		const rule_note = rule && limits.length
+			? `<p class="text-muted small">${anant.esc(__("Rule {0}: {1}.", [rule.name, limits.join(", ")]))} ${anant.esc(after)}</p>`
+			: "";
+		return anant.dialogs._run(
+			__("Ask for more time"),
+			[
+				...(rule_note ? [{ fieldtype: "HTML", fieldname: "rule_note", options: rule_note }] : []),
+				{ fieldtype: "Date", fieldname: "new_end_date", label: __("New due date"), reqd: 1,
+					description: current_end ? __("Now due {0}", [anant.ui.date(current_end)]) : "" },
+				{ fieldtype: "Small Text", fieldname: "reason", label: __("Why do you need more time?"), reqd: 1 },
+				{ fieldtype: "Attach", fieldname: "evidence", label: __("Evidence"), reqd: rule && rule.evidence_required ? 1 : 0,
+					description: __("Add evidence such as delivery notes or photos") },
+			],
+			__("Send request"),
+			"task.ask_for_time",
+			(v) => ({ task, new_end_date: v.new_end_date, reason: v.reason, evidence: v.evidence }),
+			{ done: __("Request sent"),
+				intro: __("Your project manager decides, and says how many days you get. Some companies add a second step.") }
+		);
+	});
 
 // Hand over a task (project managers only): from its owner (or another of its users) to someone
 // new. The new owner accepts and that completes it: the manager starting it is the approval.
@@ -422,6 +440,9 @@ anant.dialogs.decide_request = (r) =>
 			rows.push([__("Now due"), anant.esc(anant.ui.date(r.current_end_date) || __("No due date"))]);
 			rows.push([__("New due date"), `${anant.esc(anant.ui.date(r.new_end_date))} ${r.extra_days > 0 ? `<span class="anant-detail-badge">+${cint(r.extra_days)} ${__("days")}</span>` : ""}`]);
 			rows.push([__("Step"), anant.esc(r.step_label || "")]);
+			if (r.rule) rows.push([__("Rule"), anant.esc(r.rule)]);
+			if (r.needs_higher_approval && r.rule_breaches)
+				rows.push([__("Why it came to you"), `<div class="anant-summary-reason">${anant.esc(r.rule_breaches)}</div>`]);
 		}
 		if (r.kind === "handover" || r.kind === "leave") {
 			if (!r.needs_new_owner) {
@@ -448,6 +469,9 @@ anant.dialogs.decide_request = (r) =>
 			size: "large",
 			fields: [
 				{ fieldtype: "HTML", fieldname: "summary" },
+				...(r.kind === "extension" ? [{ fieldtype: "Int", fieldname: "days", label: __("Days to give"), default: r.extra_days || r.asked_days || 1,
+					description: [__("Asked for {0} days.", [r.asked_days || r.extra_days || 0]),
+						r.max_days && !r.needs_higher_approval ? __("The rule allows up to {0}.", [r.max_days]) : ""].filter(Boolean).join(" ") }] : []),
 				...(r.needs_new_owner ? [{ fieldtype: "Link", fieldname: "to_user", label: __("New owner"), options: "User",
 					description: __("{0} owns this task. Pick who owns it next before you approve.", [anant.esc(r.from_name || "")]),
 					get_query: () => ({ filters: { enabled: 1, user_type: "System User" } }) }] : []),
@@ -463,6 +487,12 @@ anant.dialogs.decide_request = (r) =>
 				return;
 			}
 			const args = { name: r.name, approve: approve ? 1 : 0, notes };
+			if (r.kind === "extension" && approve) {
+				args.days = cint(d.get_value("days"));
+				if (args.days < 1) return frappe.msgprint(__("Give at least 1 day."));
+				if (r.max_days && !r.needs_higher_approval && frappe.session.user !== "Administrator" && args.days > r.max_days)
+					return frappe.msgprint(__("The rule allows up to {0} days per request.", [r.max_days]));
+			}
 			if (r.needs_new_owner) {
 				args.to_user = d.get_value("to_user");
 				if (approve && !args.to_user) return frappe.msgprint(__("Pick the new owner before you approve."));

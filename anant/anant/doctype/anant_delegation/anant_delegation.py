@@ -12,7 +12,9 @@ class AnantDelegation(Document):
 		from anant.services.access import clear_delegation_cache, has_access
 
 		me = frappe.session.user
-		if self.from_user != me and me != "Administrator" and not has_access(CAN_SETUP, me, own_only=True):
+		# the person named answers (accepts or declines) on their own record
+		answering = self.flags.anant_answer and me == self.to_user
+		if not answering and self.from_user != me and me != "Administrator" and not has_access(CAN_SETUP, me, own_only=True):
 			frappe.throw(_("You can only hand your own work to someone while you are away."), frappe.PermissionError)
 		if self.from_user == self.to_user:
 			frappe.throw(_("Pick someone other than the person who is away."))

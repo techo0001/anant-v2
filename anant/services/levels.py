@@ -473,7 +473,7 @@ def _delegates_of(people, task=None) -> list[str]:
 	day = frappe.utils.today()
 	rows = frappe.get_all(
 		"Anant Delegation",
-		filters={"from_user": ["in", list(people)], "active": 1, "from_date": ["<=", day], "to_date": [">=", day]},
+		filters={"from_user": ["in", list(people)], "active": 1, "status": "Accepted", "from_date": ["<=", day], "to_date": [">=", day]},
 		fields=["to_user", "company"],
 	)
 	out = []

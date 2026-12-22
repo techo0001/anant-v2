@@ -11,10 +11,10 @@ frappe.ui.form.on("Anant Settings", {
 		anant_connected_apps(frm);
 	},
 	after_save(frm) {
-		// Show or hide the inspection screens in the sidebar straight away, without a reload.
+		// Show or hide the Review Queue and inspection screens in the sidebar straight away, without a reload.
 		const boot = (frappe.boot.anant = frappe.boot.anant || { access: [], features: {} });
 		boot.features = boot.features || {};
-		for (const key of ["enable_quality_checks", "enable_safety_checks"]) boot.features[key] = !!frm.doc[key];
+		for (const key of ["enable_reviews", "enable_quality_checks", "enable_safety_checks"]) boot.features[key] = !!frm.doc[key];
 		if (window.anant && anant.ui && anant.ui.hide_switched_off) anant.ui.hide_switched_off();
 	},
 });
@@ -265,6 +265,7 @@ const ANANT_STANDARD_SCREENS = [
 		items: [
 			["/desk/workflow?document_type=Task", __("Workflow")],
 			["/desk/task/view/kanban/Anant%20Stages", __("Stage board")],
+			["/desk/anant-deadline-extension-rule", __("Deadline extension rules")],
 		],
 	},
 	{

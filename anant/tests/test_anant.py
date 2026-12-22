@@ -94,6 +94,20 @@ def u(key):
 	return USERS[key][0]
 
 
+def delegate_and_accept(to_user, from_date, to_date, reason=None, company=None):
+	"""Out of office from the signed-in user to `to_user`, accepted by `to_user`, as it is used."""
+	from anant.api.task import answer_delegation, set_delegation
+	from anant.services.access import clear_delegation_cache
+
+	me = frappe.session.user
+	doc = set_delegation(to_user, from_date, to_date, reason, company)
+	frappe.set_user(to_user)
+	answer_delegation(doc["name"], 1)
+	frappe.set_user(me)
+	clear_delegation_cache()
+	return doc
+
+
 class AnantTestCase(IntegrationTestCase):
 	@classmethod
 	def setUpClass(cls):
@@ -508,6 +522,86 @@ class TestRequests(AnantTestCase):
 		frappe.set_user("Administrator")
 		task.reload()
 		self.assertEqual([r.user for r in task.anant_team], [u("owner")])
+
+
+
+class TestExtensionRules(AnantTestCase):
+	def tearDown(self):
+		frappe.set_user("Administrator")
+		frappe.db.delete("Anant Deadline Extension Rule", {"rule_name": ["like", "Test rule%"]})
+		frappe.clear_cache(doctype="Anant Deadline Extension Rule")
+		super().tearDown()
+
+	def rule(self, **values):
+		frappe.set_user("Administrator")
+		doc = frappe.get_doc(
+			{"doctype": "Anant Deadline Extension Rule", "rule_name": f"Test rule {frappe.generate_hash(length=5)}", "sort_order": 1, **values}
+		).insert()
+		return doc
+
+	def ask(self, task, days, user="owner", evidence=None):
+		frappe.set_user(u(user))
+		return requests.request_extension(task.name, add_days(task.exp_end_date, days), "Rain", evidence)
+
+	def test_a_rule_that_blocks(self):
+		self.rule(max_days=3)
+		task = self.make_task()
+		self.assertRaises(frappe.ValidationError, self.ask, task, 5)
+		ext = self.ask(task, 2)
+		self.assertEqual((ext.extension_rule is not None, ext.max_days, ext.needs_higher_approval), (True, 3, 0))
+
+	def test_who_can_ask_and_evidence(self):
+		self.rule(who_can_ask="Task Owner only", evidence_required=1)
+		task = self.make_task(helpers=["helper"])
+		self.assertRaises(frappe.PermissionError, self.ask, task, 2, "helper", "/files/note.pdf")
+		self.assertRaises(frappe.ValidationError, self.ask, task, 2)
+		self.assertTrue(self.ask(task, 2, evidence="/files/note.pdf"))
+
+	def test_condition_and_scope(self):
+		from anant.services import extension_rules
+
+		self.rule(condition='priority == "Urgent"', max_days=1)
+		task = self.make_task()
+		frappe.db.set_value("Task", task.name, "priority", "Medium")
+		task.reload()
+		self.assertIsNone(extension_rules.rule_for(task))
+		frappe.db.set_value("Task", task.name, "priority", "Urgent")
+		task.reload()
+		self.assertTrue(extension_rules.rule_for(task))
+		self.assertRaises(frappe.ValidationError, self.rule, condition="priority ==")
+
+	def test_past_the_rule_goes_to_the_higher_approver(self):
+		self.rule(max_days=3, if_not_met="Send to a higher approver", higher_approver_role="Anant Safety Manager")
+		task = self.make_task()
+		ext = self.ask(task, 6)
+		self.assertEqual((ext.needs_higher_approval, ext.higher_approver_role), (1, "Anant Safety Manager"))
+		self.assertIn(u("sm"), requests.step_approvers(ext))
+		self.assertNotIn(u("pm"), requests.step_approvers(ext))
+		frappe.set_user(u("pm"))
+		self.assertRaises(frappe.PermissionError, requests.decide_extension, ext.name, True)
+		frappe.set_user(u("sm"))
+		ext = requests.decide_extension(ext.name, True, "Allowed this once")
+		self.assertEqual((ext.status, ext.decided_by), ("Approved", u("sm")))
+		self.assertEqual(getdate(frappe.db.get_value("Task", task.name, "exp_end_date")), getdate(add_days(task.exp_end_date, 6)))
+
+	def test_the_approver_decides_the_days(self):
+		self.rule(max_days=5)
+		task = self.make_task()
+		ext = self.ask(task, 4)
+		frappe.set_user(u("pm"))
+		self.assertRaises(frappe.ValidationError, requests.decide_extension, ext.name, True, None, 7)
+		ext = requests.decide_extension(ext.name, True, "Two days is enough", 2)
+		self.assertEqual((ext.status, ext.asked_days, ext.extra_days), ("Approved", 4, 2))
+		self.assertEqual(getdate(frappe.db.get_value("Task", task.name, "exp_end_date")), getdate(add_days(task.exp_end_date, 2)))
+
+	def test_most_extensions_per_task(self):
+		self.rule(max_extensions=1)
+		task = self.make_task()
+		ext = self.ask(task, 2)
+		frappe.set_user(u("pm"))
+		requests.decide_extension(ext.name, True)
+		task.reload()
+		self.assertRaises(frappe.ValidationError, self.ask, task, 2)
 
 
 class TestProjectAccess(AnantTestCase):
@@ -1384,9 +1478,8 @@ class TestDelegation(AnantTestCase):
 
 	def _delegate(self):
 		frappe.set_user(u("pm"))
-		from anant.api.task import set_delegation
 
-		set_delegation(u("so"), add_days(today(), -1), add_days(today(), 3), "Leave")
+		delegate_and_accept(u("so"), add_days(today(), -1), add_days(today(), 3), "Leave")
 		from anant.services.access import clear_delegation_cache
 
 		clear_delegation_cache()
@@ -1420,6 +1513,36 @@ class TestDelegation(AnantTestCase):
 		frappe.set_user(u("so"))
 		self.assertNotIn(task.name, [r.task for r in reviews.queue()])
 		self.assertRaises(frappe.PermissionError, reviews.decide, reviews.open_round(task.name), "Approved", "")
+
+	def test_the_delegate_accepts_first(self):
+		from anant.api.task import answer_delegation, set_delegation
+		from anant.services.access import clear_delegation_cache, has_access
+
+		frappe.set_user(u("pm"))
+		doc = set_delegation(u("so"), add_days(today(), -1), add_days(today(), 3), "Leave")
+		clear_delegation_cache()
+		self.assertFalse(has_access(CAN_DECIDE, u("so")))
+		self.assertRaises(frappe.PermissionError, answer_delegation, doc["name"], 1)
+		frappe.set_user(u("so"))
+		self.assertIn(doc["name"], [r.name for r in requests.pending_for() if r.kind == "delegation"])
+		self.assertRaises(frappe.ValidationError, answer_delegation, doc["name"], 0)
+		answer_delegation(doc["name"], 1)
+		clear_delegation_cache()
+		self.assertTrue(has_access(CAN_DECIDE, u("so")))
+		self.assertRaises(frappe.ValidationError, answer_delegation, doc["name"], 0, "Changed my mind")
+
+	def test_a_declined_delegation_ends(self):
+		from anant.api.task import answer_delegation, set_delegation
+		from anant.services.access import clear_delegation_cache, has_access
+
+		frappe.set_user(u("pm"))
+		doc = set_delegation(u("so"), today(), add_days(today(), 2))
+		frappe.set_user(u("so"))
+		answer_delegation(doc["name"], 0, "On leave myself")
+		clear_delegation_cache()
+		self.assertFalse(has_access(CAN_DECIDE, u("so")))
+		row = frappe.db.get_value("Anant Delegation", doc["name"], ["status", "active", "answer_notes"], as_dict=True)
+		self.assertEqual((row.status, row.active, row.answer_notes), ("Declined", 0, "On leave myself"))
 
 	def test_no_self_delegation_or_overlap(self):
 		frappe.set_user(u("pm"))
@@ -1766,11 +1889,10 @@ class TestReviewLevels(AnantTestCase):
 		self.assertEqual(doc.steps[0].outcome, "Skipped")
 
 	def test_reviewer_covering_for_pm_decides_at_final_level(self):
-		from anant.api.task import set_delegation
 		from anant.services.access import acting_roles, clear_delegation_cache
 
 		frappe.set_user(u("pm"))
-		set_delegation(u("reviewer"), add_days(today(), -1), add_days(today(), 3), "Leave")
+		delegate_and_accept(u("reviewer"), add_days(today(), -1), add_days(today(), 3), "Leave")
 		clear_delegation_cache()
 		try:
 			task = self.submitted()
@@ -2072,10 +2194,9 @@ class TestAuditStateMachine(AnantTestCase):
 
 	def test_delegate_approval_moves_the_task(self):
 		frappe.set_user(u("pm"))
-		from anant.api.task import set_delegation
 		from anant.services.access import clear_delegation_cache
 
-		set_delegation(u("so"), add_days(today(), -1), add_days(today(), 3), "Leave")
+		delegate_and_accept(u("so"), add_days(today(), -1), add_days(today(), 3), "Leave")
 		clear_delegation_cache()
 		task = self.make_task()
 		task = self.act("owner", task, "Start")
@@ -2532,14 +2653,13 @@ class TestAuditFollowUp(AnantTestCase):
 		self.assertFalse(frappe.db.get_value("File", theirs.name, "attached_to_name"))
 
 	def test_planned_checks_follow_delegation_company(self):
-		from anant.api.task import set_delegation
 		from anant.services.access import clear_delegation_cache
 
 		company_a, company_b = _other_company()
 		if not company_a:
 			self.skipTest("needs a company")
 		frappe.set_user(u("sm"))
-		set_delegation(u("reviewer"), add_days(today(), -1), add_days(today(), 3), "Leave", company_b)
+		delegate_and_accept(u("reviewer"), add_days(today(), -1), add_days(today(), 3), "Leave", company_b)
 		clear_delegation_cache()
 		task = self.make_task()
 		frappe.db.set_value("Task", task.name, "company", company_a)
@@ -2762,7 +2882,6 @@ class TestNativeWorkflows(AnantTestCase):
 		self.assertRaises(frappe.PermissionError, levels.act, reviews.open_round(task2.name), "Recommend", "")
 
 	def test_delegate_for_a_custom_approver_role(self):
-		from anant.api.task import set_delegation
 		from anant.services.access import clear_delegation_cache
 
 		task = self.submitted()
@@ -2771,7 +2890,7 @@ class TestNativeWorkflows(AnantTestCase):
 		levels.act(rnd, "Recommend", "")
 		self.assertTrue(levels.approves_at_a_level("anant.depthead@example.com"))
 		frappe.set_user("anant.depthead@example.com")
-		set_delegation(u("reviewer"), add_days(today(), -1), add_days(today(), 3), "Leave")
+		delegate_and_accept(u("reviewer"), add_days(today(), -1), add_days(today(), 3), "Leave")
 		clear_delegation_cache()
 		frappe.set_user(u("reviewer"))
 		row = next(r for r in reviews.queue() if r.task == task.name)

@@ -114,7 +114,7 @@ def clear_delegation_cache():
 
 
 def delegations_to(user: str) -> list:
-	"""Active delegations naming `user` as the person acting, for today."""
+	"""Active delegations naming `user` as the person acting, for today, that they accepted."""
 	cache = getattr(frappe.local, "anant_delegations", None)
 	if cache is None:
 		cache = frappe.local.anant_delegations = {}
@@ -123,7 +123,7 @@ def delegations_to(user: str) -> list:
 		cache[user] = (
 			frappe.get_all(
 				"Anant Delegation",
-				filters={"to_user": user, "active": 1, "from_date": ["<=", day], "to_date": [">=", day]},
+				filters={"to_user": user, "active": 1, "status": "Accepted", "from_date": ["<=", day], "to_date": [">=", day]},
 				fields=["name", "from_user", "company"],
 			)
 			if frappe.db.table_exists("Anant Delegation")
