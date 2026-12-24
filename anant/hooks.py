@@ -110,8 +110,10 @@ ignore_links_on_delete = ["Anant Activity", "Anant Task Share"]
 
 # Performance points (EPS) will plug in later by reading the Anant Activity log.
 
-# No scheduled jobs of Anant's own: service levels are standard Service Level Agreements (their
-# hourly job marks late records), and alerts and reminders are standard Notifications.
+# Service levels are standard Service Level Agreements (their hourly job marks late records), and
+# alerts and reminders are standard Notifications. Anant's one job: Out of office roles start on
+# a period's first day and come off after its last.
+scheduler_events = {"daily": ["anant.services.delegation_roles.daily"]}
 
 # Used by the check certificates: the inspector's name, or "Assigned inspector" under blind audit.
 jinja = {"methods": ["anant.services.checks.anant_inspector_name", "anant.services.templates.anant_reading"]}

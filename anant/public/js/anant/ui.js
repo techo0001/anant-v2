@@ -44,16 +44,20 @@ anant.ACCESS_LABELS = {
 };
 
 // Screens in sidebar order, with the permissions that show them and, for some, the feature switch
-// in Anant Settings that has to be on.
+// in Anant Settings that has to be on. hide_without_access: the sidebar link itself is hidden from
+// people without one of those permissions.
 anant.SCREENS = [
 	{ route: "anant-my-work", label: __("My Work"), icon: "house", access: ["WORK"] },
 	{ route: "anant-team-board", label: __("Team Board"), icon: "layout-dashboard", access: ["DECIDE"] },
 	{ route: "anant-approvals", label: __("Approvals"), icon: "inbox", access: ["DECIDE"] },
-	{ route: "anant-review-queue", label: __("Review Queue"), icon: "clipboard-check", access: ["REVIEW", "DECIDE", "LEVEL_REVIEW"] },
-	{ route: "anant-quality-inspections", label: __("Quality inspections"), icon: "badge-check", access: ["QUALITY", "MANAGE_QUALITY", "DECIDE"], feature: "enable_quality_checks" },
-	{ route: "anant-safety-inspections", label: __("Safety inspections"), icon: "shield-check", access: ["SAFETY", "MANAGE_SAFETY", "DECIDE"], feature: "enable_safety_checks" },
+	{ route: "anant-review-queue", label: __("Review Queue"), icon: "clipboard-check", access: ["REVIEW", "DECIDE", "LEVEL_REVIEW"],
+		feature: "enable_reviews", feature_label: __("Reviews") },
+	{ route: "anant-quality-inspections", label: __("Quality inspections"), icon: "badge-check", access: ["QUALITY", "MANAGE_QUALITY", "DECIDE"],
+		feature: "enable_quality_checks", feature_label: __("Quality inspections") },
+	{ route: "anant-safety-inspections", label: __("Safety inspections"), icon: "shield-check", access: ["SAFETY", "MANAGE_SAFETY", "DECIDE"],
+		feature: "enable_safety_checks", feature_label: __("Safety inspections") },
 	{ route: "query-report/Anant Task Delivery", label: __("Reports"), icon: "chart-column", access: ["REPORTS"] },
-	{ route: "anant-settings", label: __("Settings"), icon: "sliders-horizontal", access: ["SETUP"] },
+	{ route: "anant-settings", label: __("Settings"), icon: "sliders-horizontal", access: ["SETUP"], hide_without_access: true },
 	{ route: "anant-help", label: __("Help"), icon: "circle-question-mark", access: Object.keys(anant.ACCESS) },
 ];
 
@@ -63,11 +67,14 @@ anant.feature = (key) => !!(anant.boot().features || {})[key];
 
 anant.esc = (v) => frappe.utils.escape_html(v == null ? "" : String(v));
 
-// Screens whose feature is switched off in Anant Settings leave the sidebar. Frappe builds the
-// sidebar on the server from permissions alone, so this is a style rule on the screen's link; it
-// keeps working when the desk redraws the sidebar. Run again after Anant Settings is saved.
+// Screens whose feature is switched off in Anant Settings leave the sidebar, and so do screens
+// marked hide_without_access for people without their permission. Frappe builds the sidebar on the
+// server from page roles alone, so this is a style rule on the screen's link; it keeps working when
+// the desk redraws the sidebar. Run again after Anant Settings is saved.
 anant.ui.hide_switched_off = () => {
-	const off = anant.SCREENS.filter((s) => s.feature && !anant.feature(s.feature));
+	const off = anant.SCREENS.filter(
+		(s) => (s.feature && !anant.feature(s.feature)) || (s.hide_without_access && !s.access.some((d) => anant.can(d)))
+	);
 	const css = off
 		.map((s) => `.sidebar-item-container:has(a.item-anchor[href$="/${s.route}"]) { display: none; }`)
 		.join("\n");
@@ -186,8 +193,9 @@ anant.ui.delegation_banner = (info) => {
 	if (!info) return "";
 	const parts = [];
 	(info.away || []).forEach((a) =>
-		parts.push(`<div class="anant-banner anant-delegation" role="status"><span>${__("Out of office {0} to {1}. {2} acts for you.", [
-			anant.esc(anant.ui.date(a.from_date)), anant.esc(anant.ui.date(a.to_date)), anant.esc(a.to_name || a.to_user)])}</span>
+		parts.push(`<div class="anant-banner anant-delegation" role="status"><span>${(a.status === "Waiting for answer"
+			? __("Out of office {0} to {1}. Waiting for {2} to accept.", [anant.esc(anant.ui.date(a.from_date)), anant.esc(anant.ui.date(a.to_date)), anant.esc(a.to_name || a.to_user)])
+			: __("Out of office {0} to {1}. {2} acts for you.", [anant.esc(anant.ui.date(a.from_date)), anant.esc(anant.ui.date(a.to_date)), anant.esc(a.to_name || a.to_user)]))}</span>
 			<button class="btn btn-xs btn-default" data-end-delegation="${anant.esc(a.name)}">${__("End now")}</button></div>`)
 	);
 	(info.acting_for || []).forEach((a) =>
@@ -705,7 +713,7 @@ anant.ui.register = (name, title, build, opts = {}) => {
 		const screen = anant.SCREENS.find((s) => s.route === name);
 		if (screen && screen.feature && !anant.feature(screen.feature)) {
 			page.$body.html(anant.ui.empty(
-				__("{0} are switched off. An Anant administrator can turn them on in Anant Settings > Features.", [title])
+				__("{0} is switched off. An Anant administrator can turn it on in Anant Settings > Features.", [screen.feature_label || title])
 			));
 			return;
 		}

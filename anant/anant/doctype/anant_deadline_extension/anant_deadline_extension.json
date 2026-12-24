@@ -22,6 +22,14 @@
   "reason_section",
   "reason",
   "evidence",
+  "rule_section",
+  "extension_rule",
+  "asked_days",
+  "max_days",
+  "cb_rule",
+  "needs_higher_approval",
+  "higher_approver_role",
+  "rule_breaches",
   "steps_section",
   "decided_by",
   "decision_notes"
@@ -149,6 +157,59 @@
    "label": "Evidence"
   },
   {
+   "fieldname": "rule_section",
+   "fieldtype": "Section Break",
+   "label": "Rule",
+   "collapsible": 1,
+   "depends_on": "eval:doc.extension_rule"
+  },
+  {
+   "fieldname": "extension_rule",
+   "fieldtype": "Link",
+   "label": "Rule",
+   "options": "Anant Deadline Extension Rule",
+   "read_only": 1
+  },
+  {
+   "fieldname": "asked_days",
+   "fieldtype": "Int",
+   "label": "Days asked for",
+   "read_only": 1
+  },
+  {
+   "fieldname": "max_days",
+   "fieldtype": "Int",
+   "label": "Most days the rule allows",
+   "read_only": 1,
+   "description": "0 means no limit."
+  },
+  {
+   "fieldname": "cb_rule",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "0",
+   "fieldname": "needs_higher_approval",
+   "fieldtype": "Check",
+   "label": "Sent to a higher approver",
+   "read_only": 1
+  },
+  {
+   "fieldname": "higher_approver_role",
+   "fieldtype": "Link",
+   "label": "Higher approver role",
+   "options": "Role",
+   "read_only": 1,
+   "depends_on": "eval:doc.needs_higher_approval"
+  },
+  {
+   "fieldname": "rule_breaches",
+   "fieldtype": "Small Text",
+   "label": "Why",
+   "read_only": 1,
+   "depends_on": "eval:doc.needs_higher_approval"
+  },
+  {
    "fieldname": "steps_section",
    "fieldtype": "Section Break",
    "label": "Decision"
@@ -169,7 +230,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-21 12:00:00.000000",
+ "modified": "2026-12-22 12:30:00.000000",
  "modified_by": "Administrator",
  "module": "Anant",
  "name": "Anant Deadline Extension",

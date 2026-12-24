@@ -1,5 +1,7 @@
 // My Work: home for team members.
 anant.ui.register("anant-my-work", __("My Work"), (page) => {
+	// waiting rows the person answers here (Accept or Decline)
+	const ANSWERABLE = ["help", "handover", "delegation"];
 	anant.ui.out_of_office_button(page, () => render());
 	let open_limit = null;
 	const render = () =>
@@ -55,7 +57,7 @@ anant.ui.register("anant-my-work", __("My Work"), (page) => {
 			// opened from a notification: show that request's answer dialog straight away
 			const want = anant.ui.take_params("answer", "name");
 			if (want.name) {
-				const row = (d.waiting || []).find((w) => w.name === want.name && (w.kind === "help" || w.kind === "handover"));
+				const row = (d.waiting || []).find((w) => w.name === want.name && ANSWERABLE.includes(w.kind));
 				if (row) answer(row);
 				else frappe.msgprint(__("This request is no longer waiting for your answer. It may have been answered or withdrawn."));
 			}
@@ -68,6 +70,13 @@ anant.ui.register("anant-my-work", __("My Work"), (page) => {
 		});
 
 	const answer = (row) => {
+		if (row.kind === "delegation") {
+			const intro = `<p>${anant.esc(__("{0} asks you to act for them while they are away ({1}). If you accept, their reviews and approvals show in your queues, marked with their name.", [row.from_name, row.note]))}</p>
+				${row.reason ? `<div class="anant-quote">${anant.esc(row.reason)}</div>` : ""}
+				<p class="text-muted small">${__("Notes are needed when you decline.")}</p>`;
+			anant.dialogs.answer("task.answer_delegation", row.name, __("Act for {0}?", [anant.esc(row.from_name)]), __("Accept"), __("Decline"), intro).then(render);
+			return;
+		}
 		const help = row.kind === "help";
 		const method = help ? "task.answer_help" : "task.answer_handover";
 		const title = help ? __("Answer collaboration request") : __("Take over this task?");
@@ -87,7 +96,7 @@ anant.ui.register("anant-my-work", __("My Work"), (page) => {
 				${r.reason ? `<div class="anant-quote">${anant.esc(r.reason)}</div>` : ""}
 				${r.note ? `<div class="anant-item-meta">${anant.esc(r.note)}</div>` : ""}</div>
 				<div class="anant-item-actions">${
-					r.kind === "help" || r.kind === "handover"
+					ANSWERABLE.includes(r.kind)
 						? `<button class="btn btn-xs btn-primary" data-answer="${anant.esc(r.kind)}" data-name="${anant.esc(r.name)}">${__("Answer")}</button>`
 						: `<a class="btn btn-xs btn-default" href="/desk/task/${encodeURIComponent(r.task)}">${__("Open task")}</a>`
 				}</div></div>`

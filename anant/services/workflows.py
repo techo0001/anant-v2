@@ -1024,8 +1024,11 @@ def transitions_for(task) -> list[dict]:
 		return []
 	wf_map = get_map(task.company)
 	rows = {r.workflow_state: r for r in (wf_map.states if wf_map else [])}
+	from anant.services.access import without_lent_roles
+
 	try:
-		transitions = get_transitions(task)
+		with without_lent_roles():
+			transitions = get_transitions(task)
 	except frappe.PermissionError:
 		return []
 	except Exception:
@@ -1110,7 +1113,9 @@ def transitions_for_many(tasks, user: str | None = None) -> dict[str, list[dict]
 		return out
 
 	wf = frappe.get_cached_doc("Workflow", active_workflow())
-	roles = set(frappe.get_roles(user))
+	from anant.services.access import own_roles
+
+	roles = own_roles(user)
 	by_state: dict[str, list] = {}
 	for tr in wf.transitions:
 		if user == "Administrator" or tr.allowed in roles:

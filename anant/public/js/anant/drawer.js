@@ -54,7 +54,7 @@ anant.drawer.render = (d, $root, changed) => {
 
 	// quick actions
 	const quick = [];
-	if (open && d.is_member && f.enable_extensions && !d.open_requests.extension) quick.push(["time", __("Ask for more time")]);
+	if (open && d.is_member && f.enable_extensions && !d.open_requests.extension) quick.push(["time", __("Deadline Extension")]);
 	if (open && d.is_member && f.enable_handover && !d.open_requests.handover) quick.push(["leave", __("Leave this task")]);
 	if (d.can_handover) quick.push(["handover", __("Hand over task")]);
 

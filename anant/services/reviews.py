@@ -25,6 +25,7 @@ from anant.services.access import (
 	check_delegation,
 	clears_acting_for,
 	has_access,
+	own_roles,
 	require_access,
 	require_any_access,
 	user_can_access_project,
@@ -174,7 +175,7 @@ def validate_stage_move(task, old_stage: str, new_stage: str, old_row):
 		me = frappe.session.user
 		allowed = (
 			me == "Administrator"
-			or bool(roles & set(frappe.get_roles(me)))
+			or bool(roles & own_roles(me))
 			or bool(acting_for_workflow_roles(roles, task.get("company"), me))
 			or can_act_on(task, CAN_DECIDE)
 		)
@@ -344,7 +345,7 @@ def _decide(round_name: str, decision: str, notes: str | None = None):
 	# with a workflow, the roles on its steps out of this state decide who may approve (a Director
 	# or Client Approver needs no Anant permission); otherwise the decide permission does
 	roles = levels.roles_at(wf_map.workflow, row.workflow_state, wf_map) if (wf_map and row is not None) else []
-	own_role = me == "Administrator" or bool(set(frappe.get_roles(me)) & set(roles))
+	own_role = me == "Administrator" or bool(own_roles(me) & set(roles))
 	from anant.services.access import acting_for_workflow_roles
 
 	role_boss = None if own_role or not roles else acting_for_workflow_roles(roles, task.get("company"), me)
@@ -464,13 +465,12 @@ def _review_roles(user: str) -> tuple[set, set]:
 	wf_map = workflows.get_map(None, workflow)
 	for row in levels.level_rows(wf_map) if wf_map else []:
 		roles |= set(levels.roles_at(workflow, row.workflow_state, wf_map))
-	import frappe.permissions as perms
 
 	from anant.services.access import delegations_to
 
-	held = set(perms.get_roles(user))
+	held = own_roles(user)
 	for d in delegations_to(user):
-		held |= set(perms.get_roles(d.from_user))
+		held |= own_roles(d.from_user)
 	return roles, held & roles
 
 
@@ -524,7 +524,7 @@ def queue(user: str | None = None) -> list[dict]:
 	)
 	own_review = user == "Administrator" or has_access(CAN_REVIEW, user, own_only=True)
 	own_decide = user == "Administrator" or has_access(CAN_DECIDE, user, own_only=True)
-	my_roles = set(frappe.get_roles(user))
+	my_roles = own_roles(user)
 	rounds = [r for r in rounds if user_can_access_project(user, r.project, r.company)]
 	# one query each for the teams, the earlier rounds and the round steps of every task listed
 	tasks = list({r.task for r in rounds}) or [""]

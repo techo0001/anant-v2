@@ -118,7 +118,7 @@ anant.task_form.menu = (frm, p) => {
 	// the intro bar shows on every tab; the form's dashboard now sits in the Connections tab
 	if (can_act && open && !f.enable_collaboration && !f.enable_extensions && !f.enable_handover) {
 		frm.set_intro(
-			__("Collaboration, Ask for more time, Hand over and Leave this task are switched off. An Anant administrator can turn them on in Anant Settings > Features."),
+			__("Collaboration, Deadline Extension, Hand over and Leave this task are switched off. An Anant administrator can turn them on in Anant Settings > Features."),
 			"yellow"
 		);
 		frm.__anant_intro = true;
@@ -132,7 +132,7 @@ anant.task_form.menu = (frm, p) => {
 		if (f.enable_collaboration)
 			frm.add_custom_button(__("Request collaboration"), () => { anant.dialogs.ask_for_help(task, me && me.share).then(done); }, group);
 		if (p.is_member && f.enable_extensions && !p.open_requests.extension)
-			frm.add_custom_button(__("Ask for more time"), () => { anant.dialogs.ask_for_time(task, frm.doc.exp_end_date).then(done); }, group);
+			frm.add_custom_button(__("Deadline Extension"), () => { anant.dialogs.ask_for_time(task, frm.doc.exp_end_date).then(done); }, group);
 		if (p.is_member && f.enable_handover && !p.open_requests.handover)
 			frm.add_custom_button(__("Leave this task"), () => { anant.dialogs.leave(task, p.exit_checklist).then(done); }, group);
 		// Only people with the "Nominate hand over" permission hand a task over to someone else.
@@ -140,16 +140,11 @@ anant.task_form.menu = (frm, p) => {
 			frm.add_custom_button(__("Hand over task"), () => { anant.dialogs.hand_over(task, p.team).then(done); }, group);
 	}
 
-	// The forward step as the main button, other steps under "Next step". the standard Actions
-	// menu still lists every workflow step.
+	// The forward step as the main button. The other steps are in the standard Actions menu, which
+	// lists every workflow step.
 	if (!open || p.stopped_by) return;
-	const steps = p.transitions || [];
-	const forward = anant.ui.forward_step(steps);
-	const run = (t) => anant.dialogs.run_step(task, t).then(done);
-	if (forward) frm.add_custom_button(__(forward.action), () => { run(forward); }).addClass("btn-primary");
-	steps
-		.filter((t) => t !== forward)
-		.forEach((t) => frm.add_custom_button(__(t.action), () => { run(t); }, __("Next step")));
+	const forward = anant.ui.forward_step(p.transitions || []);
+	if (forward) frm.add_custom_button(__(forward.action), () => { anant.dialogs.run_step(task, forward).then(done); }).addClass("btn-primary");
 };
 
 anant.task_form.panel = (frm, p) => {

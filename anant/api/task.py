@@ -5,7 +5,6 @@ Every method checks access before it does anything and accepts only the HTTP met
 
 import frappe
 from frappe import _
-from frappe.utils import getdate, today
 
 from anant.constants import (
 	CAN_ASSIGN,
@@ -466,8 +465,20 @@ def ask_for_time(task: str, new_end_date: str, reason: str, evidence: str | None
 
 @frappe.whitelist(methods=["POST"])
 @requires_feature("enable_extensions")
-def decide_time(name: str, approve: int, notes: str | None = None):
-	return requests.decide_extension(name, bool(int(approve)), notes).as_dict()
+def decide_time(name: str, approve: int, notes: str | None = None, days: int | None = None):
+	return requests.decide_extension(name, bool(int(approve)), notes, days).as_dict()
+
+
+@frappe.whitelist(methods=["GET"])
+@requires_feature("enable_extensions")
+def extension_rule(task: str):
+	"""The deadline extension rule on a task, for the Deadline Extension dialog (None when no rule
+	applies)."""
+	from anant.services import extension_rules
+
+	doc = get_task(task)
+	require_access(doc)
+	return extension_rules.summary(doc)
 
 
 @frappe.whitelist(methods=["POST"])
@@ -794,19 +805,54 @@ def set_delegation(to_user: str, from_date: str, to_date: str, reason: str | Non
 			"company": company,
 			"reason": reason,
 			"active": 1,
+			"status": "Waiting for answer",
 		}
 	).insert(ignore_permissions=True)
-	from anant.services import activity, levels
+	from anant.services import activity
+	from anant.services.requests import answer_link
 
-	if getdate(from_date) <= getdate(today()) <= getdate(to_date):
-		levels.share_with_delegate(frappe.session.user, to_user, company)
+	# nothing is handed on until they accept (answer_delegation)
 	activity.notify(
 		to_user,
 		_("{0} has asked you to act for them from {1} to {2}").format(full_name(frappe.session.user), from_date, to_date),
 		doc=doc,
 		message=reason,
+		link=answer_link(doc),
 	)
 	return doc.as_dict()
+
+
+@frappe.whitelist(methods=["POST"])
+def answer_delegation(name: str, accept: int, notes: str | None = None):
+	"""The person named in an Out of office accepts (and starts acting for them on its first day) or
+	declines (and it ends)."""
+	doc = frappe.get_doc("Anant Delegation", name)
+	if doc.to_user != frappe.session.user:
+		frappe.throw(_("Only {0} can answer this.").format(full_name(doc.to_user)), frappe.PermissionError)
+	if not doc.active or doc.status != "Waiting for answer":
+		frappe.throw(_("This out of office was already answered or ended."))
+	accept = bool(int(accept))
+	if not accept and not (notes or "").strip():
+		frappe.throw(_("Say why you are declining."))
+	doc.status = "Accepted" if accept else "Declined"
+	doc.answer_notes = (notes or "").strip() or None
+	if not accept:
+		doc.active = 0
+	doc.flags.anant_answer = True
+	doc.save(ignore_permissions=True)
+	# saving it gave them the roles (and task shares) of the person away, from its first day
+	# (AnantDelegation.on_update; a daily job starts later periods and ends finished ones)
+	from anant.services import activity
+
+	activity.notify(
+		doc.from_user,
+		(_("{0} accepted to act for you from {1} to {2}") if accept else _("{0} declined to act for you from {1} to {2}")).format(
+			full_name(doc.to_user), doc.from_date, doc.to_date
+		),
+		doc=doc,
+		message=doc.answer_notes,
+	)
+	return {"status": doc.status}
 
 
 @frappe.whitelist(methods=["POST"])
@@ -815,7 +861,7 @@ def end_delegation(name: str):
 	if doc.from_user != frappe.session.user and not has_access(CAN_SETUP, own_only=True):
 		frappe.throw(_("Only the person who is away can end this."), frappe.PermissionError)
 	doc.active = 0
-	doc.save(ignore_permissions=True)
+	doc.save(ignore_permissions=True)  # takes back the roles it gave (AnantDelegation.on_update)
 	return {"ok": 1}
 
 

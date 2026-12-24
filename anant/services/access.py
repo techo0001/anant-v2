@@ -12,9 +12,11 @@ from contextlib import contextmanager
 import frappe
 from frappe import _
 
-from anant.constants import ACCESS_KEYS, ACCESS_LABELS, ACCESS_RULES, CAN_SETUP, HOME_BY_ACCESS
+from anant.constants import ACCESS_KEYS, ACCESS_LABELS, ACCESS_RULES, HOME_BY_ACCESS
 
-NOT_DELEGATED = {CAN_SETUP}
+# Out of office hands on everything the person away has, setting Anant up included (their roles
+# too: delegation_roles). Kept as a set so a permission can be held back again in one place.
+NOT_DELEGATED: set[str] = set()
 
 # roles that cover everyone (or nobody in particular): a permission given to them would open
 # Anant's screens, and the Project access that comes with them, to every user or to visitors
@@ -97,8 +99,20 @@ def access_list(user: str | None = None, own_only: bool = False, company: str | 
 def _own_access(user: str) -> set[str]:
 	if user == "Administrator":
 		return set(ACCESS_KEYS)
-	roles = set(frappe.get_roles(user))
+	# roles held only while standing in for someone count as theirs (through the delegation), so
+	# what is done with them is marked as acting for that person and stays in their company
+	roles = own_roles(user)
 	return {key for key, key_roles in access_roles().items() if roles & key_roles}
+
+
+def own_roles(user: str | None = None) -> set[str]:
+	"""The user's roles without those an Out of office lends them (delegation_roles). Anant decides
+	whose step something is from these, so a stand-in acts for the person away (marked so, in their
+	company, never on their own tasks); Frappe's own permission checks see every role."""
+	from anant.services.delegation_roles import roles_lent_to
+
+	user = user or frappe.session.user
+	return set(frappe.get_roles(user)) - roles_lent_to(user)
 
 
 def has_access(key: str, user: str | None = None, own_only: bool = False, company: str | None = None) -> bool:
@@ -114,7 +128,7 @@ def clear_delegation_cache():
 
 
 def delegations_to(user: str) -> list:
-	"""Active delegations naming `user` as the person acting, for today."""
+	"""Active delegations naming `user` as the person acting, for today, that they accepted."""
 	cache = getattr(frappe.local, "anant_delegations", None)
 	if cache is None:
 		cache = frappe.local.anant_delegations = {}
@@ -123,7 +137,7 @@ def delegations_to(user: str) -> list:
 		cache[user] = (
 			frappe.get_all(
 				"Anant Delegation",
-				filters={"to_user": user, "active": 1, "from_date": ["<=", day], "to_date": [">=", day]},
+				filters={"to_user": user, "active": 1, "status": "Accepted", "from_date": ["<=", day], "to_date": [">=", day]},
 				fields=["name", "from_user", "company"],
 			)
 			if frappe.db.table_exists("Anant Delegation")
@@ -150,16 +164,15 @@ def acting_for_workflow_roles(roles, company: str | None = None, user: str | Non
 	"""The person `user` covers for (Out of office) who holds one of the workflow roles `roles`,
 	when `user` does not hold one themselves. None when they hold one, or no delegation covers it
 	for this company."""
-	import frappe.permissions as perms
 
 	user = user or frappe.session.user
 	roles = set(roles or ())
-	if not roles or user == "Administrator" or set(perms.get_roles(user)) & roles:
+	if not roles or user == "Administrator" or own_roles(user) & roles:
 		return None
 	for row in delegations_to(user):
 		if row.company and company and row.company != company:
 			continue
-		if set(perms.get_roles(row.from_user)) & roles:
+		if own_roles(row.from_user) & roles:
 			return row.from_user
 	return None
 
@@ -272,10 +285,14 @@ def _install_role_hooks():
 	def wrap(base):
 		def roles(username=None, *args, **kwargs):
 			out = base(username, *args, **kwargs)
+			who = username or frappe.session.user
+			hidden = getattr(frappe.local, "anant_hidden_roles", None)
 			state = getattr(frappe.local, "anant_borrowed_roles", None)
+			if hidden and who == hidden[0]:
+				out = sorted(set(out) - hidden[1])
 			if state:
 				me, extra = state
-				if (username or frappe.session.user) == me:
+				if who == me:
 					return sorted(set(out) | extra)
 			return out
 
@@ -305,6 +322,41 @@ def acting_roles(boss: str | None):
 	frappe.local.anant_borrowed_roles = None  # the boss's own roles, unborrowed
 	extra = set(perms.get_roles(boss)) & _delegable_roles()
 	frappe.local.anant_borrowed_roles = (me, extra)
+	try:
+		yield
+	finally:
+		frappe.local.anant_borrowed_roles = before
+
+
+@contextmanager
+def without_lent_roles():
+	"""Inside this block the standard workflow sees the signed-in user without the roles an Out of
+	office lends them (roles borrowed for the person they act for, acting_roles, still count), so
+	the steps Anant offers are their own or are taken for that person."""
+	from anant.services.delegation_roles import roles_lent_to
+
+	user = frappe.session.user
+	hide = roles_lent_to(user)
+	if not hide:
+		yield
+		return
+	_install_role_hooks()
+	before = getattr(frappe.local, "anant_hidden_roles", None)
+	frappe.local.anant_hidden_roles = (user, set(hide))
+	try:
+		yield
+	finally:
+		frappe.local.anant_hidden_roles = before
+
+
+@contextmanager
+def lent_roles(roles):
+	"""The signed-in user has `roles` as well, for this block only: a deadline extension rule's
+	higher approver takes the request's workflow steps, whose roles they need not hold. The caller
+	has already checked that they may decide."""
+	_install_role_hooks()
+	before = getattr(frappe.local, "anant_borrowed_roles", None)
+	frappe.local.anant_borrowed_roles = (frappe.session.user, set(roles))
 	try:
 		yield
 	finally:
@@ -481,6 +533,7 @@ def on_permission_change(doc, method=None):
 		return
 	if frappe.flags.in_install or frappe.flags.in_migrate or frappe.flags.in_patch:
 		return
-	from anant.install import setup_project_access
+	from anant.install import setup_project_access, setup_settings_page_roles
 
 	setup_project_access()
+	setup_settings_page_roles()

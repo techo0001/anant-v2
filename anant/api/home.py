@@ -102,7 +102,7 @@ def _delegation_info(user):
 	away = frappe.get_all(
 		"Anant Delegation",
 		filters={"from_user": user, "active": 1, "to_date": [">=", day]},
-		fields=["name", "to_user", "from_date", "to_date", "company"],
+		fields=["name", "to_user", "from_date", "to_date", "company", "status"],
 		order_by="from_date desc",
 	)
 	for a in away:

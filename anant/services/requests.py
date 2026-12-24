@@ -13,13 +13,14 @@ from frappe import _
 from frappe.utils import cint, date_diff, flt, get_datetime, getdate, now_datetime
 
 from anant.constants import CAN_DECIDE, CAN_HANDOVER, CAN_SETUP, CAN_WORK
-from anant.services import activity, extension_flow
+from anant.services import activity, extension_flow, extension_rules
 from anant.services.access import (
 	acting_for,
 	check_delegation,
 	clears_acting_for,
 	delegations_to,
 	has_access,
+	own_roles,
 	require_access,
 	require_any_access,
 	user_can_access_project,
@@ -57,13 +58,17 @@ def request_extension(task_name: str, new_end_date: str, reason: str, evidence: 
 	frappe.db.get_value("Task", task_name, "name", for_update=True)  # one request at a time
 	task = get_task(task_name)
 	if not is_member(task):
-		frappe.throw(_("Only the task users can ask for more time."), frappe.PermissionError)
+		frappe.throw(_("Only the task users can ask for a Deadline Extension."), frappe.PermissionError)
 	if frappe.db.exists("Anant Deadline Extension", {"task": task.name, "status": "Waiting for approval"}):
-		frappe.throw(_("A request for more time is already waiting on this task."))
+		frappe.throw(_("A Deadline Extension request is already waiting on this task."))
 	current = getdate(task.exp_end_date) if task.exp_end_date else None
 	new = getdate(new_end_date)
 	if current and new <= current:
 		frappe.throw(_("The new due date must be after the current one."))
+	extra = date_diff(new, current) if current else 0
+	# the administrators' rule for this task: who may ask, evidence, and limits that refuse the
+	# request or send it to a higher approver
+	rule, breaches = extension_rules.check_request(task, frappe.session.user, extra, evidence)
 	ext = frappe.new_doc("Anant Deadline Extension")
 	ext.update(
 		{
@@ -71,10 +76,16 @@ def request_extension(task_name: str, new_end_date: str, reason: str, evidence: 
 			"requested_by": frappe.session.user,
 			"current_end_date": current,
 			"new_end_date": new,
-			"extra_days": date_diff(new, current) if current else 0,
+			"extra_days": extra,
+			"asked_days": extra,
 			"reason": reason,
 			"evidence": evidence,
 			"status": "Waiting for approval",
+			"extension_rule": rule.name if rule else None,
+			"max_days": cint(rule.max_days) if rule else 0,
+			"needs_higher_approval": 1 if breaches else 0,
+			"higher_approver_role": rule.higher_approver_role if breaches else None,
+			"rule_breaches": "\n".join(breaches) or None,
 		}
 	)
 	ext.insert(ignore_permissions=True)
@@ -97,8 +108,11 @@ def request_extension(task_name: str, new_end_date: str, reason: str, evidence: 
 def step_approvers(ext, task=None, cache: dict | None = None) -> list[str]:
 	"""Who the request's current workflow step waits on, minus anyone on the task. `cache` (one
 	dict for a whole list) keeps the people for each step and project, so a list of requests does
-	not look them up again for every row (audit F-09)."""
+	not look them up again for every row (audit F-09). A request sent to a higher approver waits on
+	the people with that role instead."""
 	task = task or frappe.get_doc("Task", ext.task)
+	if ext.get("needs_higher_approval"):
+		return extension_rules.higher_approvers(ext, task)
 	from anant.services.team import involved_users
 
 	# separation of duties: nobody approves a request on a task they are on, or were on (audit F-18)
@@ -119,11 +133,13 @@ def _step_for(user, ext, task, approve: bool = True):
 	"""The workflow step `user` may take on the request now, and who they act for (None when it
 	is their own role). A delegate takes the step of the person they cover for, never someone on
 	the task."""
-	import frappe.permissions as perms
 
 	from anant.services.team import is_involved
 
-	step = extension_flow.pick(ext, perms.get_roles(user), approve)
+	if ext.get("needs_higher_approval"):
+		# decided alone by the rule's higher approver (or Administrator); the usual steps do not apply
+		return (HIGHER if extension_rules.is_higher_approver(user, ext) else None), None
+	step = extension_flow.pick(ext, list(own_roles(user)), approve)
 	if step or user == "Administrator":
 		return step, None
 	for row in delegations_to(user):
@@ -131,10 +147,14 @@ def _step_for(user, ext, task, approve: bool = True):
 			continue
 		if is_involved(task, row.from_user):
 			continue
-		step = extension_flow.pick(ext, perms.get_roles(row.from_user), approve)
+		step = extension_flow.pick(ext, list(own_roles(row.from_user)), approve)
 		if step:
 			return step, row.from_user
 	return None, None
+
+
+# what _step_for answers for a request a higher approver decides alone
+HIGHER = "higher approver"
 
 
 def _lock(doctype: str, name: str):
@@ -144,7 +164,10 @@ def _lock(doctype: str, name: str):
 
 
 @clears_acting_for
-def decide_extension(name: str, approve: bool, notes: str | None = None):
+def decide_extension(name: str, approve: bool, notes: str | None = None, days: int | None = None):
+	"""Approve or reject a request for more time. `days`: how many days the approver gives (the
+	project manager or administrator decides it), up to the rule's most days; empty keeps what was
+	asked."""
 	ext = _lock("Anant Deadline Extension", name)
 	if ext.status != "Waiting for approval":
 		frappe.throw(_("This request is already closed."))
@@ -159,15 +182,26 @@ def decide_extension(name: str, approve: bool, notes: str | None = None):
 	if not step and me == "Administrator":
 		step = extension_flow.pick(ext, [t.allowed for t in extension_flow.workflow().transitions], approve)
 	if not step:
+		if ext.get("needs_higher_approval"):
+			frappe.throw(
+				_("Only someone with the {0} role can decide this request.").format(ext.higher_approver_role),
+				frappe.PermissionError,
+			)
 		frappe.throw(_("This step is waiting on someone else."), frappe.PermissionError)
+	if approve and days not in (None, "", 0, "0"):
+		_give_days(ext, cint(days), higher=bool(ext.get("needs_higher_approval")) or me == "Administrator")
 	frappe.flags.anant_acting_for = boss
-	if extension_flow._final_status(extension_flow.workflow(), step.next_state) != extension_flow.WAITING:
-		ext.decided_by = me
 	ext.decision_notes = "\n".join(x for x in (ext.decision_notes, (notes or "").strip()) if x) or None
-	from anant.services.access import acting_roles
+	if step == HIGHER:
+		ext.decided_by = me
+		extension_rules.decide_alone(ext, approve)
+	else:
+		if extension_flow._final_status(extension_flow.workflow(), step.next_state) != extension_flow.WAITING:
+			ext.decided_by = me
+		from anant.services.access import acting_roles
 
-	with acting_roles(boss):
-		extension_flow.run(ext, step)
+		with acting_roles(boss):
+			extension_flow.run(ext, step)
 	if ext.status == "Approved":
 		old_end = get_datetime(task.exp_end_date) if task.exp_end_date else None
 		new_end = get_datetime(ext.new_end_date)
@@ -199,6 +233,18 @@ def decide_extension(name: str, approve: bool, notes: str | None = None):
 			link=approval_link(ext),
 		)
 	return ext
+
+
+def _give_days(ext, days: int, higher: bool = False):
+	"""The approver's number of days: the new due date is the current one plus `days`. Up to the
+	rule's most days, unless a higher approver (or Administrator) decides."""
+	if days < 1:
+		frappe.throw(_("Give at least 1 day."))
+	if cint(ext.max_days) and days > cint(ext.max_days) and not higher:
+		frappe.throw(_("Up to {0} days can be given.").format(ext.max_days))
+	start = getdate(ext.current_end_date) if ext.current_end_date else getdate(frappe.utils.today())
+	ext.extra_days = days
+	ext.new_end_date = frappe.utils.add_days(start, days)
 
 
 def withdraw(doctype: str, name: str):
@@ -857,6 +903,18 @@ def pending_for(user: str | None = None) -> list[dict]:
 			files=handover_files(r.name),
 		)
 		out.append(r)
+	for r in frappe.get_all(
+		"Anant Delegation",
+		filters={"to_user": user, "active": 1, "status": "Waiting for answer"},
+		fields=["name", "from_user", "from_date", "to_date", "company", "reason", "creation"],
+	):
+		r.update(
+			kind="delegation",
+			title=_("Act for {0} while they are away").format(full_name(r.from_user)),
+			from_name=full_name(r.from_user),
+			note=_("{0} to {1}").format(r.from_date, r.to_date) + (f" · {r.company}" if r.company else ""),
+		)
+		out.append(r)
 	out.sort(key=lambda r: str(r.get("creation") or ""), reverse=True)  # newest first
 	return out
 
@@ -916,7 +974,14 @@ def approvals_for(user: str | None = None) -> list[dict]:
 					"new_end_date": ext.new_end_date,
 					"evidence": ext.evidence,
 					"step": ext.get(extension_flow.STATE_FIELD) or "",
-					"step_label": extension_flow.step_label(ext),
+					"step_label": _("Higher approver ({0})").format(_(ext.higher_approver_role))
+					if ext.get("needs_higher_approval")
+					else extension_flow.step_label(ext),
+					"asked_days": ext.get("asked_days") or ext.extra_days,
+					"max_days": cint(ext.get("max_days")),
+					"rule": ext.get("extension_rule"),
+					"needs_higher_approval": cint(ext.get("needs_higher_approval")),
+					"rule_breaches": ext.get("rule_breaches"),
 					"status": ext.status,
 					"creation": ext.creation,
 				}

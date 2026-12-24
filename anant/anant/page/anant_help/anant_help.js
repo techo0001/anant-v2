@@ -17,7 +17,7 @@ anant.ui.register("anant-help", __("Help"), (page) => {
 				__("Click a task to open it on the side. The buttons there are the steps your workflow lets you take now, for example Start, then Submit for Review when the work is ready."),
 				__("If the work comes back, the task shows the reason as Amendment Remarks. Make the changes, then Resubmit."),
 				__("Need help? Use Request collaboration and pick a person. You can give them part of your share of the work; Anant asks you to confirm first."),
-				__("Running late? Use Ask for more time with the new date and a reason. Your manager approves it."),
+				__("Running late? Use Deadline Extension with the new date and a reason. Your manager approves it."),
 				__("Leaving the task? Use Leave this task and tick the exit checklist. A manager approves it, and any share someone gave you goes back to them."),
 				__("When your task is approved into a state such as Approved, complete it with the last step."),
 			],
