@@ -377,6 +377,27 @@ class TestReviewsAndChecks(AnantTestCase):
 		task = self.act("pm", task, "Mark Complete")
 		self.assertEqual(task.anant_stage, "Done")
 
+	def test_a_step_allowed_to_two_roles_is_offered_once(self):
+		task = self.make_task()
+		task = self.act("owner", task, "Start")
+		task = self.act("owner", task, "Submit for Review")
+		wf = frappe.get_doc("Workflow", WF)
+		first = next(t for t in wf.transitions if t.state == task.workflow_state)
+		extra = wf.append("transitions", {**{k: first.get(k) for k in ("state", "action", "next_state", "allow_self_approval")}, "allowed": "System Manager"})
+		wf.save()
+		try:
+			frappe.set_user(u("pm"))
+			frappe.get_doc("User", u("pm")).add_roles("System Manager")
+			actions = [t["action"] for t in workflows.transitions_for(frappe.get_doc("Task", task.name))]
+			self.assertEqual(len(actions), len(set(actions)))
+			self.assertIn(first.action, actions)
+		finally:
+			frappe.set_user("Administrator")
+			frappe.get_doc("User", u("pm")).remove_roles("System Manager")
+			wf.reload()
+			wf.transitions = [t for t in wf.transitions if t.name != extra.name]
+			wf.save()
+
 	def test_send_back_opens_round_two(self):
 		task = self.make_task()
 		task = self.act("owner", task, "Start")
