@@ -4,11 +4,15 @@ frappe.ui.form.on("Anant Rule", {
 		frm._catalogue = null;
 	},
 	async refresh(frm) {
-		if (!frm._catalogue) {
-			const r = await frappe.xcall("anant.anant.doctype.anant_rule.anant_rule.get_catalogue");
-			frm._catalogue = r || {};
-		}
 		apply_feature(frm);
+		if (!frm._catalogue) {
+			try {
+				frm._catalogue = (await frappe.xcall("anant.anant.doctype.anant_rule.anant_rule.get_catalogue")) || {};
+			} catch (e) {
+				frm._catalogue = {};
+			}
+			apply_feature(frm);
+		}
 	},
 	feature(frm) {
 		apply_feature(frm);
@@ -28,11 +32,14 @@ function apply_feature(frm) {
 	const grid = frm.fields_dict.limits.grid;
 	const limits = cat ? cat.limits.map((l) => l.limit) : [];
 	const actions = cat ? cat.actions : ["Block"];
-	grid.update_docfield_property("limit", "options", [""].concat(limits).join("\n"));
-	grid.update_docfield_property("if_not_met", "options", actions.join("\n"));
-	frm.set_df_property("limits", "description", cat
+	frm.set_df_property("limits", "description", frm.doc.feature
 		? __("Numeric limits need a value. Yes/No limits (for example Evidence required) need no value.")
 		: __("Select the feature first."));
-	frm.toggle_display("limits", !!cat);
+	// the table always shows; until the feature's limits are known it offers all of them, and the
+	// server refuses a limit that does not belong to the feature
+	if (cat) {
+		grid.update_docfield_property("limit", "options", [""].concat(limits).join("\n"));
+		grid.update_docfield_property("if_not_met", "options", actions.join("\n"));
+	}
 	frm.refresh_field("limits");
 }

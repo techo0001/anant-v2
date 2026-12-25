@@ -45,6 +45,6 @@ class AnantRule(Document):
 				frappe.throw(_("The condition is not a valid expression: {0}").format(e.msg))
 
 
-@frappe.whitelist(methods=["GET"])
+@frappe.whitelist()
 def get_catalogue():
 	return rules.catalogue()
