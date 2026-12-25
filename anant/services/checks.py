@@ -399,6 +399,9 @@ def _finish(check, task):
 	if missing:
 		frappe.throw(_("Answer every inspection point that must pass: {0}").format(", ".join(missing)))
 	failed = [r for r in check.readings if r.status == "Rejected" and r.anant_required]
+	from anant.services import rules
+
+	rules.check_inspection_result(check, task)
 	check.status = "Failed" if failed else "Passed"
 	check.checked_on = now_datetime()
 	check.save(ignore_permissions=True)
@@ -438,6 +441,9 @@ def create_recheck(doctype: str, name: str):
 		frappe.throw(_("Only a failed inspection can be re-inspected."))
 	if frappe.db.exists(doctype, {"recheck_of": name, "status": ["in", ["Planned", "Open"]]}):
 		frappe.throw(_("A re-inspection is already open."))
+	from anant.services import rules
+
+	rules.check_recheck(check, _task)
 	new = frappe.get_doc(
 		{
 			"doctype": doctype,
@@ -559,6 +565,9 @@ def postpone(doctype: str, name: str, until: str, reason: str):
 		frappe.throw(_("Say why the inspection is postponed."))
 	if not until or getdate(until) <= getdate(today()):
 		frappe.throw(_("Pick a date after today."))
+	from anant.services import rules
+
+	rules.check_postpone(check, task, until)
 	check.status = "Postponed"
 	check.postponed_until = until
 	check.postpone_reason = reason
@@ -589,6 +598,9 @@ def waive(doctype: str, name: str, reason: str):
 	not_on_own_task(task, "waive an inspection on")
 	if not (reason or "").strip():
 		frappe.throw(_("Say why the inspection is waived."))
+	from anant.services import rules
+
+	rules.check_waive(check, task)
 	check.status = "Waived"
 	check.waived_by = frappe.session.user
 	check.waived_on = now_datetime()

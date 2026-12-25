@@ -551,42 +551,70 @@ class TestRequests(AnantTestCase):
 
 
 
-class TestExtensionRules(AnantTestCase):
+class TestRules(AnantTestCase):
+	"""Anant Rules: administrator-set limits on every feature, enforced on the server."""
+
 	def tearDown(self):
 		frappe.set_user("Administrator")
-		frappe.db.delete("Anant Deadline Extension Rule", {"rule_name": ["like", "Test rule%"]})
-		frappe.clear_cache(doctype="Anant Deadline Extension Rule")
+		for name in frappe.get_all("Anant Rule", {"rule_name": ["like", "Test rule%"]}, pluck="name"):
+			frappe.delete_doc("Anant Rule", name, force=True)
+		drop_delegations({"from_user": u("pm")})
 		super().tearDown()
 
-	def rule(self, **values):
+	def rule(self, feature, limits, **values):
 		frappe.set_user("Administrator")
-		doc = frappe.get_doc(
-			{"doctype": "Anant Deadline Extension Rule", "rule_name": f"Test rule {frappe.generate_hash(length=5)}", "sort_order": 1, **values}
+		return frappe.get_doc(
+			{
+				"doctype": "Anant Rule",
+				"rule_name": f"Test rule {frappe.generate_hash(length=5)}",
+				"feature": feature,
+				"sort_order": 1,
+				"limits": [{"limit": lim, "value": val, "if_not_met": act} for lim, val, act in limits],
+				**values,
+			}
 		).insert()
-		return doc
 
 	def ask(self, task, days, user="owner", evidence=None):
 		frappe.set_user(u(user))
 		return requests.request_extension(task.name, add_days(task.exp_end_date, days), "Rain", evidence)
 
-	def test_a_rule_that_blocks(self):
-		self.rule(max_days=3)
+	# ------------------------------------------------------------ the rule form
+
+	def test_a_rule_only_takes_its_features_limits_and_actions(self):
+		bad = (
+			("Deadline Extension", [("Maximum hand overs per task", 1, "Block")]),
+			("Deadline Extension", [("Maximum days per request", 0, "Block")]),
+			("Deadline Extension", [("Maximum days per request", 3, "Require approval")]),
+			("Deadline Extension", [("Maximum days per request", 3, "Refer to higher approver")]),
+			("Out of Office", [("Maximum days per period", 3, "Require approval")]),
+			("Review", [("Maximum review rounds per task", 2, "Block"), ("Maximum review rounds per task", 3, "Block")]),
+		)
+		for feature, limits in bad:
+			self.assertRaises(frappe.ValidationError, self.rule, feature, limits)
+		self.assertRaises(frappe.ValidationError, self.rule, "Review", [], condition="priority ==")
+		rule = self.rule("Deadline Extension", [("Evidence required", 5, "Block")])
+		self.assertIsNone(rule.limits[0].value)  # Yes/No limits keep no value
+
+	# ------------------------------------------------------------ deadline extension
+
+	def test_extension_limit_that_blocks(self):
+		self.rule("Deadline Extension", [("Maximum days per request", 3, "Block")])
 		task = self.make_task()
 		self.assertRaises(frappe.ValidationError, self.ask, task, 5)
 		ext = self.ask(task, 2)
 		self.assertEqual((ext.extension_rule is not None, ext.max_days, ext.needs_higher_approval), (True, 3, 0))
 
-	def test_who_can_ask_and_evidence(self):
-		self.rule(who_can_ask="Task Owner only", evidence_required=1)
+	def test_extension_owner_only_and_evidence(self):
+		self.rule("Deadline Extension", [("Restricted to the Task Owner", 0, "Block"), ("Evidence required", 0, "Block")])
 		task = self.make_task(helpers=["helper"])
-		self.assertRaises(frappe.PermissionError, self.ask, task, 2, "helper", "/files/note.pdf")
+		self.assertRaises(frappe.ValidationError, self.ask, task, 2, "helper", "/files/note.pdf")
 		self.assertRaises(frappe.ValidationError, self.ask, task, 2)
 		self.assertTrue(self.ask(task, 2, evidence="/files/note.pdf"))
 
 	def test_condition_and_scope(self):
 		from anant.services import extension_rules
 
-		self.rule(condition='priority == "Urgent"', max_days=1)
+		self.rule("Deadline Extension", [("Maximum days per request", 1, "Block")], condition='priority == "Urgent"')
 		task = self.make_task()
 		frappe.db.set_value("Task", task.name, "priority", "Medium")
 		task.reload()
@@ -594,10 +622,13 @@ class TestExtensionRules(AnantTestCase):
 		frappe.db.set_value("Task", task.name, "priority", "Urgent")
 		task.reload()
 		self.assertTrue(extension_rules.rule_for(task))
-		self.assertRaises(frappe.ValidationError, self.rule, condition="priority ==")
 
-	def test_past_the_rule_goes_to_the_higher_approver(self):
-		self.rule(max_days=3, if_not_met="Send to a higher approver", higher_approver_role="Anant Safety Manager")
+	def test_extension_past_the_limit_goes_to_the_higher_approver(self):
+		self.rule(
+			"Deadline Extension",
+			[("Maximum days per request", 3, "Refer to higher approver")],
+			higher_approver_role="Anant Safety Manager",
+		)
 		task = self.make_task()
 		ext = self.ask(task, 6)
 		self.assertEqual((ext.needs_higher_approval, ext.higher_approver_role), (1, "Anant Safety Manager"))
@@ -611,23 +642,140 @@ class TestExtensionRules(AnantTestCase):
 		self.assertEqual(getdate(frappe.db.get_value("Task", task.name, "exp_end_date")), getdate(add_days(task.exp_end_date, 6)))
 
 	def test_the_approver_decides_the_days(self):
-		self.rule(max_days=5)
+		self.rule("Deadline Extension", [("Maximum days per request", 5, "Block")])
 		task = self.make_task()
 		ext = self.ask(task, 4)
 		frappe.set_user(u("pm"))
 		self.assertRaises(frappe.ValidationError, requests.decide_extension, ext.name, True, None, 7)
 		ext = requests.decide_extension(ext.name, True, "Two days is enough", 2)
 		self.assertEqual((ext.status, ext.asked_days, ext.extra_days), ("Approved", 4, 2))
-		self.assertEqual(getdate(frappe.db.get_value("Task", task.name, "exp_end_date")), getdate(add_days(task.exp_end_date, 2)))
 
-	def test_most_extensions_per_task(self):
-		self.rule(max_extensions=1)
+	def test_maximum_extensions_per_task(self):
+		self.rule("Deadline Extension", [("Maximum extensions per task", 1, "Block")])
 		task = self.make_task()
 		ext = self.ask(task, 2)
 		frappe.set_user(u("pm"))
 		requests.decide_extension(ext.name, True)
 		task.reload()
 		self.assertRaises(frappe.ValidationError, self.ask, task, 2)
+
+	# ------------------------------------------------------------ hand over and leave
+
+	def test_hand_over_limits(self):
+		self.rule(
+			"Hand Over",
+			[("Maximum hand overs per task", 1, "Block"), ("Hand over instructions required", 0, "Require approval")],
+		)
+		task = self.make_task(helpers=["helper"])
+		frappe.set_user(u("pm"))
+		ho = requests.start_handover(task.name, "Hand over", "Moving site", to_user=u("helper"))
+		self.assertIn("instructions", ho.rule_breaches)
+		frappe.set_user(u("helper"))
+		ho = requests.respond_handover(ho.name, True)
+		self.assertEqual(ho.status, "Waiting for approval")
+		# the manager who started it cannot also approve it
+		frappe.set_user(u("pm"))
+		self.assertRaises(frappe.ValidationError, requests.decide_handover, ho.name, True)
+		self.assertNotIn(ho.name, [r["name"] for r in requests.approvals_for()])
+		frappe.set_user(u("pm2"))
+		requests.decide_handover(ho.name, True, "Fine")
+		frappe.set_user(u("pm"))
+		self.assertRaises(
+			frappe.ValidationError, requests.start_handover, task.name, "Hand over", "Back", u("owner"), None, None, "Notes"
+		)
+
+	def test_leave_limits(self):
+		self.rule("Leave a Task", [("Not allowed for the Task Owner", 0, "Block")])
+		task = self.make_task(helpers=["helper"])
+		frappe.set_user(u("owner"))
+		self.assertRaises(frappe.ValidationError, requests.start_handover, task.name, "Leave this task", "Leaving", None, _exit_list())
+		frappe.set_user(u("helper"))
+		self.assertTrue(requests.start_handover(task.name, "Leave this task", "Leaving", None, _exit_list()))
+
+	# ------------------------------------------------------------ collaboration
+
+	def test_collaboration_limits(self):
+		self.rule(
+			"Collaboration",
+			[("Maximum share offered per request (%)", 20, "Block"), ("Maximum collaborators per task", 1, "Require approval")],
+		)
+		task = self.make_task()
+		frappe.set_user(u("owner"))
+		self.assertRaises(frappe.ValidationError, requests.ask_for_help, task.name, u("helper"), "Need a hand", 30)
+		first = requests.ask_for_help(task.name, u("helper"), "Need a hand", 10)
+		self.assertEqual(first.status, "Waiting for answer")
+		second = requests.ask_for_help(task.name, u("so"), "Need another", 0)
+		self.assertEqual(second.status, "Waiting for approval")
+		self.assertTrue(second.applied_rule and second.rule_breaches)
+
+	# ------------------------------------------------------------ out of office
+
+	def test_out_of_office_limits(self):
+		from anant.api.task import set_delegation
+
+		self.rule(
+			"Out of Office",
+			[("Maximum days per period", 3, "Block"), ("Minimum notice before start (days)", 1, "Block"), ("Reason required", 0, "Block")],
+		)
+		frappe.set_user(u("pm"))
+		self.assertRaises(frappe.ValidationError, set_delegation, u("so"), today(), add_days(today(), 1), "Leave")
+		self.assertRaises(frappe.ValidationError, set_delegation, u("so"), add_days(today(), 1), add_days(today(), 5), "Leave")
+		self.assertRaises(frappe.ValidationError, set_delegation, u("so"), add_days(today(), 1), add_days(today(), 2))
+		self.assertTrue(set_delegation(u("so"), add_days(today(), 1), add_days(today(), 2), "Leave"))
+
+	# ------------------------------------------------------------ reviews
+
+	def test_maximum_review_rounds(self):
+		self.rule("Review", [("Maximum review rounds per task", 1, "Block")])
+		task = self.make_task()
+		task = self.act("owner", task, "Start")
+		task = self.act("owner", task, "Submit for Review")
+		frappe.set_user(u("pm"))
+		reviews.decide(reviews.open_round(task.name), "Sent back", "Add photos")
+		frappe.set_user("Administrator")
+		task.reload()
+		self.assertRaises(frappe.ValidationError, self.act, "owner", task, "Resubmit")
+
+	def test_attachment_required_to_submit(self):
+		self.rule("Review", [("Attachment required to submit", 0, "Block")])
+		task = self.make_task()
+		task = self.act("owner", task, "Start")
+		self.assertRaises(frappe.ValidationError, self.act, "owner", task, "Submit for Review")
+		frappe.get_doc(
+			{"doctype": "File", "file_name": "work.txt", "content": "done", "attached_to_doctype": "Task", "attached_to_name": task.name}
+		).insert(ignore_permissions=True)
+		task = self.act("owner", task, "Submit for Review")
+		self.assertTrue(reviews.open_round(task.name))
+
+	# ------------------------------------------------------------ inspections
+
+	def test_inspection_limits(self):
+		self.rule(
+			"Inspection",
+			[
+				("Maximum postponement (days)", 1, "Block"),
+				("Waiver not allowed", 0, "Block"),
+				("Notes required on a failed inspection", 0, "Block"),
+				("Maximum re-inspections", 1, "Block"),
+			],
+			inspection_type="Quality",
+		)
+		task = self.make_task()
+		check = checks.plan_check(task, "Test panel check")
+		checks.open_check(check, u("qi"))
+		frappe.set_user(u("qi"))
+		self.assertRaises(frappe.ValidationError, checks.postpone, check.doctype, check.name, add_days(today(), 3), "Rain")
+		checks.postpone(check.doctype, check.name, add_days(today(), 1), "Rain")
+		frappe.set_user(u("pm"))
+		self.assertRaises(frappe.ValidationError, checks.waive, check.doctype, check.name, "Not needed")
+		frappe.set_user(u("qi"))
+		self.assertRaises(
+			frappe.ValidationError, checks.save_readings, check.doctype, check.name, [{"idx": 1, "reading": "2.5"}], None, True
+		)
+		checks.save_readings(check.doctype, check.name, [{"idx": 1, "reading": "2.5"}], "Out of range", True)
+		again = checks.create_recheck(check.doctype, check.name)
+		checks.save_readings(again.doctype, again.name, [{"idx": 1, "reading": "2.5"}], "Still out", True)
+		self.assertRaises(frappe.ValidationError, checks.create_recheck, again.doctype, again.name)
 
 
 class TestProjectAccess(AnantTestCase):

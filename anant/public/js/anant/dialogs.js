@@ -40,11 +40,12 @@ anant.dialogs.ask_for_time = (task, current_end) =>
 	anant.get("task.extension_rule", { task }).then((rule) => {
 		const limits = [];
 		if (rule) {
-			if (rule.max_days) limits.push(__("up to {0} days", [rule.max_days]));
+			if (rule.max_days) limits.push(__("maximum {0} days", [rule.max_days]));
 			if (rule.max_extensions) limits.push(__("{0} of {1} extensions used", [rule.extensions_used, rule.max_extensions]));
-			if (rule.min_days_before_due) limits.push(__("ask {0}+ days before the due date", [rule.min_days_before_due]));
+			if (rule.min_days_before_due) limits.push(__("at least {0} days before the due date", [rule.min_days_before_due]));
+			if (rule.owner_only) limits.push(__("Task Owner only"));
 		}
-		const after = rule && rule.if_not_met === "Send to a higher approver" ? __("Over the limit goes to a higher approver.") : "";
+		const after = rule && rule.refers ? __("Requests beyond a limit go to a higher approver.") : "";
 		const rule_note = rule && limits.length
 			? `<p class="text-muted small">${anant.esc(__("Limits: {0}.", [limits.join(" · ")]))} ${anant.esc(after)}</p>`
 			: "";
@@ -438,9 +439,10 @@ anant.dialogs.decide_request = (r) =>
 			rows.push([__("Now due"), anant.esc(anant.ui.date(r.current_end_date) || __("No due date"))]);
 			rows.push([__("New due date"), `${anant.esc(anant.ui.date(r.new_end_date))} ${r.extra_days > 0 ? `<span class="anant-detail-badge">+${cint(r.extra_days)} ${__("days")}</span>` : ""}`]);
 			rows.push([__("Step"), anant.esc(r.step_label || "")]);
-			if (r.rule) rows.push([__("Rule"), anant.esc(r.rule)]);
-			if (r.needs_higher_approval && r.rule_breaches)
-				rows.push([__("Why it came to you"), `<div class="anant-summary-reason">${anant.esc(r.rule_breaches)}</div>`]);
+		}
+		if (r.applied_rule && r.rule_breaches) {
+			rows.push([__("Rule"), anant.esc(r.applied_rule)]);
+			rows.push([__("Limits exceeded"), `<div class="anant-summary-reason">${anant.esc(r.rule_breaches)}</div>`]);
 		}
 		if (r.kind === "handover" || r.kind === "leave") {
 			if (!r.needs_new_owner) {
@@ -469,7 +471,7 @@ anant.dialogs.decide_request = (r) =>
 				{ fieldtype: "HTML", fieldname: "summary" },
 				...(r.kind === "extension" ? [{ fieldtype: "Int", fieldname: "days", label: __("Days to give"), default: r.extra_days || r.asked_days || 1,
 					description: [__("Asked for {0} days.", [r.asked_days || r.extra_days || 0]),
-						r.max_days && !r.needs_higher_approval ? __("The rule allows up to {0}.", [r.max_days]) : ""].filter(Boolean).join(" ") }] : []),
+						r.max_days && !r.needs_higher_approval ? __("The rule allows a maximum of {0}.", [r.max_days]) : ""].filter(Boolean).join(" ") }] : []),
 				...(r.needs_new_owner ? [{ fieldtype: "Link", fieldname: "to_user", label: __("New owner"), options: "User",
 					description: __("{0} owns this task. Pick who owns it next before you approve.", [anant.esc(r.from_name || "")]),
 					get_query: () => ({ filters: { enabled: 1, user_type: "System User" } }) }] : []),
