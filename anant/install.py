@@ -645,11 +645,12 @@ def after_install():
 	setup()
 	email_anant_notifications()
 	setup_default_access()
-	from anant.services import connected_apps
+	from anant.services import connected_apps, quality_menu
 
 	connected_apps.catch_up_installed()
 	setup_service_levels()
 	setup_extension_workflow()
+	quality_menu.arrange()
 	_bring_in_tasks()
 
 
