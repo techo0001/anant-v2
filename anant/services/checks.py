@@ -123,7 +123,7 @@ def _qap_applies(template: str, task, values: dict) -> bool:
 	plan = frappe.db.get_value(templates.TEMPLATE, template, "anant_quality_plan")
 	if not plan:
 		return True
-	company = frappe.db.get_value("Anant Quality Plan", plan, "company")
+	company = frappe.db.get_value("Quality Plan", plan, "company")
 	if company and task.get("company") and company != task.get("company"):
 		return False
 	rules = frappe.get_all(

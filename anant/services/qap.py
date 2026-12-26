@@ -1,7 +1,7 @@
 """Quality Assurance Plan (QAP) lifecycle, Excel/CSV import, and template conversion.
 
 Universal flow (industry-agnostic, 100% native ERPNext Quality Inspection Templates):
-1. Vendor, Customer, or Internal QA authors an Anant Quality Plan (or imports rows from
+1. Vendor, Customer, or Internal QA authors a Quality Plan (or imports rows from
    an uploaded .xlsx / .csv QAP sheet).
 2. Plan moves Draft -> Submitted for Approval -> Approved (or Revision Requested -> revised).
 3. On approval (or 1-click), Anant converts the approved QAP into standard ERPNext
@@ -24,7 +24,7 @@ from anant.services import checks, templates
 from anant.services.access import has_access, user_can_access_project
 from anant.services.common import not_on_own_task
 
-QAP_DOCTYPE = "Anant Quality Plan"
+QAP_DOCTYPE = "Quality Plan"
 
 INSPECTION_LEVELS = ("Review", "Witness", "Hold")
 VERIFYING_PARTIES = (
@@ -267,7 +267,7 @@ def _read_tabular_rows(file_bytes: bytes | str, filename: str) -> list[list]:
 
 
 def parse_qap_rows(file_bytes: bytes | str, filename: str) -> tuple[list[dict], list[str]]:
-	"""Parse an Excel (.xlsx) or CSV QAP sheet into Anant Quality Plan Point dicts."""
+	"""Parse an Excel (.xlsx) or CSV QAP sheet into Quality Plan Point dicts."""
 	raw_rows = _read_tabular_rows(file_bytes, filename)
 	header_idx = None
 	col_map: dict[int, str] = {}
@@ -377,7 +377,7 @@ def _read_attached_file(file_url: str) -> tuple[bytes, str]:
 
 
 def import_points_from_file(plan_name: str, file_url: str | None = None, replace: bool = True) -> dict:
-	"""Import QAP check points from an uploaded .xlsx or .csv file into Anant Quality Plan."""
+	"""Import QAP check points from an uploaded .xlsx or .csv file into Quality Plan."""
 	plan = _load_plan(plan_name, lock=True)
 	plan.check_permission("write")
 	if plan.status not in ("Draft", "Revision Requested"):
@@ -544,7 +544,7 @@ def _point_name(text: str) -> str:
 
 
 def convert_to_templates(plan_name: str, plan_open_tasks: bool = False) -> list[str]:
-	"""Convert an Approved Anant Quality Plan into standard ERPNext Quality Inspection Templates."""
+	"""Convert an Approved Quality Plan into standard ERPNext Quality Inspection Templates."""
 	plan = _load_plan(plan_name, lock=True)
 	_require_qap_manage(plan)
 	if plan.status != "Approved":

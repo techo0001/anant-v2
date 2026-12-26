@@ -14,7 +14,7 @@ import frappe
 
 QUALITY_MODULE = "Quality Management"
 TITLE = "Quality and Safety"
-PLAN = "Anant Quality Plan"
+PLAN = "Quality Plan"
 # "Safety plan" is what the site calls Safety Goal; the template is of no use without the feedback
 RETIRED = ("Safety Goal", "Safety Procedure", "Safety Feedback", "Safety Feedback Template")
 

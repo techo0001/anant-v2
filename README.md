@@ -166,7 +166,7 @@ in any order:
   are Quality Inspection Reading rows judged by the standard acceptance code; corrective actions
   are Quality Actions. Only the inspection record itself is Anant's, because the stock Quality
   Inspection needs an item and cannot point at a Task.
-- **Quality Assurance Plans (QAP).** An Anant Quality Plan holds the inspection points agreed with a
+- **Quality Assurance Plans (QAP).** A Quality Plan holds the inspection points agreed with a
   vendor or customer, typed in or imported from .xlsx or .csv. It is submitted, approved or returned,
   and revised. Approval turns it into Quality Inspection Templates, which are planned only on tasks of
   the plan's own company, project (or project type) and stage, and retires the templates of earlier

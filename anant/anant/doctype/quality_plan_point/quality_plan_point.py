@@ -4,5 +4,5 @@
 from frappe.model.document import Document
 
 
-class AnantQualityPlanPoint(Document):
+class QualityPlanPoint(Document):
 	pass

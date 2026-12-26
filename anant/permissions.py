@@ -93,7 +93,7 @@ def _allowed(doc, user: str | None = None) -> bool:
 
 
 def has_permission(doc, ptype=None, user=None, debug=False) -> bool:
-	if doc.doctype == "Anant Quality Plan":
+	if doc.doctype == "Quality Plan":
 		return _quality_plan_allowed(doc, user)
 	if doc.doctype not in RULES:
 		return True
@@ -126,7 +126,7 @@ def quality_plan_query(user=None):
 	if held.intersection(SEE_ALL + (CAN_QUALITY, CAN_MANAGE_QUALITY)):
 		return ""
 	u = frappe.db.escape(user)
-	table = "`tabAnant Quality Plan`"
+	table = "`tabQuality Plan`"
 	parts = [f"{table}.`owner` = {u}", f"{table}.`submitted_by` = {u}", f"{table}.`approved_by` = {u}"]
 	projects = visible_projects(user)
 	if projects is None:  # no limit on projects: every plan that belongs to one

@@ -89,7 +89,7 @@ doc_events = {
 # Row-level access to Anant's records in Desk and the REST API (see anant/permissions.py).
 permission_query_conditions = {
 	"Anant Quality Inspection": "anant.permissions.quality_check_query",
-	"Anant Quality Plan": "anant.permissions.quality_plan_query",
+	"Quality Plan": "anant.permissions.quality_plan_query",
 	"Anant Safety Inspection": "anant.permissions.safety_check_query",
 	"Anant Review Round": "anant.permissions.review_round_query",
 	"Anant Deadline Extension": "anant.permissions.extension_query",
@@ -101,7 +101,7 @@ has_permission = {
 	doctype: "anant.permissions.has_permission"
 	for doctype in (
 		"Anant Quality Inspection",
-		"Anant Quality Plan",
+		"Quality Plan",
 		"Anant Safety Inspection",
 		"Anant Review Round",
 		"Anant Deadline Extension",
