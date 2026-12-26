@@ -451,6 +451,18 @@ class TestRequests(AnantTestCase):
 		self.assertEqual((ext.status, ext.workflow_state, ext.decided_by), ("Approved", "Approved", u("pm")))
 		self.assertTrue(frappe.db.exists("Comment", {"reference_name": ext.name, "comment_type": "Workflow"}))
 
+	def test_an_approval_never_brings_the_due_date_back(self):
+		task = self.make_task()
+		frappe.set_user(u("owner"))
+		ext = requests.request_extension(task.name, add_days(today(), 8), "Late delivery")
+		# the date moves further while the request waits, as Techo RCC's time extension does
+		frappe.set_user("Administrator")
+		later = add_days(today(), 20)
+		frappe.db.set_value("Task", task.name, "exp_end_date", later)
+		frappe.set_user(u("pm"))
+		self.assertEqual(requests.decide_extension(ext.name, True).status, "Approved")
+		self.assertEqual(getdate(frappe.db.get_value("Task", task.name, "exp_end_date")), getdate(later))
+
 	def test_more_approval_steps_come_from_the_workflow(self):
 		from anant.services import extension_flow
 
