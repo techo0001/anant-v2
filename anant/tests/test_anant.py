@@ -4671,7 +4671,9 @@ class TestConnectedAppsRccAndEps(AnantTestCase):
 		reviews.decide(reviews.open_round(task.name), "Approved", "")
 		frappe.set_user("Administrator")
 		marks = quality_marks.marks(task.name, 0, add_days(today(), -3), None)
-		self.assertEqual(marks, {"anant_first_pass": 1, "anant_days_late": 3, "anant_inspections_first_pass": 0})
+		self.assertEqual(set(marks), set(quality_marks.MARKS))
+		first = {f: marks[f] for f in ("anant_first_pass", "anant_days_late", "anant_inspections_first_pass")}
+		self.assertEqual(first, {"anant_first_pass": 1, "anant_days_late": 3, "anant_inspections_first_pass": 0})
 		doc = frappe.get_doc("Task", task.name)
 		quality_marks.stamp(doc, None, "In review", "Done")
 		self.assertEqual(doc.anant_first_pass, 1)
@@ -4903,8 +4905,9 @@ class TestReviewFixes(AnantTestCase):
 			]
 		)
 		with patch.object(extension_flow, "workflow", return_value=wf):
-			for_a = extension_flow.users_who_can_act(frappe._dict(workflow_state="Waiting for approval", company="Company A"))
-			for_b = extension_flow.users_who_can_act(frappe._dict(workflow_state="Waiting for approval", company="Company B"))
+			ext = {"doctype": "Anant Deadline Extension", "workflow_state": "Waiting for approval"}
+			for_a = extension_flow.users_who_can_act(frappe.get_doc({**ext, "company": "Company A"}))
+			for_b = extension_flow.users_who_can_act(frappe.get_doc({**ext, "company": "Company B"}))
 		self.assertIn(u("pm"), for_a)
 		self.assertNotIn(u("pm"), for_b)
 
