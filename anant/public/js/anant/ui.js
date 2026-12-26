@@ -51,11 +51,11 @@ anant.SCREENS = [
 	{ route: "anant-team-board", label: __("Team Board"), icon: "layout-dashboard", access: ["DECIDE"] },
 	{ route: "anant-approvals", label: __("Approvals"), icon: "inbox", access: ["DECIDE"] },
 	{ route: "anant-review-queue", label: __("Review Queue"), icon: "clipboard-check", access: ["REVIEW", "DECIDE", "LEVEL_REVIEW"],
-		feature: "enable_reviews", feature_label: __("Reviews") },
+		feature: "enable_reviews", feature_label: __("Reviews"), hide_without_access: true },
 	{ route: "anant-quality-inspections", label: __("Quality inspections"), icon: "badge-check", access: ["QUALITY", "MANAGE_QUALITY", "DECIDE"],
-		feature: "enable_quality_checks", feature_label: __("Quality inspections") },
+		feature: "enable_quality_checks", feature_label: __("Quality inspections"), hide_without_access: true },
 	{ route: "anant-safety-inspections", label: __("Safety inspections"), icon: "shield-check", access: ["SAFETY", "MANAGE_SAFETY", "DECIDE"],
-		feature: "enable_safety_checks", feature_label: __("Safety inspections") },
+		feature: "enable_safety_checks", feature_label: __("Safety inspections"), hide_without_access: true },
 	{ route: "query-report/Anant Task Delivery", label: __("Reports"), icon: "chart-column", access: ["REPORTS"] },
 	{ route: "anant-settings", label: __("Settings"), icon: "sliders-horizontal", access: ["SETUP"], hide_without_access: true },
 	{ route: "anant-help", label: __("Help"), icon: "circle-question-mark", access: Object.keys(anant.ACCESS) },
@@ -185,6 +185,12 @@ anant.ui.age_pill = (r) => {
 };
 
 // "Acting as delegate for ..." when someone works on another person's queue while they are away.
+// How loaded a person is, across all their active projects (services/focus.py).
+anant.ui.load_pill = (level) => {
+	const color = { Light: "gray", Balanced: "green", Heavy: "orange", Overloaded: "red" }[level];
+	return color ? `<span class="indicator-pill ${color} anant-pill">${__(level)}</span>` : "";
+};
+
 anant.ui.acting = (r) =>
 	r && r.acting_for ? `<span class="anant-acting">${__("Acting as delegate for {0}", [anant.esc(r.acting_for_name || r.acting_for)])}</span>` : "";
 

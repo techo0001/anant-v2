@@ -341,6 +341,7 @@ def _gate(doc, before, old_stage, new_stage, wf_map):
 			)
 	old_row = workflows.state_row(before, wf_map)
 	reviews.validate_stage_move(doc, old_stage, new_stage, old_row)
+	reviews.check_submission_rules(doc, old_stage, new_stage, old_row, wf_map)
 
 
 def blocked_by(task_names: list[str]) -> dict[str, list[dict]]:

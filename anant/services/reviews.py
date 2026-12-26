@@ -189,6 +189,20 @@ def validate_stage_move(task, old_stage: str, new_stage: str, old_row):
 		frappe.throw(_("Only a project manager can decide on a submitted task."), frappe.PermissionError)
 
 
+def check_submission_rules(task, old_stage: str, new_stage: str, old_row, wf_map=None):
+	"""Run in Task.validate: a task entering review is checked against the Anant Rule for Review
+	(review rounds, time between submissions, attachment)."""
+	if not feature_on("enable_reviews"):
+		return
+	new_row = workflows.state_row(task, wf_map)
+	opens = new_row.open_review if new_row else new_stage == STAGE_IN_REVIEW
+	was = old_row.open_review if old_row else old_stage == STAGE_IN_REVIEW
+	if opens and not was:
+		from anant.services import rules
+
+		rules.check_review_submission(task)
+
+
 def release_review_shares(task):
 	"""Once the task has left review (approved, sent back, withdrawn), the read shares its rounds
 	gave reviewers, and anyone covering for them, outside the team are taken back (audit F-07).

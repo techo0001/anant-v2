@@ -332,6 +332,8 @@ class Importer:
 	# ---- check templates
 
 	def templates(self):
+		from anant.services.templates import stored_limits
+
 		sec = self.section("templates", "Check templates")
 		items = self.children("safety_template_item")
 		for row in self.rows("safety_template"):
@@ -342,8 +344,7 @@ class Importer:
 					"check_point": i.parameter,
 					"answer_type": "Reading" if i.numeric else "Safe or not safe",
 					"expected_value": _short(i.requirement),
-					"min_value": i.min_value if i.numeric else None,
-					"max_value": i.max_value if i.numeric else None,
+					**(stored_limits(i.min_value, i.max_value) if i.numeric else {}),
 					"required": 1,
 				}
 				for i in items.get(row.name, [])
@@ -380,8 +381,7 @@ class Importer:
 					"check_point": p.specification,
 					"answer_type": "Reading" if p.numeric else "Yes or no",
 					"expected_value": _short(p.value or p.get("acceptance_formula")),
-					"min_value": p.min_value if p.numeric else None,
-					"max_value": p.max_value if p.numeric else None,
+					**(stored_limits(p.min_value, p.max_value) if p.numeric else {}),
 					"required": 1,
 				}
 				for p in erp.item_quality_inspection_parameter
@@ -873,8 +873,7 @@ def _reading(r, is_safety: bool, create: bool = True) -> dict:
 			"check_point": r.parameter,
 			"answer_type": "Reading" if r.numeric else ("Safe or not safe" if is_safety else "Yes or no"),
 			"expected_value": _short(r.requirement),
-			"min_value": r.min_value if r.numeric else None,
-			"max_value": r.max_value if r.numeric else None,
+			**(templates.stored_limits(r.min_value, r.max_value) if r.numeric else {}),
 			"required": 1,
 		},
 		_short(r.observed_value),

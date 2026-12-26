@@ -82,7 +82,7 @@ def request_extension(task_name: str, new_end_date: str, reason: str, evidence: 
 			"evidence": evidence,
 			"status": "Waiting for approval",
 			"extension_rule": rule.name if rule else None,
-			"max_days": cint(rule.max_days) if rule else 0,
+			"max_days": extension_rules.max_days(rule) if rule else 0,
 			"needs_higher_approval": 1 if breaches else 0,
 			"higher_approver_role": rule.higher_approver_role if breaches else None,
 			"rule_breaches": "\n".join(breaches) or None,
@@ -328,8 +328,12 @@ def start_handover(
 		{"task": task.name, "from_user": me, "status": ["in", ["Waiting for new owner", "Waiting for approval"]]},
 	):
 		frappe.throw(_("You already have a hand over or leave request waiting on this task."))
+	from anant.services import rules
+
+	out = rules.check_leave(task, me)
 	ho = frappe.new_doc("Anant Handover")
 	ho.update({"handover_type": handover_type, "task": task.name, "from_user": me, "reason": reason})
+	_record_rule(ho, out)
 	# the checklist is the one in Anant Settings: every line has to be there and ticked, whatever
 	# the screen sends
 	required = [line.strip() for line in (get_settings().exit_checklist or "").splitlines() if line.strip()]
@@ -340,7 +344,7 @@ def start_handover(
 		frappe.throw(_("Tick every item on the checklist before you leave the task."))
 	# the owner's place has to be filled by a manager, so an owner always waits for approval
 	owner_leaving = task_owner(task) == me
-	ho.status = "Waiting for approval" if (owner_leaving or _needs_approval(task)) else "Done"
+	ho.status = "Waiting for approval" if (owner_leaving or _needs_approval(task) or ho.rule_breaches) else "Done"
 	ho.insert(ignore_permissions=True)
 	activity.log(task, "Leave task", _("{0} started: {1}").format(_(handover_type), reason), reference=ho)
 	if ho.status == "Waiting for approval":
@@ -412,6 +416,9 @@ def _manager_handover(task, reason, to_user, from_user, instructions=None, files
 		{"task": task.name, "status": ["in", ["Waiting for new owner", "Waiting for approval"]]},
 	):
 		frappe.throw(_("A hand over or leave request is already waiting on this task."))
+	from anant.services import rules
+
+	out = rules.check_handover(task, instructions, files)
 	ho = frappe.new_doc("Anant Handover")
 	ho.update(
 		{
@@ -425,9 +432,14 @@ def _manager_handover(task, reason, to_user, from_user, instructions=None, files
 			"decided_on": now_datetime(),
 		}
 	)
+	_record_rule(ho, out)
 	_attach_files(ho, files)
-	# the new owner accepts, unless the nominator hands the task to themselves
-	ho.status = "Done" if to_user == me else "Waiting for new owner"
+	# the new owner accepts, unless the nominator hands the task to themselves; a hand over past
+	# a rule limit set to Require approval then waits for another project manager
+	if to_user != me:
+		ho.status = "Waiting for new owner"
+	else:
+		ho.status = "Waiting for approval" if ho.rule_breaches else "Done"
 	ho.insert(ignore_permissions=True)
 	_link_files(ho)
 	# the new owner (and the person handing over) can open the hand over and its files
@@ -443,6 +455,14 @@ def _manager_handover(task, reason, to_user, from_user, instructions=None, files
 	)
 	if ho.status == "Done":
 		_apply_handover(ho, task)
+	elif ho.status == "Waiting for approval":
+		activity.notify(
+			approvers_for(task, [from_user, to_user]),
+			_("Hand over of {0} needs your approval").format(task.subject),
+			doc=ho,
+			message=ho.rule_breaches,
+			link=approval_link(ho),
+		)
 	else:
 		activity.notify(
 			to_user,
@@ -458,6 +478,13 @@ def _manager_handover(task, reason, to_user, from_user, instructions=None, files
 			message=reason,
 		)
 	return ho
+
+
+def _record_rule(doc, out):
+	"""Keep the rule a request was checked against, and the limits that send it for approval."""
+	if out:
+		doc.applied_rule = out.rule.name
+		doc.rule_breaches = out.summary() or None
 
 
 def _needs_approval(task) -> bool:
@@ -487,8 +514,10 @@ def respond_handover(name: str, accept: bool, notes: str | None = None):
 		)
 		return ho
 	ho.accepted_on = now_datetime()
-	# a hand over is started by a project manager, so accepting completes it
-	ho.status = "Done" if (ho.decided_by or not _needs_approval(task)) else "Waiting for approval"
+	# a hand over is started by a project manager, so accepting completes it (unless it went past
+	# a rule limit that requires approval)
+	needs = bool(ho.get("rule_breaches")) or (not ho.decided_by and _needs_approval(task))
+	ho.status = "Waiting for approval" if needs else "Done"
 	if ho.status == "Done" and not ho.decided_by:
 		ho.decided_on = now_datetime()
 	ho.save(ignore_permissions=True)
@@ -497,7 +526,7 @@ def respond_handover(name: str, accept: bool, notes: str | None = None):
 		_apply_handover(ho, task)
 	else:
 		activity.notify(
-			approvers_for(task, [ho.from_user, ho.to_user]),
+			approvers_for(task, [ho.from_user, ho.to_user, ho.decided_by]),
 			_("Hand over of {0} needs your approval").format(task.subject),
 			doc=ho,
 			link=approval_link(ho),
@@ -515,6 +544,8 @@ def decide_handover(name: str, approve: bool, notes: str | None = None, to_user:
 		frappe.throw(_("This request is not waiting for approval."))
 	if frappe.session.user in (ho.from_user, ho.to_user):
 		frappe.throw(_("You cannot approve a hand over you are part of."))
+	if ho.get("rule_breaches") and ho.handover_type == "Hand over" and ho.decided_by == frappe.session.user:
+		frappe.throw(_("This hand over needs approval from someone other than the person who started it."))
 	task = frappe.get_doc("Task", ho.task)
 	require_access(task)
 	not_on_own_task(task, "approve a request on", frappe.PermissionError)
@@ -668,7 +699,10 @@ def ask_for_help(
 	if not user_can_access_company(ask_user, task.company):
 		frappe.throw(_("{0} works in another company and cannot join this task.").format(full_name(ask_user)))
 	can_see = user_can_access_project(ask_user, task.project, task.company)
-	needs_approval = not can_see and not manager
+	from anant.services import rules
+
+	out = rules.check_collaboration(task, me, share_offered)
+	needs_approval = (not can_see and not manager) or bool(out and out.approval)
 	req = frappe.new_doc("Anant Collaboration Request")
 	req.update(
 		{
@@ -682,7 +716,8 @@ def ask_for_help(
 			"status": "Waiting for approval" if needs_approval else "Waiting for answer",
 		}
 	)
-	if not can_see and manager:
+	_record_rule(req, out)
+	if not can_see and manager and not needs_approval:
 		req.approved_by = me
 		req.approved_on = now_datetime()
 	req.insert(ignore_permissions=True)
@@ -692,8 +727,14 @@ def ask_for_help(
 	if needs_approval:
 		activity.notify(
 			approvers_for(task, [me]),
-			_("{0} wants {1} to collaborate on {2}. {1} cannot see the project yet, so this needs your approval.").format(
-				full_name(me), full_name(ask_user), task.subject
+			(
+				_("{0} wants {1} to collaborate on {2}. It exceeds a rule limit ({3}), so it needs your approval.").format(
+					full_name(me), full_name(ask_user), task.subject, req.rule_breaches
+				)
+				if req.rule_breaches
+				else _("{0} wants {1} to collaborate on {2}. {1} cannot see the project yet, so this needs your approval.").format(
+					full_name(me), full_name(ask_user), task.subject
+				)
 			),
 			doc=req,
 			message=reason,
@@ -1009,6 +1050,7 @@ def approvals_for(user: str | None = None) -> list[dict]:
 					"asked_days": ext.get("asked_days") or ext.extra_days,
 					"max_days": cint(ext.get("max_days")),
 					"rule": ext.get("extension_rule"),
+					"applied_rule": ext.get("extension_rule"),
 					"needs_higher_approval": cint(ext.get("needs_higher_approval")),
 					"rule_breaches": ext.get("rule_breaches"),
 					"cascade": extension_rules.cascade_impact(ext.task, cint(ext.extra_days), graph=dep_graph),
@@ -1033,6 +1075,9 @@ def approvals_for(user: str | None = None) -> list[dict]:
 				"handover_type",
 				"status",
 				"creation",
+				"decided_by",
+				"applied_rule",
+				"rule_breaches",
 			],
 			order_by="creation desc",
 			limit=0,
@@ -1057,6 +1102,8 @@ def approvals_for(user: str | None = None) -> list[dict]:
 		for ho in handovers:
 			if user in (ho.from_user, ho.to_user) or ho.task in mine or not _can_see(user, ho):
 				continue
+			if ho.rule_breaches and ho.handover_type == "Hand over" and ho.decided_by == user:
+				continue  # past a rule limit: someone other than the person who started it approves
 			boss = None if own_decide else acting_for(CAN_DECIDE, ho.company, user)
 			if not own_decide and (not boss or boss in (ho.from_user, ho.to_user)):
 				continue
@@ -1087,6 +1134,8 @@ def approvals_for(user: str | None = None) -> list[dict]:
 				"share_offered",
 				"status",
 				"creation",
+				"applied_rule",
+				"rule_breaches",
 			],
 			order_by="creation desc",
 			limit=0,

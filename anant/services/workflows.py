@@ -1035,8 +1035,12 @@ def transitions_for(task) -> list[dict]:
 		# a broken condition or state hides every step; keep why, so it can be fixed
 		frappe.log_error(title=f"Anant: could not read the workflow steps of {task.name}")
 		return []
-	out = []
+	out, seen = [], set()
 	for t in transitions:
+		# the same step allowed to several of the user's roles is one step, offered once
+		if t.action in seen:
+			continue
+		seen.add(t.action)
 		row = rows.get(t.next_state)
 		out.append(
 			{

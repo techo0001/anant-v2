@@ -92,6 +92,14 @@ def point_row(point: dict, create: bool = True) -> dict:
 	return row
 
 
+def stored_limits(low, high) -> dict:
+	"""min_value and max_value for a check point read back from the database, where an empty number
+	is stored as 0: both 0 means no limits were set, not "must be exactly 0"."""
+	if not flt(low) and not flt(high):
+		return {"min_value": None, "max_value": None}
+	return {"min_value": low, "max_value": high}
+
+
 def range_criteria(low, high) -> dict:
 	"""Standard acceptance criteria for a reading between low and high, either of which may be
 	missing. A two-sided range uses the numeric minimum and maximum; one bound alone becomes an

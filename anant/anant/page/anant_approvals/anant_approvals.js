@@ -110,7 +110,8 @@ anant.ui.register("anant-approvals", __("Approvals"), (page) => {
 				<div>${anant.ui.age_pill(r)} ${anant.ui.acting(r)}</div></div>
 			<div class="anant-approval-people">${person(r.from_user, r.from_name)}${
 				r.to_user ? `<span class="anant-arrow" aria-label="${__("to")}">→</span>${person(r.to_user, r.to_name)}` : ""}</div>
-			<div class="anant-approval-detail"><span class="anant-detail-badge">${anant.esc(anant.approval_detail(r))}</span> ${status_pill(r)}</div>
+			<div class="anant-approval-detail"><span class="anant-detail-badge">${anant.esc(anant.approval_detail(r))}</span> ${status_pill(r)}
+				${anant.cascade_text(r.cascade) ? `<div class="anant-approval-sub">${anant.esc(anant.cascade_text(r.cascade))}</div>` : ""}</div>
 			<div class="anant-approval-actions">${actions.join("")}</div>
 		</div>`;
 	};

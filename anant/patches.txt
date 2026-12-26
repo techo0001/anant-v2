@@ -30,3 +30,4 @@ anant.patches.v2_0.settings_replace_setup
 anant.patches.v2_0.reports_and_email_notifications
 anant.patches.v2_0.connect_rcc_and_eps
 anant.patches.v2_0.delegations_accepted
+anant.patches.v2_0.extension_rules_to_anant_rules

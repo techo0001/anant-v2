@@ -7,8 +7,8 @@ Task fields) can use it:
 - anant_days_early: days ahead of the due date when it was done;
 - anant_inspections_first_pass: every first inspection (not a re-inspection) passed;
 - anant_extension_days_total: total approved deadline extension days on this task;
-- anant_owner_hours: active hours spent in owner-controlled stages (In progress, Changes needed);
-- anant_wait_hours: hours spent waiting in review (excluded from owner execution time);
+- anant_owner_hours: working hours spent in owner-controlled stages (In progress, Changes needed);
+- anant_wait_hours: working hours spent waiting in review (excluded from owner execution time);
 - anant_effort_ratio: actual_time / expected_time when both are positive;
 - anant_downstream_unblocked: open dependent tasks fully unblocked when this task reaches Done.
 
@@ -18,7 +18,7 @@ kept as they were, so nobody sets them by hand. The baseline due date stays froz
 from datetime import datetime, timedelta
 
 import frappe
-from frappe.utils import cint, flt, get_datetime, getdate, now_datetime, today
+from frappe.utils import cint, flt, get_datetime, getdate, now_datetime, to_timedelta, today
 
 from anant.constants import (
 	CLOSED_STAGES,
@@ -43,6 +43,9 @@ MARKS = (
 INSPECTIONS = ("Anant Quality Inspection", "Anant Safety Inspection")
 OWNER_STAGES = (STAGE_IN_PROGRESS, STAGE_CHANGES)
 WAIT_STAGES = (STAGE_IN_REVIEW,)
+WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+DEFAULT_DAY = (timedelta(hours=9), timedelta(hours=18))
+ALL_DAY = timedelta(hours=23)  # a service day this long means "around the clock", not a working day
 
 
 def freeze_baseline(doc, before=None):
@@ -95,26 +98,50 @@ def _holiday_dates(company: str | None, start_date, end_date) -> set:
 	}
 
 
-def _working_seconds(start_ts: datetime, end_ts: datetime, holidays: set) -> float:
-	"""Elapsed seconds between start_ts and end_ts, excluding full days listed in `holidays`."""
-	if end_ts <= start_ts:
-		return 0.0
-	if not holidays:
-		return (end_ts - start_ts).total_seconds()
+def _working_hours(company: str | None) -> dict:
+	"""Weekday (Monday is 0) -> (start, end) of the working day, from the reviews' Service Level
+	Agreement, where administrators set working days and hours. A day it runs around the clock (as
+	Anant makes it) counts from 09:00 to 18:00; a day it leaves out is not a working day."""
+	from anant.services import sla
+
+	doctype = "Anant Review Round"
+	name = (sla.agreement(doctype, company) if company else None) or sla.agreement(doctype)
+	rows = (
+		frappe.get_all(
+			"Service Day",
+			filters={"parenttype": "Service Level Agreement", "parent": name},
+			fields=["workday", "start_time", "end_time"],
+		)
+		if name
+		else []
+	)
+	hours = {}
+	for r in rows:
+		if r.workday not in WEEKDAYS or r.start_time is None or r.end_time is None:
+			continue
+		start, end = to_timedelta(r.start_time), to_timedelta(r.end_time)
+		if end <= start:
+			continue
+		hours[WEEKDAYS.index(r.workday)] = DEFAULT_DAY if end - start >= ALL_DAY else (start, end)
+	return hours or dict.fromkeys(range(7), DEFAULT_DAY)
+
+
+def _working_seconds(start_ts: datetime, end_ts: datetime, holidays: set, hours: dict) -> float:
+	"""Seconds between start_ts and end_ts that fall inside working `hours`, leaving out `holidays`."""
 	total = 0.0
-	cur = start_ts
-	while cur < end_ts:
-		next_midnight = datetime(cur.year, cur.month, cur.day) + timedelta(days=1)
-		seg_end = min(end_ts, next_midnight)
-		if cur.date() not in holidays:
-			total += (seg_end - cur).total_seconds()
-		cur = seg_end
+	day = datetime(start_ts.year, start_ts.month, start_ts.day)
+	while day < end_ts:
+		span = hours.get(day.weekday())
+		if span and day.date() not in holidays:
+			opens, closes = max(start_ts, day + span[0]), min(end_ts, day + span[1])
+			total += max((closes - opens).total_seconds(), 0)
+		day += timedelta(days=1)
 	return total
 
 
 def _stage_hours(task: str | None, company: str | None = None, now=None) -> tuple[float, float]:
-	"""Split elapsed hours across owner-controlled stages vs. review wait stages from the activity
-	log, excluding company Holiday List days. Appends a synthetic Done timestamp because stamp()
+	"""Split working hours across owner-controlled stages vs. review wait stages from the activity
+	log, excluding nights and company Holiday List days. Appends a synthetic Done timestamp because stamp()
 	runs in validate before on_update logs the closing Stage change row."""
 	if not task or not frappe.db.exists("DocType", "Anant Activity"):
 		return 0.0, 0.0
@@ -132,12 +159,13 @@ def _stage_hours(task: str | None, company: str | None = None, now=None) -> tupl
 		return 0.0, 0.0
 	points.append((end_ts, STAGE_DONE))
 	holidays = _holiday_dates(company, points[0][0].date(), end_ts.date())
+	hours = _working_hours(company)
 	owner_secs = 0.0
 	wait_secs = 0.0
 	for i in range(len(points) - 1):
 		start_ts, stage = points[i]
 		next_ts, _ = points[i + 1]
-		delta = _working_seconds(start_ts, next_ts, holidays)
+		delta = _working_seconds(start_ts, next_ts, holidays, hours)
 		if delta <= 0:
 			continue
 		if stage in OWNER_STAGES:

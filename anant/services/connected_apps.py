@@ -55,18 +55,29 @@ def _installed(app: str) -> bool:
 	return app in frappe.get_installed_apps()
 
 
+def _last(value):
+	"""The value itself, or the last entry when Frappe has put it in a list."""
+	if isinstance(value, list):
+		return value[-1] if value else None
+	return value
+
+
 def registry() -> dict[str, tuple[str | None, str]]:
 	"""All connected apps: built-in Techo defaults merged with any third-party app registered via
-	the `anant_connected_apps` Frappe hook so Anant stays universal across industries."""
+	the `anant_connected_apps` Frappe hook so Anant stays universal across industries.
+
+	In the other app's hooks.py:
+		anant_connected_apps = {"my_app": {"label": "My App", "switch": "sync_my_app"}}
+	The switch (a checkbox field on Anant Settings) can be left out. Frappe puts every hook value in a
+	list, one entry for each app that sets it, so the last one is read."""
 	apps: dict[str, tuple[str | None, str]] = dict(CONNECTED_APPS)
 	hooked = frappe.get_hooks("anant_connected_apps") or {}
 	if isinstance(hooked, dict):
 		for app, cfg in hooked.items():
-			if isinstance(cfg, list) and cfg:
-				cfg = cfg[-1]
+			cfg = _last(cfg)
 			if isinstance(cfg, dict):
-				apps[app] = (cfg.get("switch"), cfg.get("label") or app)
-			elif isinstance(cfg, (tuple, list)) and len(cfg) >= 2:
+				apps[app] = (_last(cfg.get("switch")) or None, _last(cfg.get("label")) or app)
+			elif isinstance(cfg, tuple) and len(cfg) >= 2:
 				apps[app] = (cfg[0], cfg[1])
 			elif isinstance(cfg, str):
 				apps[app] = (None, cfg)

@@ -25,7 +25,10 @@
   "decided_by",
   "decided_on",
   "cb2",
-  "response_notes"
+  "response_notes",
+  "rule_section",
+  "applied_rule",
+  "rule_breaches"
  ],
  "fields": [
   {
@@ -175,11 +178,32 @@
    "fieldtype": "Small Text",
    "label": "Notes",
    "read_only": 1
+  },
+  {
+   "fieldname": "rule_section",
+   "fieldtype": "Section Break",
+   "label": "Rule",
+   "collapsible": 1,
+   "depends_on": "eval:doc.applied_rule"
+  },
+  {
+   "fieldname": "applied_rule",
+   "fieldtype": "Link",
+   "label": "Applied Rule",
+   "options": "Anant Rule",
+   "read_only": 1
+  },
+  {
+   "fieldname": "rule_breaches",
+   "fieldtype": "Small Text",
+   "label": "Limits Exceeded",
+   "read_only": 1,
+   "description": "Limits of the rule this request exceeded, which sent it for approval."
   }
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-21 12:00:00.000000",
+ "modified": "2026-12-25 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Anant",
  "name": "Anant Handover",

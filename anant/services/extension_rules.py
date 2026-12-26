@@ -1,60 +1,30 @@
-"""Deadline extension rules: limits on asking for more time, set by administrators in Anant
-Deadline Extension Rule records instead of code.
+"""Deadline Extension rules: the Deadline Extension feature of Anant Rules (services/rules.py).
 
-The first enabled rule that matches a task (lowest Order first) applies to its requests:
-
-- Who can ask and Evidence required always hold: a request that breaks them is refused.
-- Most days per request, Most extensions per task and Ask at least X days before the due date
-  follow the rule's "If not met": the request is refused, or it goes to a higher approver (people
-  with the rule's role), who decides it alone instead of the usual approval steps.
-
-The project manager or administrator who approves decides how many days to give, up to the rule's
-most days (a higher approver may give more).
+The first enabled Anant Rule for Deadline Extension that matches a task applies to its requests.
+Each limit in its Limits table either blocks the request or refers it to a higher approver
+(people with the rule's Higher Approver Role), who decides it alone instead of the usual approval
+steps. The project manager or administrator who approves decides how many days to give, up to the
+rule's Maximum days per request (a higher approver may give more).
 """
+
+from collections import deque
 
 import frappe
 from frappe import _
-from collections import deque
+from frappe.utils import add_days, cint, date_diff, getdate
 
-from frappe.utils import add_days, cint, date_diff, getdate, today
+from anant.services import rules
 
-DOCTYPE = "Anant Deadline Extension Rule"
-BLOCK = "Block"
-ESCALATE = "Send to a higher approver"
-OWNER_ONLY = "Task Owner only"
+MAX_DAYS = "Maximum days per request"
 
 
 def rule_for(task):
 	"""The rule that applies to `task`, or None."""
-	if not frappe.db.table_exists(DOCTYPE):
-		return None
-	for row in frappe.get_all(
-		DOCTYPE,
-		filters={"enabled": 1},
-		fields=["name", "company", "project", "task_priority", "condition"],
-		order_by="sort_order asc, name asc",
-	):
-		if row.company and row.company != task.get("company"):
-			continue
-		if row.project and row.project != task.get("project"):
-			continue
-		if row.task_priority and row.task_priority != task.get("priority"):
-			continue
-		if row.condition and not _condition_holds(row, task):
-			continue
-		return frappe.get_cached_doc(DOCTYPE, row.name)
-	return None
+	return rules.rule_for(rules.DEADLINE_EXTENSION, task)
 
 
-def _condition_holds(row, task) -> bool:
-	"""The rule's condition, read against the task's fields (`priority != "Urgent"`, or
-	`doc.priority`). A condition that cannot be read does not match, and is logged."""
-	values = task.as_dict() if hasattr(task, "as_dict") else dict(task)
-	try:
-		return bool(frappe.safe_eval(row.condition.strip(), None, {**values, "doc": frappe._dict(values)}))
-	except Exception:
-		frappe.log_error(title=f"Anant: deadline extension rule {row.name} has a condition that cannot be read")
-		return False
+def max_days(rule) -> int:
+	return cint(rules.value(rule, MAX_DAYS))
 
 
 def summary(task) -> dict | None:
@@ -62,50 +32,30 @@ def summary(task) -> dict | None:
 	rule = rule_for(task)
 	if not rule:
 		return None
-	used = approved_count(task.name)
+	refers = [r.limit for r in rule.limits if r.if_not_met == rules.REFER]
 	return {
 		"name": rule.name,
-		"max_days": cint(rule.max_days),
-		"max_extensions": cint(rule.max_extensions),
-		"extensions_used": used,
-		"min_days_before_due": cint(rule.min_days_before_due),
-		"evidence_required": cint(rule.evidence_required),
-		"owner_only": rule.who_can_ask == OWNER_ONLY,
-		"if_not_met": rule.if_not_met,
+		"max_days": max_days(rule),
+		"max_extensions": cint(rules.value(rule, "Maximum extensions per task")),
+		"extensions_used": approved_count(task.name),
+		"min_days_before_due": cint(rules.value(rule, "Minimum notice before due date (days)")),
+		"evidence_required": 1 if rules.has(rule, "Evidence required") else 0,
+		"owner_only": rules.has(rule, "Restricted to the Task Owner"),
+		"refers": bool(refers and rule.higher_approver_role),
 	}
 
 
 def approved_count(task_name: str) -> int:
-	return frappe.db.count("Anant Deadline Extension", {"task": task_name, "status": "Approved"})
+	return rules.extension_count(task_name)
 
 
 def check_request(task, user: str, extra_days: int, evidence: str | None):
 	"""Check a new request on `task` against its rule. Returns (rule, breaches): breaches are the
-	limits it goes past, which send it to the higher approver. Refuses it outright when it breaks
-	who can ask or the evidence rule, or goes past a limit under a rule that blocks."""
-	rule = rule_for(task)
-	if not rule:
+	limits it goes past that send it to the higher approver. Limits set to Block refuse it."""
+	out = rules.check_extension(task, user, extra_days, evidence)
+	if not out:
 		return None, []
-	from anant.services.team import task_owner
-
-	if rule.who_can_ask == OWNER_ONLY and task_owner(task) != user:
-		frappe.throw(_("Only the Task Owner can ask for a Deadline Extension on this task."), frappe.PermissionError)
-	if cint(rule.evidence_required) and not (evidence or "").strip():
-		frappe.throw(_("Add evidence to ask for a Deadline Extension on this task."))
-
-	breaches = []
-	if cint(rule.max_days) and extra_days > cint(rule.max_days):
-		breaches.append(_("{0} days asked, limit {1}").format(extra_days, rule.max_days))
-	used = approved_count(task.name)
-	if cint(rule.max_extensions) and used >= cint(rule.max_extensions):
-		breaches.append(_("{0} extensions already, limit {1}").format(used, rule.max_extensions))
-	if cint(rule.min_days_before_due) and task.get("exp_end_date"):
-		left = date_diff(getdate(task.exp_end_date), getdate(today()))
-		if left < cint(rule.min_days_before_due):
-			breaches.append(_("asked {0} days before the due date, needs {1}").format(max(left, 0), rule.min_days_before_due))
-	if breaches and (rule.if_not_met != ESCALATE or not rule.higher_approver_role):
-		frappe.throw(_("Deadline Extension not allowed: {0}.").format("; ".join(breaches)))
-	return rule, breaches
+	return out.rule, out.refer
 
 
 def higher_approvers(ext, task) -> list[str]:
@@ -163,7 +113,6 @@ def decide_alone(ext, approve: bool):
 	return ext
 
 
-MAX_CASCADE_DEPTH = 20
 MAX_CASCADE_TASKS = 20
 
 
@@ -198,8 +147,12 @@ def load_open_dependency_graph() -> dict:
 
 
 def cascade_impact(task_name: str, extra_days: int, graph: dict | None = None) -> dict:
-	"""Slack-aware, cycle-safe BFS over Task Depends On showing how many open downstream tasks
-	and milestones slip if `task_name` is extended by `extra_days`."""
+	"""How many open downstream tasks and milestones slip if `task_name` is extended by `extra_days`.
+
+	Only the delay the extension adds is counted: a task slips by no more than the one before it,
+	less any slack between them, and an overlap already in the plan is not a delay. A task reached
+	by several paths takes the longest delay, which is passed on again when it grows. No delay can
+	exceed `extra_days`, so this ends even when tasks depend on each other in a circle."""
 	extra = cint(extra_days)
 	empty = {"affected_count": 0, "max_slip_days": 0, "milestones_affected": [], "tasks": []}
 	if not task_name or extra <= 0:
@@ -212,29 +165,20 @@ def cascade_impact(task_name: str, extra_days: int, graph: dict | None = None) -
 	if not root or not root.exp_end_date:
 		return empty
 
-	root_new_end = getdate(add_days(root.exp_end_date, extra))
-	queue = deque([(task_name, root_new_end, 0)])
-	best_slip: dict[str, int] = {}
 	info_cache: dict[str, dict] = dict(graph["info"]) if graph else {}
-	visited_edges: set[tuple[str, str]] = set()
+	dependents: dict[str, list[str]] = {}
 
-	while queue:
-		current, pred_new_end, depth = queue.popleft()
-		if depth >= MAX_CASCADE_DEPTH:
-			continue
+	def dependents_of(name: str) -> list[str]:
 		if graph is not None:
-			dep_names = graph["adj"].get(current) or []
-		else:
-			dep_names = frappe.get_all(
+			return graph["adj"].get(name) or []
+		if name not in dependents:
+			dependents[name] = frappe.get_all(
 				"Task Depends On",
-				filters={"parenttype": "Task", "task": current},
+				filters={"parenttype": "Task", "task": name},
 				pluck="parent",
 				distinct=True,
 			)
-		if not dep_names:
-			continue
-		if graph is None:
-			to_fetch = [n for n in dep_names if n != task_name and n not in info_cache]
+			to_fetch = [n for n in dependents[name] if n != task_name and n not in info_cache]
 			if to_fetch:
 				for t in frappe.get_all(
 					"Task",
@@ -251,10 +195,21 @@ def cascade_impact(task_name: str, extra_days: int, graph: dict | None = None) -
 					],
 				):
 					info_cache[t.name] = t
-		for dep_name in dep_names:
-			if dep_name == task_name or (current, dep_name) in visited_edges:
+		return dependents[name]
+
+	best_slip: dict[str, int] = {}
+	queue = deque([task_name])
+	while queue:
+		current = queue.popleft()
+		if current == task_name:
+			delay, old_end = extra, getdate(root.exp_end_date)
+		else:
+			pred = info_cache[current]
+			delay, old_end = best_slip[current], getdate(pred.exp_end_date or pred.exp_start_date)
+		new_end = getdate(add_days(old_end, delay))
+		for dep_name in dependents_of(current):
+			if dep_name == task_name:
 				continue
-			visited_edges.add((current, dep_name))
 			dep = info_cache.get(dep_name)
 			if not dep:
 				continue
@@ -263,13 +218,10 @@ def cascade_impact(task_name: str, extra_days: int, graph: dict | None = None) -
 			anchor = dep.exp_start_date or dep.exp_end_date
 			if not anchor:
 				continue
-			slip = date_diff(pred_new_end, getdate(anchor))
-			if slip <= 0:
-				continue
+			slip = min(delay, date_diff(new_end, getdate(anchor)))
 			if slip > best_slip.get(dep_name, 0):
 				best_slip[dep_name] = slip
-				dep_new_end = getdate(add_days(dep.exp_end_date or anchor, slip))
-				queue.append((dep_name, dep_new_end, depth + 1))
+				queue.append(dep_name)
 
 	if not best_slip:
 		return empty

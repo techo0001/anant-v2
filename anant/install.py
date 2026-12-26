@@ -189,7 +189,7 @@ TASK_FIELDS = [
 		"insert_after": "anant_extension_days_total",
 		"read_only": 1,
 		"no_copy": 1,
-		"description": "Set when the task is done: elapsed hours in In progress and Changes needed stages.",
+		"description": "Set when the task is done: working hours in In progress and Changes needed stages. Working days and hours come from the Anant reviews Service Level Agreement (09:00 to 18:00 when it runs all day).",
 	},
 	{
 		"fieldname": "anant_wait_hours",
@@ -200,7 +200,7 @@ TASK_FIELDS = [
 		"insert_after": "anant_owner_hours",
 		"read_only": 1,
 		"no_copy": 1,
-		"description": "Set when the task is done: elapsed hours waiting in review (excluded from owner execution time).",
+		"description": "Set when the task is done: working hours waiting in review (excluded from owner execution time).",
 	},
 	{
 		"fieldname": "anant_effort_ratio",
