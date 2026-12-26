@@ -132,7 +132,7 @@ def plan_check(task, template: str, quiet: bool = False):
 		frappe.throw(_("{0} inspections are switched off.").format(_(kind)))
 	doctype = CHECK_DOCTYPES[kind]
 	if frappe.db.exists(
-		doctype, {"task": task.name, "template": template, "status": ["in", ["Planned", "Open"]]}
+		doctype, {"task": task.name, "template": template, "status": ["in", ["Planned", *RECORDABLE]]}
 	):
 		if quiet:
 			return None
@@ -371,9 +371,14 @@ def save_readings(
 		frappe.throw(_("You cannot see this task's project."), frappe.PermissionError)
 	if check.inspector != frappe.session.user:
 		# the person who records the check is its inspector; the assignment moves to them
+		old_inspector = check.inspector
 		_close_assignment(check)
 		check.inspector = frappe.session.user
 		assign(check, check.inspector)
+		if old_inspector:
+			from anant.services.team import release
+
+			release(check.task, "Inspection", check, user=old_inspector)
 	by_idx = {cint(r.get("idx")): r for r in readings or []}
 	for row in check.readings:
 		data = by_idx.get(row.idx)
@@ -399,6 +404,9 @@ def _finish(check, task):
 	if missing:
 		frappe.throw(_("Answer every inspection point that must pass: {0}").format(", ".join(missing)))
 	failed = [r for r in check.readings if r.status == "Rejected" and r.anant_required]
+	from anant.services import rules
+
+	rules.check_inspection_result(check, task)
 	check.status = "Failed" if failed else "Passed"
 	check.checked_on = now_datetime()
 	check.save(ignore_permissions=True)
@@ -436,8 +444,11 @@ def create_recheck(doctype: str, name: str):
 	check, _task = _load(doctype, name, lock=True, needs=(INSPECT[kind], CAN_DECIDE, MANAGE_CHECK[kind]))
 	if check.status != "Failed":
 		frappe.throw(_("Only a failed inspection can be re-inspected."))
-	if frappe.db.exists(doctype, {"recheck_of": name, "status": ["in", ["Planned", "Open"]]}):
+	if frappe.db.exists(doctype, {"recheck_of": name, "status": ["in", ["Planned", *RECORDABLE]]}):
 		frappe.throw(_("A re-inspection is already open."))
+	from anant.services import rules
+
+	rules.check_recheck(check, _task)
 	new = frappe.get_doc(
 		{
 			"doctype": doctype,
@@ -531,7 +542,7 @@ def stop_work(name: str, reason: str):
 	if not (reason or "").strip():
 		frappe.throw(_("Say why work is stopped."))
 	check, task = _load("Anant Safety Inspection", name, lock=True, needs=(CAN_SAFETY, MANAGE_CHECK["Safety"]))
-	if check.status in CLOSED:
+	if check.status not in (*RECORDABLE, "Failed"):
 		frappe.throw(_("Stop work from an open or failed safety inspection."))
 	not_on_own_task(task, "stop work on")
 	check.stop_work = 1
@@ -559,6 +570,9 @@ def postpone(doctype: str, name: str, until: str, reason: str):
 		frappe.throw(_("Say why the inspection is postponed."))
 	if not until or getdate(until) <= getdate(today()):
 		frappe.throw(_("Pick a date after today."))
+	from anant.services import rules
+
+	rules.check_postpone(check, task, until)
 	check.status = "Postponed"
 	check.postponed_until = until
 	check.postpone_reason = reason
@@ -589,6 +603,9 @@ def waive(doctype: str, name: str, reason: str):
 	not_on_own_task(task, "waive an inspection on")
 	if not (reason or "").strip():
 		frappe.throw(_("Say why the inspection is waived."))
+	from anant.services import rules
+
+	rules.check_waive(check, task)
 	check.status = "Waived"
 	check.waived_by = frappe.session.user
 	check.waived_on = now_datetime()

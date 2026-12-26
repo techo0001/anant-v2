@@ -207,11 +207,23 @@ def users_who_can_act(doc) -> list[str]:
 			continue
 		match = _USER_CONDITION.search(t.condition or "")
 		if match:
-			named.add(match.group(1))
+			probe = frappe._dict(t.as_dict(), condition=_USER_CONDITION.sub("True", t.condition))
+			if is_transition_condition_satisfied(probe, doc):
+				named.add(match.group(1))
 			continue
 		if is_transition_condition_satisfied(t, doc):
 			roles.add(t.allowed)
-	users = set(named)
+	users = (
+		set(
+			frappe.get_all(
+				"User",
+				filters={"enabled": 1, "user_type": "System User", "name": ["in", list(named)]},
+				pluck="name",
+			)
+		)
+		if named
+		else set()
+	)
 	if roles:
 		users |= set(
 			frappe.get_all(

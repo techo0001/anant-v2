@@ -1,0 +1,192 @@
+{
+ "actions": [],
+ "allow_rename": 1,
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified_by": "Administrator",
+ "module": "Anant",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Anant Administrator",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Anant Project Manager"
+  },
+  {
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Anant Team Member"
+  },
+  {
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Anant Viewer"
+  }
+ ],
+ "states": [],
+ "track_changes": 1,
+ "name": "Anant Rule",
+ "autoname": "field:rule_name",
+ "naming_rule": "By fieldname",
+ "creation": "2026-12-25 12:00:00.000000",
+ "modified": "2026-12-25 12:00:00.000000",
+ "title_field": "rule_name",
+ "sort_field": "sort_order",
+ "sort_order": "ASC",
+ "description": "Administrator-defined limits on Anant actions (deadline extensions, hand overs, leaving a task, collaboration, out of office, reviews and inspections). For each feature, the first enabled rule that matches applies.",
+ "field_order": [
+  "rule_name",
+  "feature",
+  "cb_top",
+  "enabled",
+  "sort_order",
+  "applies_section",
+  "company",
+  "project",
+  "cb_applies",
+  "task_priority",
+  "inspection_type",
+  "condition",
+  "limits_section",
+  "limits",
+  "escalation_section",
+  "higher_approver_role"
+ ],
+ "fields": [
+  {
+   "fieldname": "rule_name",
+   "fieldtype": "Data",
+   "label": "Rule Name",
+   "reqd": 1,
+   "unique": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "feature",
+   "fieldtype": "Select",
+   "label": "Applies to Feature",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "options": "\nDeadline Extension\nHand Over\nLeave a Task\nCollaboration\nOut of Office\nReview\nInspection",
+   "description": "The Anant feature this rule governs."
+  },
+  {
+   "fieldname": "cb_top",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "label": "Enabled",
+   "default": "1",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "sort_order",
+   "fieldtype": "Int",
+   "label": "Priority",
+   "default": "10",
+   "description": "Rules for the same feature are evaluated in ascending order. The first matching rule applies."
+  },
+  {
+   "fieldname": "applies_section",
+   "fieldtype": "Section Break",
+   "label": "Scope",
+   "description": "Leave a field blank to apply the rule to all records."
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company",
+   "options": "Company"
+  },
+  {
+   "fieldname": "project",
+   "fieldtype": "Link",
+   "label": "Project",
+   "options": "Project",
+   "depends_on": "eval:doc.feature!=\"Out of Office\""
+  },
+  {
+   "fieldname": "cb_applies",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "task_priority",
+   "fieldtype": "Select",
+   "label": "Task Priority",
+   "options": "\nLow\nMedium\nHigh\nUrgent",
+   "depends_on": "eval:doc.feature!=\"Out of Office\""
+  },
+  {
+   "fieldname": "inspection_type",
+   "fieldtype": "Select",
+   "label": "Inspection Type",
+   "options": "\nQuality\nSafety",
+   "depends_on": "eval:doc.feature==\"Inspection\"",
+   "description": "Leave blank for both quality and safety inspections."
+  },
+  {
+   "fieldname": "condition",
+   "fieldtype": "Code",
+   "label": "Condition",
+   "options": "PythonExpression",
+   "description": "Optional expression evaluated against the task (or the out of office record), for example: priority != \"Urgent\""
+  },
+  {
+   "fieldname": "limits_section",
+   "fieldtype": "Section Break",
+   "label": "Limits",
+   "description": "Each limit is checked when the action is requested. If not met decides what happens when the limit is exceeded."
+  },
+  {
+   "fieldname": "limits",
+   "fieldtype": "Table",
+   "label": "Limits",
+   "options": "Anant Rule Limit"
+  },
+  {
+   "fieldname": "escalation_section",
+   "fieldtype": "Section Break",
+   "label": "Higher Approval",
+   "depends_on": "eval:doc.feature==\"Deadline Extension\""
+  },
+  {
+   "fieldname": "higher_approver_role",
+   "fieldtype": "Link",
+   "label": "Higher Approver Role",
+   "options": "Role",
+   "description": "Required when a limit is set to Refer to higher approver. Users with this role decide such requests on their own, in place of the standard approval steps."
+  }
+ ]
+}

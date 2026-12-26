@@ -32,6 +32,8 @@ def _owner_exempt(doc) -> bool:
 		or frappe.flags.in_import
 		or doc.get("template_task")
 		or doc.flags.get("anant_internal")
+		or doc.flags.get("anant_allow_unassigned")
+		or doc.flags.get("ignore_mandatory")
 	)
 
 
@@ -83,6 +85,7 @@ def validate(doc, method=None):
 	doc.anant_stage = new_stage
 	doc.flags.anant_old_stage = old_stage
 	doc.flags.anant_old_state = old_state
+	quality_marks.freeze_baseline(doc, before)
 	quality_marks.stamp(doc, before, old_stage, new_stage)
 
 
@@ -156,6 +159,16 @@ PROTECTED_FIELDS = (
 	"project",
 	"company",
 	"anant_former_members",
+	# baseline, effort and performance telemetry fields (set by Anant or a project manager)
+	"anant_original_end_date",
+	"anant_days_early",
+	"anant_extension_days_total",
+	"anant_owner_hours",
+	"anant_wait_hours",
+	"anant_effort_ratio",
+	"anant_downstream_unblocked",
+	"task_weight",
+	"expected_time",
 )
 
 
@@ -287,7 +300,7 @@ def _check_one_level(doc, before, wf_map):
 	if old_row is None or not old_row.open_review or not cint(old_row.review_level):
 		return
 	rnd = levels._round_for(doc.name)
-	levels.check_one_level(rnd, old_row, frappe.session.user)
+	levels.check_one_level(rnd, old_row, frappe.session.user, frappe.flags.get("anant_acting_for"))
 
 
 def _gate(doc, before, old_stage, new_stage, wf_map):
@@ -328,6 +341,7 @@ def _gate(doc, before, old_stage, new_stage, wf_map):
 			)
 	old_row = workflows.state_row(before, wf_map)
 	reviews.validate_stage_move(doc, old_stage, new_stage, old_row)
+	reviews.check_submission_rules(doc, old_stage, new_stage, old_row, wf_map)
 
 
 def blocked_by(task_names: list[str]) -> dict[str, list[dict]]:
@@ -441,7 +455,8 @@ def after_insert(doc, method=None):
 	if _bulk_load():
 		return
 	team.notify_new_members(doc)
-	checks.plan_from_rules(doc)
+	if doc.anant_stage not in (STAGE_DONE, STAGE_CANCELLED):
+		checks.plan_from_rules(doc)
 	activity.log(
 		doc,
 		"Stage change",

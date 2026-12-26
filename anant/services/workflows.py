@@ -1035,8 +1035,12 @@ def transitions_for(task) -> list[dict]:
 		# a broken condition or state hides every step; keep why, so it can be fixed
 		frappe.log_error(title=f"Anant: could not read the workflow steps of {task.name}")
 		return []
-	out = []
+	out, seen = [], set()
 	for t in transitions:
+		# the same step allowed to several of the user's roles is one step, offered once
+		if t.action in seen:
+			continue
+		seen.add(t.action)
 		row = rows.get(t.next_state)
 		out.append(
 			{
@@ -1343,7 +1347,19 @@ def enable_workflow(workflow: str, state_mapping: dict | None = None, company: s
 				"Setup",
 				_("{0} open tasks with no workflow state were put in '{1}'.").format(len(empty), target_states[0]),
 			)
-	_reconcile_rounds(moved_names, wf_map, workflow)
+	reconcile_names = set(moved_names)
+	# tasks that kept the same state name can still enter or leave review when the state's meaning changed
+	from anant.services.reviews import OPEN as OPEN_ROUNDS
+
+	reconcile_names.update(
+		frappe.get_all("Anant Review Round", filters={"status": ["in", OPEN_ROUNDS]}, pluck="task")
+	)
+	review_states = [r.workflow_state for r in wf_map.states if r.open_review]
+	if review_states:
+		reconcile_names.update(
+			frappe.get_all("Task", filters={**OPEN_TASK_FILTERS, new_field: ["in", review_states]}, pluck="name")
+		)
+	_reconcile_rounds(list(reconcile_names), wf_map, workflow)
 	sync_kanban_board(workflow)
 	from anant.services import backfill
 

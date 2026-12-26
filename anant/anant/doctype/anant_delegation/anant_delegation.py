@@ -22,6 +22,10 @@ class AnantDelegation(Document):
 			frappe.throw(_("The end date is before the start date."))
 		if self.active:
 			self.check_delegate_and_period()
+			if not answering and self.rule_relevant_change():
+				from anant.services import rules
+
+				rules.check_out_of_office(self)
 			overlap = frappe.get_all(
 				"Anant Delegation",
 				filters={
@@ -41,6 +45,16 @@ class AnantDelegation(Document):
 						)
 					)
 		clear_delegation_cache()
+
+	def rule_relevant_change(self) -> bool:
+		"""A new out of office, or one whose dates, stand-in or reason changed, is checked against
+		the Anant Rule for Out of Office."""
+		if self.is_new():
+			return True
+		before = self.get_doc_before_save()
+		return not before or any(
+			str(before.get(f) or "") != str(self.get(f) or "") for f in ("from_date", "to_date", "to_user", "company", "reason")
+		)
 
 	def check_delegate_and_period(self):
 		"""Audit F-02: only someone with permissions worth handing on can name a stand-in; the stand-in is

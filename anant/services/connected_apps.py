@@ -55,10 +55,42 @@ def _installed(app: str) -> bool:
 	return app in frappe.get_installed_apps()
 
 
+def _last(value):
+	"""The value itself, or the last entry when Frappe has put it in a list."""
+	if isinstance(value, list):
+		return value[-1] if value else None
+	return value
+
+
+def registry() -> dict[str, tuple[str | None, str]]:
+	"""All connected apps: built-in Techo defaults merged with any third-party app registered via
+	the `anant_connected_apps` Frappe hook so Anant stays universal across industries.
+
+	In the other app's hooks.py:
+		anant_connected_apps = {"my_app": {"label": "My App", "switch": "sync_my_app"}}
+	The switch (a checkbox field on Anant Settings) can be left out. Frappe puts every hook value in a
+	list, one entry for each app that sets it, so the last one is read."""
+	apps: dict[str, tuple[str | None, str]] = dict(CONNECTED_APPS)
+	hooked = frappe.get_hooks("anant_connected_apps") or {}
+	if isinstance(hooked, dict):
+		for app, cfg in hooked.items():
+			cfg = _last(cfg)
+			if isinstance(cfg, dict):
+				apps[app] = (_last(cfg.get("switch")) or None, _last(cfg.get("label")) or app)
+			elif isinstance(cfg, tuple) and len(cfg) >= 2:
+				apps[app] = (cfg[0], cfg[1])
+			elif isinstance(cfg, str):
+				apps[app] = (None, cfg)
+	return apps
+
+
 def sync_on(app: str) -> bool:
 	"""Is task sync with this app switched on in Anant Settings (and the app installed)?"""
-	entry = CONNECTED_APPS.get(app)
-	return bool(entry and _installed(app) and feature_on(entry[0]))
+	entry = registry().get(app)
+	if not entry or not _installed(app):
+		return False
+	switch = entry[0]
+	return bool(feature_on(switch)) if switch else True
 
 
 def _other(app: str, name: str):
@@ -123,16 +155,16 @@ def on_settings_update(doc):
 		return
 	apps = [
 		app
-		for app, (field, _label) in CONNECTED_APPS.items()
-		if doc.get(field) and not before.get(field) and linked(app)
+		for app, (field, _label) in registry().items()
+		if field and doc.get(field) and not before.get(field) and linked(app)
 	]
-	if apps:
+	for app in apps:
 		frappe.enqueue(
 			"anant.services.connected_apps._run_catch_up",
-			apps=apps,
+			apps=[app],
 			queue="long",
 			enqueue_after_commit=True,
-			job_id="anant_catch_up_switched_on",
+			job_id=f"anant_catch_up_switched_on_{app}",
 			deduplicate=True,
 		)
 
@@ -154,7 +186,7 @@ def _run_catch_up(apps: list[str], both_sides: bool = True):
 def after_app_install(app_name: str):
 	"""Frappe calls this when any app is installed on the site. A connected app installed after
 	Anant catches up with Anant from its own after_install; Anant catches up its side here."""
-	if app_name in CONNECTED_APPS:
+	if app_name in registry():
 		frappe.enqueue(
 			"anant.services.connected_apps._run_catch_up",
 			apps=[app_name],
@@ -168,7 +200,7 @@ def after_app_install(app_name: str):
 def catch_up_installed():
 	"""After Anant is installed: catch up with every connected app already on the site (their side
 	too, since their after_app_install has run before Anant's code existed)."""
-	apps = [a for a in CONNECTED_APPS if _installed(a)]
+	apps = [a for a in registry() if _installed(a)]
 	if apps:
 		frappe.enqueue(
 			"anant.services.connected_apps._run_catch_up",
@@ -182,7 +214,7 @@ def catch_up_installed():
 
 def sync_now() -> list[str]:
 	"""The Sync now button in Anant Settings: both sides of every link that is switched on."""
-	apps = [a for a in CONNECTED_APPS if linked(a)]
+	apps = [a for a in registry() if linked(a)]
 	if apps:
 		frappe.enqueue(
 			"anant.services.connected_apps._run_catch_up",
@@ -198,15 +230,15 @@ def status() -> list[dict]:
 	"""For Anant Settings: each connected app, whether it is installed and whether both sides allow
 	the link."""
 	out = []
-	for app, (switch, label) in CONNECTED_APPS.items():
+	for app, (switch, label) in registry().items():
 		installed = _installed(app)
 		out.append(
 			{
 				"app": app,
 				"label": label,
-				"switch": switch,
+				"switch": switch or "",
 				"installed": installed,
-				"anant_on": bool(feature_on(switch)),
+				"anant_on": bool(feature_on(switch)) if switch else True,
 				"linked": installed and linked(app),
 				"catch_ups": _catch_ups(app) if installed else [],
 			}
@@ -215,7 +247,8 @@ def status() -> list[dict]:
 
 
 def app_label(app: str) -> str:
-	return CONNECTED_APPS[app][1] if app in CONNECTED_APPS else app
+	reg = registry()
+	return reg[app][1] if app in reg else app
 
 
 def _writable(values: dict | None) -> dict:
@@ -280,7 +313,7 @@ def _save_task(
 	note: str | None = None,
 	reference=None,
 ) -> str | None:
-	if not sync_on(app):
+	if not linked(app):
 		return None
 	if stage and stage not in STAGES:
 		frappe.throw(_("Unknown stage {0}.").format(stage))
@@ -364,12 +397,25 @@ def _alert_label(doctype: str) -> str:
 	}[doctype]
 
 
+def _hook_task_alerts(task) -> list[dict]:
+	"""Universal alert providers registered by any app via `anant_task_alerts` in hooks.py."""
+	out = []
+	for fn_path in frappe.get_hooks("anant_task_alerts") or []:
+		try:
+			items = frappe.get_attr(fn_path)(task) or []
+			if isinstance(items, list):
+				out.extend(items)
+		except Exception:
+			frappe.log_error(title=f"Anant: task alert hook {fn_path} failed")
+	return out
+
+
 def site_alerts(task) -> list[dict]:
-	"""Alerts for the Task form from connected apps, read with the person's own permissions: open
-	Techo Solar alerts at the task's plant site, and open Techo RCC issues that affect the task."""
-	out = rcc_issue_alerts(task)
+	"""Alerts for the Task form from any app registered via `anant_task_alerts`, plus built-in
+	Techo RCC issue alerts and Techo Solar site alerts when those apps are installed and linked."""
+	out = _hook_task_alerts(task) + rcc_issue_alerts(task)
 	site = task.get("techo_site")
-	if not site or not sync_on("techo_solar"):
+	if not site or not linked("techo_solar"):
 		return out
 	for doctype, filters, colour in SITE_ALERTS:
 		if not frappe.db.exists("DocType", doctype) or not frappe.has_permission(doctype, "read"):

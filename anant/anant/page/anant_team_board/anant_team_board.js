@@ -83,7 +83,8 @@ anant.ui.register("anant-team-board", __("Team Board"), (page) => {
 		rows.length
 			? `<div class="anant-rows">${rows
 					.map((w) => `<div class="anant-row anant-row-3">
-					<div>${anant.ui.avatar(w.user)} ${anant.esc(w.name)}</div>
+					<div>${anant.ui.avatar(w.user)} ${anant.esc(w.name)} ${anant.ui.load_pill(w.load_level)}
+						<div class="anant-item-meta">${__("All projects: {0} open, {1} late, {2} active projects", [w.global_open, w.global_overdue, w.active_projects])}</div></div>
 					<div class="anant-row-due">${__("{0} open", [w.open])}</div>
 					<div class="anant-row-due ${w.overdue ? "is-late" : ""}">${w.overdue ? __("{0} late", [w.overdue]) : ""}</div></div>`)
 					.join("")}</div>`

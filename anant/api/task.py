@@ -481,6 +481,22 @@ def extension_rule(task: str):
 	return extension_rules.summary(doc)
 
 
+@frappe.whitelist(methods=["GET"])
+@requires_feature("enable_extensions")
+def extension_impact(task: str, new_end_date: str):
+	"""Preview downstream tasks and milestones that would slip if `task` moves to `new_end_date`."""
+	from frappe.utils import date_diff, getdate
+
+	from anant.services import extension_rules
+
+	doc = get_task(task)
+	require_access(doc)
+	if not doc.get("exp_end_date") or not new_end_date:
+		return {"affected_count": 0, "max_slip_days": 0, "milestones_affected": [], "tasks": []}
+	extra_days = date_diff(getdate(new_end_date), getdate(doc.exp_end_date))
+	return extension_rules.cascade_impact(doc.name, extra_days)
+
+
 @frappe.whitelist(methods=["POST"])
 def hand_over(
 	task: str,

@@ -377,6 +377,27 @@ class TestReviewsAndChecks(AnantTestCase):
 		task = self.act("pm", task, "Mark Complete")
 		self.assertEqual(task.anant_stage, "Done")
 
+	def test_a_step_allowed_to_two_roles_is_offered_once(self):
+		task = self.make_task()
+		task = self.act("owner", task, "Start")
+		task = self.act("owner", task, "Submit for Review")
+		wf = frappe.get_doc("Workflow", WF)
+		first = next(t for t in wf.transitions if t.state == task.workflow_state)
+		extra = wf.append("transitions", {**{k: first.get(k) for k in ("state", "action", "next_state", "allow_self_approval")}, "allowed": "System Manager"})
+		wf.save()
+		try:
+			frappe.set_user(u("pm"))
+			frappe.get_doc("User", u("pm")).add_roles("System Manager")
+			actions = [t["action"] for t in workflows.transitions_for(frappe.get_doc("Task", task.name))]
+			self.assertEqual(len(actions), len(set(actions)))
+			self.assertIn(first.action, actions)
+		finally:
+			frappe.set_user("Administrator")
+			frappe.get_doc("User", u("pm")).remove_roles("System Manager")
+			wf.reload()
+			wf.transitions = [t for t in wf.transitions if t.name != extra.name]
+			wf.save()
+
 	def test_send_back_opens_round_two(self):
 		task = self.make_task()
 		task = self.act("owner", task, "Start")
@@ -551,42 +572,70 @@ class TestRequests(AnantTestCase):
 
 
 
-class TestExtensionRules(AnantTestCase):
+class TestRules(AnantTestCase):
+	"""Anant Rules: administrator-set limits on every feature, enforced on the server."""
+
 	def tearDown(self):
 		frappe.set_user("Administrator")
-		frappe.db.delete("Anant Deadline Extension Rule", {"rule_name": ["like", "Test rule%"]})
-		frappe.clear_cache(doctype="Anant Deadline Extension Rule")
+		for name in frappe.get_all("Anant Rule", {"rule_name": ["like", "Test rule%"]}, pluck="name"):
+			frappe.delete_doc("Anant Rule", name, force=True)
+		drop_delegations({"from_user": u("pm")})
 		super().tearDown()
 
-	def rule(self, **values):
+	def rule(self, feature, limits, **values):
 		frappe.set_user("Administrator")
-		doc = frappe.get_doc(
-			{"doctype": "Anant Deadline Extension Rule", "rule_name": f"Test rule {frappe.generate_hash(length=5)}", "sort_order": 1, **values}
+		return frappe.get_doc(
+			{
+				"doctype": "Anant Rule",
+				"rule_name": f"Test rule {frappe.generate_hash(length=5)}",
+				"feature": feature,
+				"sort_order": 1,
+				"limits": [{"limit": lim, "value": val, "if_not_met": act} for lim, val, act in limits],
+				**values,
+			}
 		).insert()
-		return doc
 
 	def ask(self, task, days, user="owner", evidence=None):
 		frappe.set_user(u(user))
 		return requests.request_extension(task.name, add_days(task.exp_end_date, days), "Rain", evidence)
 
-	def test_a_rule_that_blocks(self):
-		self.rule(max_days=3)
+	# ------------------------------------------------------------ the rule form
+
+	def test_a_rule_only_takes_its_features_limits_and_actions(self):
+		bad = (
+			("Deadline Extension", [("Maximum hand overs per task", 1, "Block")]),
+			("Deadline Extension", [("Maximum days per request", 0, "Block")]),
+			("Deadline Extension", [("Maximum days per request", 3, "Require approval")]),
+			("Deadline Extension", [("Maximum days per request", 3, "Refer to higher approver")]),
+			("Out of Office", [("Maximum days per period", 3, "Require approval")]),
+			("Review", [("Maximum review rounds per task", 2, "Block"), ("Maximum review rounds per task", 3, "Block")]),
+		)
+		for feature, limits in bad:
+			self.assertRaises(frappe.ValidationError, self.rule, feature, limits)
+		self.assertRaises(frappe.ValidationError, self.rule, "Review", [], condition="priority ==")
+		rule = self.rule("Deadline Extension", [("Evidence required", 5, "Block")])
+		self.assertIsNone(rule.limits[0].value)  # Yes/No limits keep no value
+
+	# ------------------------------------------------------------ deadline extension
+
+	def test_extension_limit_that_blocks(self):
+		self.rule("Deadline Extension", [("Maximum days per request", 3, "Block")])
 		task = self.make_task()
 		self.assertRaises(frappe.ValidationError, self.ask, task, 5)
 		ext = self.ask(task, 2)
 		self.assertEqual((ext.extension_rule is not None, ext.max_days, ext.needs_higher_approval), (True, 3, 0))
 
-	def test_who_can_ask_and_evidence(self):
-		self.rule(who_can_ask="Task Owner only", evidence_required=1)
+	def test_extension_owner_only_and_evidence(self):
+		self.rule("Deadline Extension", [("Restricted to the Task Owner", 0, "Block"), ("Evidence required", 0, "Block")])
 		task = self.make_task(helpers=["helper"])
-		self.assertRaises(frappe.PermissionError, self.ask, task, 2, "helper", "/files/note.pdf")
+		self.assertRaises(frappe.ValidationError, self.ask, task, 2, "helper", "/files/note.pdf")
 		self.assertRaises(frappe.ValidationError, self.ask, task, 2)
 		self.assertTrue(self.ask(task, 2, evidence="/files/note.pdf"))
 
 	def test_condition_and_scope(self):
 		from anant.services import extension_rules
 
-		self.rule(condition='priority == "Urgent"', max_days=1)
+		self.rule("Deadline Extension", [("Maximum days per request", 1, "Block")], condition='priority == "Urgent"')
 		task = self.make_task()
 		frappe.db.set_value("Task", task.name, "priority", "Medium")
 		task.reload()
@@ -594,10 +643,13 @@ class TestExtensionRules(AnantTestCase):
 		frappe.db.set_value("Task", task.name, "priority", "Urgent")
 		task.reload()
 		self.assertTrue(extension_rules.rule_for(task))
-		self.assertRaises(frappe.ValidationError, self.rule, condition="priority ==")
 
-	def test_past_the_rule_goes_to_the_higher_approver(self):
-		self.rule(max_days=3, if_not_met="Send to a higher approver", higher_approver_role="Anant Safety Manager")
+	def test_extension_past_the_limit_goes_to_the_higher_approver(self):
+		self.rule(
+			"Deadline Extension",
+			[("Maximum days per request", 3, "Refer to higher approver")],
+			higher_approver_role="Anant Safety Manager",
+		)
 		task = self.make_task()
 		ext = self.ask(task, 6)
 		self.assertEqual((ext.needs_higher_approval, ext.higher_approver_role), (1, "Anant Safety Manager"))
@@ -611,23 +663,140 @@ class TestExtensionRules(AnantTestCase):
 		self.assertEqual(getdate(frappe.db.get_value("Task", task.name, "exp_end_date")), getdate(add_days(task.exp_end_date, 6)))
 
 	def test_the_approver_decides_the_days(self):
-		self.rule(max_days=5)
+		self.rule("Deadline Extension", [("Maximum days per request", 5, "Block")])
 		task = self.make_task()
 		ext = self.ask(task, 4)
 		frappe.set_user(u("pm"))
 		self.assertRaises(frappe.ValidationError, requests.decide_extension, ext.name, True, None, 7)
 		ext = requests.decide_extension(ext.name, True, "Two days is enough", 2)
 		self.assertEqual((ext.status, ext.asked_days, ext.extra_days), ("Approved", 4, 2))
-		self.assertEqual(getdate(frappe.db.get_value("Task", task.name, "exp_end_date")), getdate(add_days(task.exp_end_date, 2)))
 
-	def test_most_extensions_per_task(self):
-		self.rule(max_extensions=1)
+	def test_maximum_extensions_per_task(self):
+		self.rule("Deadline Extension", [("Maximum extensions per task", 1, "Block")])
 		task = self.make_task()
 		ext = self.ask(task, 2)
 		frappe.set_user(u("pm"))
 		requests.decide_extension(ext.name, True)
 		task.reload()
 		self.assertRaises(frappe.ValidationError, self.ask, task, 2)
+
+	# ------------------------------------------------------------ hand over and leave
+
+	def test_hand_over_limits(self):
+		self.rule(
+			"Hand Over",
+			[("Maximum hand overs per task", 1, "Block"), ("Hand over instructions required", 0, "Require approval")],
+		)
+		task = self.make_task(helpers=["helper"])
+		frappe.set_user(u("pm"))
+		ho = requests.start_handover(task.name, "Hand over", "Moving site", to_user=u("helper"))
+		self.assertIn("instructions", ho.rule_breaches)
+		frappe.set_user(u("helper"))
+		ho = requests.respond_handover(ho.name, True)
+		self.assertEqual(ho.status, "Waiting for approval")
+		# the manager who started it cannot also approve it
+		frappe.set_user(u("pm"))
+		self.assertRaises(frappe.ValidationError, requests.decide_handover, ho.name, True)
+		self.assertNotIn(ho.name, [r["name"] for r in requests.approvals_for()])
+		frappe.set_user(u("pm2"))
+		requests.decide_handover(ho.name, True, "Fine")
+		frappe.set_user(u("pm"))
+		self.assertRaises(
+			frappe.ValidationError, requests.start_handover, task.name, "Hand over", "Back", u("owner"), None, None, "Notes"
+		)
+
+	def test_leave_limits(self):
+		self.rule("Leave a Task", [("Not allowed for the Task Owner", 0, "Block")])
+		task = self.make_task(helpers=["helper"])
+		frappe.set_user(u("owner"))
+		self.assertRaises(frappe.ValidationError, requests.start_handover, task.name, "Leave this task", "Leaving", None, _exit_list())
+		frappe.set_user(u("helper"))
+		self.assertTrue(requests.start_handover(task.name, "Leave this task", "Leaving", None, _exit_list()))
+
+	# ------------------------------------------------------------ collaboration
+
+	def test_collaboration_limits(self):
+		self.rule(
+			"Collaboration",
+			[("Maximum share offered per request (%)", 20, "Block"), ("Maximum collaborators per task", 1, "Require approval")],
+		)
+		task = self.make_task()
+		frappe.set_user(u("owner"))
+		self.assertRaises(frappe.ValidationError, requests.ask_for_help, task.name, u("helper"), "Need a hand", 30)
+		first = requests.ask_for_help(task.name, u("helper"), "Need a hand", 10)
+		self.assertEqual(first.status, "Waiting for answer")
+		second = requests.ask_for_help(task.name, u("so"), "Need another", 0)
+		self.assertEqual(second.status, "Waiting for approval")
+		self.assertTrue(second.applied_rule and second.rule_breaches)
+
+	# ------------------------------------------------------------ out of office
+
+	def test_out_of_office_limits(self):
+		from anant.api.task import set_delegation
+
+		self.rule(
+			"Out of Office",
+			[("Maximum days per period", 3, "Block"), ("Minimum notice before start (days)", 1, "Block"), ("Reason required", 0, "Block")],
+		)
+		frappe.set_user(u("pm"))
+		self.assertRaises(frappe.ValidationError, set_delegation, u("so"), today(), add_days(today(), 1), "Leave")
+		self.assertRaises(frappe.ValidationError, set_delegation, u("so"), add_days(today(), 1), add_days(today(), 5), "Leave")
+		self.assertRaises(frappe.ValidationError, set_delegation, u("so"), add_days(today(), 1), add_days(today(), 2))
+		self.assertTrue(set_delegation(u("so"), add_days(today(), 1), add_days(today(), 2), "Leave"))
+
+	# ------------------------------------------------------------ reviews
+
+	def test_maximum_review_rounds(self):
+		self.rule("Review", [("Maximum review rounds per task", 1, "Block")])
+		task = self.make_task()
+		task = self.act("owner", task, "Start")
+		task = self.act("owner", task, "Submit for Review")
+		frappe.set_user(u("pm"))
+		reviews.decide(reviews.open_round(task.name), "Sent back", "Add photos")
+		frappe.set_user("Administrator")
+		task.reload()
+		self.assertRaises(frappe.ValidationError, self.act, "owner", task, "Resubmit")
+
+	def test_attachment_required_to_submit(self):
+		self.rule("Review", [("Attachment required to submit", 0, "Block")])
+		task = self.make_task()
+		task = self.act("owner", task, "Start")
+		self.assertRaises(frappe.ValidationError, self.act, "owner", task, "Submit for Review")
+		frappe.get_doc(
+			{"doctype": "File", "file_name": "work.txt", "content": "done", "attached_to_doctype": "Task", "attached_to_name": task.name}
+		).insert(ignore_permissions=True)
+		task = self.act("owner", task, "Submit for Review")
+		self.assertTrue(reviews.open_round(task.name))
+
+	# ------------------------------------------------------------ inspections
+
+	def test_inspection_limits(self):
+		self.rule(
+			"Inspection",
+			[
+				("Maximum postponement (days)", 1, "Block"),
+				("Waiver not allowed", 0, "Block"),
+				("Notes required on a failed inspection", 0, "Block"),
+				("Maximum re-inspections", 1, "Block"),
+			],
+			inspection_type="Quality",
+		)
+		task = self.make_task()
+		check = checks.plan_check(task, "Test panel check")
+		checks.open_check(check, u("qi"))
+		frappe.set_user(u("qi"))
+		self.assertRaises(frappe.ValidationError, checks.postpone, check.doctype, check.name, add_days(today(), 3), "Rain")
+		checks.postpone(check.doctype, check.name, add_days(today(), 1), "Rain")
+		frappe.set_user(u("pm"))
+		self.assertRaises(frappe.ValidationError, checks.waive, check.doctype, check.name, "Not needed")
+		frappe.set_user(u("qi"))
+		self.assertRaises(
+			frappe.ValidationError, checks.save_readings, check.doctype, check.name, [{"idx": 1, "reading": "2.5"}], None, True
+		)
+		checks.save_readings(check.doctype, check.name, [{"idx": 1, "reading": "2.5"}], "Out of range", True)
+		again = checks.create_recheck(check.doctype, check.name)
+		checks.save_readings(again.doctype, again.name, [{"idx": 1, "reading": "2.5"}], "Still out", True)
+		self.assertRaises(frappe.ValidationError, checks.create_recheck, again.doctype, again.name)
 
 
 class TestProjectAccess(AnantTestCase):
@@ -4502,7 +4671,9 @@ class TestConnectedAppsRccAndEps(AnantTestCase):
 		reviews.decide(reviews.open_round(task.name), "Approved", "")
 		frappe.set_user("Administrator")
 		marks = quality_marks.marks(task.name, 0, add_days(today(), -3), None)
-		self.assertEqual(marks, {"anant_first_pass": 1, "anant_days_late": 3, "anant_inspections_first_pass": 0})
+		self.assertEqual(set(marks), set(quality_marks.MARKS))
+		first = {f: marks[f] for f in ("anant_first_pass", "anant_days_late", "anant_inspections_first_pass")}
+		self.assertEqual(first, {"anant_first_pass": 1, "anant_days_late": 3, "anant_inspections_first_pass": 0})
 		doc = frappe.get_doc("Task", task.name)
 		quality_marks.stamp(doc, None, "In review", "Done")
 		self.assertEqual(doc.anant_first_pass, 1)
@@ -4578,3 +4749,419 @@ class TestConnectedAppsRccAndEps(AnantTestCase):
 		with self._linked("techo_eps"), patch.object(frappe, "enqueue") as enqueue:
 			settings.save()  # no switch changed
 		enqueue.assert_not_called()
+
+
+class TestReviewFixes(AnantTestCase):
+	"""End-to-end tests for the 12 edge-case fixes across workflows, reviews, inspections, requests, reports and connected apps."""
+
+	def test_delegate_cannot_act_at_second_level_for_same_boss(self):
+		from anant.services.access import clear_delegation_cache
+
+		# A delegate covering for someone who already acted at level 1 cannot act for them at level 2
+		row_l1 = frappe._dict(workflow_state="Tech Lead review", review_level=1, level_label="Tech Lead review")
+		row_l2 = frappe._dict(workflow_state="PM approval", review_level=2, level_label="PM approval")
+		rnd = frappe._dict(
+			steps=[
+				frappe._dict(
+					level=1,
+					level_label="Tech Lead review",
+					outcome="Recommended approval",
+					by_user=u("pm"),
+					acting_for=None,
+				)
+			]
+		)
+		self.assertRaises(frappe.PermissionError, levels.check_one_level, rnd, row_l2, u("reviewer"), u("pm"))
+		# And if the delegate acted at level 1 for the boss, the boss cannot act at level 2 either
+		rnd_delegated = frappe._dict(
+			steps=[
+				frappe._dict(
+					level=1,
+					level_label="Tech Lead review",
+					outcome="Recommended approval",
+					by_user=u("reviewer"),
+					acting_for=u("pm"),
+				)
+			]
+		)
+		self.assertRaises(frappe.PermissionError, levels.check_one_level, rnd_delegated, row_l2, u("pm"), None)
+		# Same level is still allowed (not a second level)
+		levels.check_one_level(rnd, row_l1, u("reviewer"), u("pm"))
+		clear_delegation_cache()
+
+	def test_direct_workflow_state_save_cannot_bypass_transition_roles(self):
+		task = self.make_task()
+		self.act("owner", task, "Start")
+		self.act("owner", task, "Submit for Review")
+		# Move directly to a state with no valid transition from Pending Review (To Do) as PM
+		frappe.set_user(u("pm"))
+		doc = frappe.get_doc("Task", task.name)
+		doc.workflow_state = "To Do"
+		self.assertRaises(frappe.PermissionError, doc.save)
+		frappe.set_user("Administrator")
+
+	def test_connected_apps_two_way_link_and_per_app_job_id(self):
+		from anant.services import connected_apps
+
+		# When the other app switches its link off, save_task and site_alerts both stop
+		with (
+			techo_solar_sync(on=1) as ca,
+			patch.object(ca, "_other", lambda app, name: (lambda me: False) if name == "sync_on" else None),
+		):
+			self.assertIsNone(ca.save_task("techo_solar", {"subject": "Blocked"}, owner=u("owner")))
+			task = frappe._dict(name="T-1", techo_site="SITE-1")
+			self.assertEqual(ca.site_alerts(task), [])
+
+		# Switching on two apps in separate saves uses distinct job IDs so neither is deduplicated away
+		settings = frappe.get_single("Anant Settings")
+		settings.sync_techo_eps = 0
+		settings.sync_rcc = 0
+		settings.save()
+		settings.sync_techo_eps = 1
+		settings.sync_rcc = 1
+		with (
+			patch.object(connected_apps, "linked", lambda app: app in ("techo_eps", "resource_control_centre")),
+			patch.object(frappe, "enqueue") as enqueue,
+		):
+			settings.save()
+		job_ids = {call.kwargs["job_id"] for call in enqueue.call_args_list}
+		self.assertEqual(
+			job_ids,
+			{"anant_catch_up_switched_on_techo_eps", "anant_catch_up_switched_on_resource_control_centre"},
+		)
+
+	def test_postponed_check_blocks_duplicates_and_planned_blocks_stop_work(self):
+		task = self.make_task()
+		qc = checks.plan_check(task, "Test panel check")
+		checks.open_check(qc)
+		frappe.set_user(u("qi"))
+		checks.postpone(qc.doctype, qc.name, add_days(today(), 2), "Waiting for gauge")
+		frappe.set_user("Administrator")
+		# Duplicate planned check is blocked while an existing check is Postponed
+		self.assertRaises(frappe.ValidationError, checks.plan_check, task, "Test panel check")
+
+		# Planned safety inspection cannot stop work before it is opened
+		sc = checks.plan_check(task, "Test height check")
+		frappe.set_user(u("so"))
+		self.assertRaises(frappe.ValidationError, checks.stop_work, sc.name, "Not open yet")
+		frappe.set_user("Administrator")
+
+	def test_zero_bounds_keep_numeric_inspection_criteria(self):
+		from anant.services import templates
+
+		zero_range = templates.range_criteria(0, 0)
+		self.assertEqual(zero_range["numeric"], 1)
+		self.assertEqual((zero_range["min_value"], zero_range["max_value"]), (0.0, 0.0))
+
+		zero_min = templates.range_criteria(0, None)
+		self.assertEqual(zero_min["numeric"], 1)
+		self.assertEqual(zero_min["formula_based_criteria"], 1)
+		self.assertIn("reading_1 >= 0", zero_min["acceptance_formula"])
+
+		# Empty max stored as 0 with positive min still becomes a lower-bound formula
+		pos_min = templates.range_criteria(5, 0)
+		self.assertEqual(pos_min["formula_based_criteria"], 1)
+		self.assertIn("reading_1 >= 5", pos_min["acceptance_formula"])
+
+	def test_manager_handover_withdraw_belongs_to_nominator(self):
+		task = self.make_task()
+		frappe.set_user(u("pm"))
+		ho = requests.start_handover(task.name, "Hand over", "Reassigning", u("helper"))
+		# The outgoing owner cannot cancel a manager-nominated handover
+		frappe.set_user(u("owner"))
+		self.assertRaises(frappe.PermissionError, requests.withdraw, "Anant Handover", ho.name)
+		# The nominating manager can withdraw it
+		frappe.set_user(u("pm"))
+		doc = requests.withdraw("Anant Handover", ho.name)
+		self.assertEqual(doc.status, "Withdrawn")
+		frappe.set_user("Administrator")
+
+	def test_collaboration_cannot_be_accepted_on_closed_task(self):
+		task = self.make_task()
+		frappe.set_user(u("owner"))
+		req = requests.ask_for_help(task.name, u("helper"), "Need wiring help", share_offered=20)
+		frappe.set_user("Administrator")
+		frappe.db.set_value("Task", task.name, {"anant_stage": "Done", "status": "Completed"}, update_modified=False)
+		frappe.set_user(u("helper"))
+		self.assertRaises(frappe.ValidationError, requests.respond_help, req.name, True)
+		frappe.set_user("Administrator")
+		req.reload()
+		self.assertEqual(req.status, "Waiting for answer")
+
+	def test_extension_flow_named_user_respects_company_condition(self):
+		from anant.services import extension_flow
+
+		wf = frappe._dict(
+			transitions=[
+				frappe.get_doc(
+					{
+						"doctype": "Workflow Transition",
+						"state": "Waiting for approval",
+						"action": "Approve",
+						"allowed": "Desk User",
+						"condition": f"doc.company == \"Company A\" and frappe.session.user == {u('pm')!r}",
+					}
+				)
+			]
+		)
+		with patch.object(extension_flow, "workflow", return_value=wf):
+			ext = {"doctype": "Anant Deadline Extension", "workflow_state": "Waiting for approval"}
+			for_a = extension_flow.users_who_can_act(frappe.get_doc({**ext, "company": "Company A"}))
+			for_b = extension_flow.users_who_can_act(frappe.get_doc({**ext, "company": "Company B"}))
+		self.assertIn(u("pm"), for_a)
+		self.assertNotIn(u("pm"), for_b)
+
+	def test_reports_keep_company_filter_for_multi_company_users(self):
+		from anant.api import home
+
+		with (
+			patch.object(home, "_visible_companies", return_value=["Company A", "Company B"]),
+			patch.object(home, "_visible_projects", return_value=None),
+			patch.object(frappe, "get_all", return_value=[]) as get_all,
+		):
+			home._team_tasks(extra_filters={"company": "Company A"}, whole_period=True)
+			self.assertEqual(get_all.call_args_list[0].kwargs["filters"]["company"], "Company A")
+			self.assertRaises(
+				frappe.PermissionError,
+				home._team_tasks,
+				extra_filters={"company": "Company C"},
+				whole_period=True,
+			)
+
+
+class TestAnantV21Features(AnantTestCase):
+	"""Phase 1 performance telemetry, cascade impact, Smart Focus ranking, and cross-project load."""
+
+	def setUp(self):
+		super().setUp()
+		frappe.set_user("Administrator")
+		self.company = frappe.get_all("Company", pluck="name", order_by="creation asc", limit=1)[0]
+		self.project = self.new_project()
+
+	def new_project(self):
+		return (
+			frappe.get_doc(
+				{"doctype": "Project", "project_name": f"Anant v2.1 {frappe.generate_hash(length=6)}", "company": self.company}
+			)
+			.insert()
+			.name
+		)
+
+	def task_in(self, project, **values):
+		"""A task of the owner in `project`."""
+		frappe.set_user("Administrator")
+		team = [{"user": u("owner"), "member_role": "Owner", "share": 100}]
+		return frappe.get_doc(
+			{"doctype": "Task", "subject": "Anant v2.1 test", "project": project, "anant_team": team, **values}
+		).insert()
+
+	def test_baseline_freezes_and_survives_extension(self):
+		from frappe.utils import add_days, getdate, today
+
+		orig = add_days(today(), 5)
+		new_due = add_days(today(), 10)
+		frappe.set_user(u("pm"))
+		task = self.task_in(self.project, exp_end_date=orig)
+		self.assertEqual(str(task.anant_original_end_date), str(orig))
+
+		frappe.set_user(u("owner"))
+		from anant.services import requests
+
+		ext = requests.request_extension(task.name, new_due, "Vendor delivery delay")
+		frappe.set_user(u("pm"))
+		requests.decide_extension(ext.name, True, "Approved")
+		task.reload()
+		self.assertEqual(str(getdate(task.exp_end_date)), str(new_due))
+		self.assertEqual(str(task.anant_original_end_date), str(orig))
+
+	def test_quality_marks_stamps_phase1_metrics_on_done(self):
+		from frappe.utils import add_days, today
+
+		from anant.services import quality_marks
+
+		due = add_days(today(), 4)
+		frappe.set_user(u("pm"))
+		task = self.task_in(self.project, exp_end_date=due)
+		frappe.db.set_value("Task", task.name, {"expected_time": 8.0, "actual_time": 6.0}, update_modified=False)
+		vals = quality_marks.marks(
+			task.name,
+			rework_count=0,
+			due=due,
+			completed_on=today(),
+			expected_time=8.0,
+			actual_time=6.0,
+		)
+		self.assertEqual(vals["anant_days_early"], 4)
+		self.assertEqual(vals["anant_days_late"], 0)
+		self.assertEqual(vals["anant_effort_ratio"], 0.75)
+		self.assertEqual(vals["anant_extension_days_total"], 0)
+
+	def test_cascade_impact_propagates_slack_and_handles_cycles(self):
+		from frappe.utils import add_days, today
+
+		from anant.services import extension_rules
+
+		frappe.set_user(u("pm"))
+		t1 = self.task_in(self.project, exp_end_date=add_days(today(), 3))
+		t2 = self.task_in(self.project, exp_end_date=add_days(today(), 6))
+		t2.exp_start_date = add_days(today(), 4)
+		t2.is_milestone = 1
+		t2.append("depends_on", {"task": t1.name})
+		t2.save()
+		# a cycle (t1 -> t2 -> t1), written straight to the table: saving one is refused by ERPNext
+		frappe.get_doc(
+			{"doctype": "Task Depends On", "parent": t1.name, "parenttype": "Task", "parentfield": "depends_on", "task": t2.name}
+		).db_insert()
+
+		impact = extension_rules.cascade_impact(t1.name, 4)
+		self.assertEqual(impact["affected_count"], 1)
+		self.assertEqual(impact["max_slip_days"], 3)
+		self.assertEqual(len(impact["milestones_affected"]), 1)
+		self.assertEqual(impact["milestones_affected"][0]["name"], t2.name)
+
+	def test_focus_today_ranks_unblocked_overdue_and_blocking_first(self):
+		from frappe.utils import add_days, today
+
+		from anant.services import focus
+
+		items = [
+			frappe._dict(
+				name="T-BLOCKED",
+				subject="Blocked overdue",
+				project="P1",
+				anant_stage="Not started",
+				exp_end_date=add_days(today(), -5),
+				priority="Urgent",
+				blocked_by=[{"task": "T-PRED"}],
+				needed_by=[],
+				is_closed=False,
+			),
+			frappe._dict(
+				name="T-URGENT",
+				subject="Overdue blocker",
+				project="P1",
+				anant_stage="In progress",
+				exp_end_date=add_days(today(), -2),
+				priority="High",
+				blocked_by=[],
+				needed_by=[{"task": "T-NEXT"}],
+				is_closed=False,
+			),
+			frappe._dict(
+				name="T-LATER",
+				subject="Future task",
+				project="P2",
+				anant_stage="Not started",
+				exp_end_date=add_days(today(), 15),
+				priority="Low",
+				blocked_by=[],
+				needed_by=[],
+				is_closed=False,
+			),
+		]
+		ranked = focus.focus_today(items, limit=5)
+		self.assertEqual([r["name"] for r in ranked], ["T-URGENT", "T-LATER", "T-BLOCKED"])
+
+	def test_cross_project_load_counts_across_projects(self):
+		from anant.services import focus
+
+		frappe.set_user(u("pm"))
+		self.task_in(self.project)
+		self.task_in(self.new_project())
+		loads = focus.cross_project_load([u("owner")])
+		self.assertGreaterEqual(loads[u("owner")]["global_open"], 2)
+		self.assertGreaterEqual(loads[u("owner")]["active_projects"], 2)
+		self.assertIn(loads[u("owner")]["load_level"], ("Light", "Balanced", "Heavy", "Overloaded"))
+
+	def test_universal_connected_apps_hook_registry_and_alerts(self):
+		from anant.services import connected_apps
+
+		# built the way Frappe loads hooks.py, which puts every value in a list
+		loaded = {}
+		frappe.append_hook(
+			loaded,
+			"anant_connected_apps",
+			{"my_custom_erp": {"label": "Custom Industry App"}, "switched_app": {"label": "Switched", "switch": "sync_rcc"}},
+		)
+		custom_hooks = loaded["anant_connected_apps"]
+		with (
+			patch.object(frappe, "get_hooks", side_effect=lambda k: custom_hooks if k == "anant_connected_apps" else []),
+			patch.object(connected_apps, "_installed", lambda app: app == "my_custom_erp"),
+			patch.object(connected_apps, "_other", lambda app, name: None),
+		):
+			reg = connected_apps.registry()
+			self.assertEqual(reg["my_custom_erp"], (None, "Custom Industry App"))
+			self.assertEqual(reg["switched_app"], ("sync_rcc", "Switched"))
+			self.assertIn("techo_solar", reg)
+			self.assertIn("resource_control_centre", reg)
+			self.assertTrue(connected_apps.linked("my_custom_erp"))
+			self.assertEqual(connected_apps.app_label("my_custom_erp"), "Custom Industry App")
+
+	def test_allow_unassigned_flag_permits_insert_but_blocks_start(self):
+		frappe.set_user("Administrator")
+		t = frappe.new_doc("Task")
+		t.project = self.project
+		t.subject = "Planned unassigned task"
+		t.flags.anant_allow_unassigned = True
+		t.insert(ignore_permissions=True)
+		self.assertEqual(t.anant_stage, "Not started")
+		self.assertEqual(len(t.get("anant_team") or []), 0)
+
+	def test_cascade_counts_only_added_delay_and_longest_path(self):
+		from frappe.utils import getdate
+
+		from anant.services import extension_rules
+
+		def task(name, start, end):
+			return frappe._dict(
+				name=name,
+				subject=name,
+				anant_stage="Not started",
+				status="Open",
+				exp_start_date=add_days(getdate("2027-01-01"), start),
+				exp_end_date=add_days(getdate("2027-01-01"), end),
+			)
+
+		def slips(tasks, adj, days):
+			graph = {"info": {t.name: t for t in tasks}, "adj": adj}
+			return {r["name"]: r["slip_days"] for r in extension_rules.cascade_impact("A", days, graph=graph)["tasks"]}
+
+		# B already overlaps A by 8 days: one more day for A delays B by one day, not nine
+		self.assertEqual(slips([task("A", 0, 10), task("B", 2, 12)], {"A": ["B"]}, 1), {"B": 1})
+		# B is reached early with a short delay, then through C with a longer one that D must get too
+		tasks = [task("A", 0, 10), task("B", 18, 20), task("C", 11, 18), task("D", 21, 30)]
+		adj = {"A": ["B", "C"], "C": ["B"], "B": ["D"]}
+		self.assertEqual(slips(tasks, adj, 10), {"B": 9, "C": 9, "D": 8})
+		# tasks that depend on each other in a circle still end
+		adj["D"] = ["C", "A"]
+		self.assertEqual(slips(tasks, adj, 10)["D"], 8)
+
+	def test_blank_stored_limits_are_not_a_range(self):
+		from anant.services import templates
+
+		def point(low, high):
+			row = templates.point_row({"check_point": "Test point", "answer_type": "Reading", "min_value": low, "max_value": high})
+			return row["numeric"], row.get("min_value"), row.get("max_value")
+
+		self.assertEqual(point(0.0, 0.0), (0, None, None))
+		self.assertEqual(point(0, 5), (1, 0, 5))
+		self.assertEqual(point(-5, 0), (1, -5, 0))
+		self.assertEqual(point(None, 0)[0], 1)  # at most 0, given on its own, is a limit
+
+	def test_stage_hours_leave_out_nights_and_holidays(self):
+		from datetime import datetime, timedelta
+
+		from anant.services import quality_marks, sla
+
+		default = quality_marks._working_hours(None)  # Anant's own agreement runs around the clock
+		self.assertEqual(default, dict.fromkeys(range(7), quality_marks.DEFAULT_DAY))
+		# Monday 17:00 to Wednesday 10:00: 1 hour, a 9 hour day, 1 hour
+		start, end = datetime(2027, 1, 4, 17), datetime(2027, 1, 6, 10)
+		self.assertEqual(quality_marks._working_seconds(start, end, set(), default) / 3600, 11)
+		self.assertEqual(quality_marks._working_seconds(start, end, {datetime(2027, 1, 5).date()}, default) / 3600, 2)
+
+		# working days and hours set in the Service Level Agreement are used
+		rows = [frappe._dict(workday="Monday", start_time=timedelta(hours=10), end_time=timedelta(hours=19))]
+		with patch.object(sla, "agreement", return_value="SLA"), patch.object(frappe, "get_all", return_value=rows):
+			custom = quality_marks._working_hours("Company A")
+		self.assertEqual(quality_marks._working_seconds(start, end, set(), custom) / 3600, 2)

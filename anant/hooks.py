@@ -80,6 +80,10 @@ doc_events = {
 		"validate": "anant.services.checks.on_check_validate",
 		"on_update": "anant.services.checks.on_check_update",
 	},
+	"Timesheet": {
+		"on_submit": "anant.services.quality_marks.on_timesheet_change",
+		"on_cancel": "anant.services.quality_marks.on_timesheet_change",
+	},
 }
 
 # Row-level access to Anant's records in Desk and the REST API (see anant/permissions.py).

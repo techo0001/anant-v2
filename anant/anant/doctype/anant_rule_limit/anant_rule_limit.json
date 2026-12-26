@@ -1,0 +1,51 @@
+{
+ "actions": [],
+ "creation": "2026-12-25 12:00:00.000000",
+ "modified": "2026-12-25 12:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "istable": 1,
+ "module": "Anant",
+ "name": "Anant Rule Limit",
+ "owner": "Administrator",
+ "modified_by": "Administrator",
+ "permissions": [],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "field_order": [
+  "limit",
+  "value",
+  "if_not_met"
+ ],
+ "fields": [
+  {
+   "fieldname": "limit",
+   "fieldtype": "Select",
+   "label": "Limit",
+   "reqd": 1,
+   "in_list_view": 1,
+   "columns": 5,
+   "options": "Maximum days per request\nMaximum extensions per task\nMinimum notice before due date (days)\nEvidence required\nRestricted to the Task Owner\nMaximum hand overs per task\nHand over instructions required\nSupporting documents required\nNot allowed while under review\nNot allowed for the Task Owner\nMaximum requests per person in 30 days\nMaximum collaborators per task\nMaximum share offered per request (%)\nMaximum days per period\nMinimum notice before start (days)\nMaximum days per calendar year\nReason required\nStand-in must belong to the same company\nMaximum review rounds per task\nMinimum hours between submissions\nAttachment required to submit\nNotes required on a failed inspection\nPhoto required on failed points\nMaximum re-inspections\nMaximum postponement (days)\nWaiver not allowed"
+  },
+  {
+   "fieldname": "value",
+   "fieldtype": "Float",
+   "label": "Value",
+   "in_list_view": 1,
+   "columns": 2,
+   "description": "Required for numeric limits. Leave blank for Yes/No limits."
+  },
+  {
+   "fieldname": "if_not_met",
+   "fieldtype": "Select",
+   "label": "If Not Met",
+   "reqd": 1,
+   "in_list_view": 1,
+   "columns": 3,
+   "default": "Block",
+   "options": "Block\nRequire approval\nRefer to higher approver"
+  }
+ ]
+}

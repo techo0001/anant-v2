@@ -152,6 +152,78 @@ TASK_FIELDS = [
 		"description": "Set when the task is done: every first inspection passed (re-inspections not counted). EPS rules can read it.",
 	},
 	{
+		"fieldname": "anant_original_end_date",
+		"label": "Original due date",
+		"fieldtype": "Date",
+		"insert_after": "anant_inspections_first_pass",
+		"read_only": 1,
+		"no_copy": 1,
+		"description": "Baseline due date frozen the first time Expected End Date is set. Never overwritten by deadline extensions.",
+	},
+	{
+		"fieldname": "anant_days_early",
+		"label": "Days early when done",
+		"fieldtype": "Int",
+		"default": "0",
+		"insert_after": "anant_original_end_date",
+		"read_only": 1,
+		"no_copy": 1,
+		"description": "Set when the task is done: days ahead of the due date. EPS rules can read it.",
+	},
+	{
+		"fieldname": "anant_extension_days_total",
+		"label": "Total extension days",
+		"fieldtype": "Int",
+		"default": "0",
+		"insert_after": "anant_days_early",
+		"read_only": 1,
+		"no_copy": 1,
+		"description": "Set when the task is done: sum of approved deadline extension days. EPS rules can read it.",
+	},
+	{
+		"fieldname": "anant_owner_hours",
+		"label": "Owner active hours",
+		"fieldtype": "Float",
+		"precision": "2",
+		"default": "0",
+		"insert_after": "anant_extension_days_total",
+		"read_only": 1,
+		"no_copy": 1,
+		"description": "Set when the task is done: working hours in In progress and Changes needed stages. Working days and hours come from the Anant reviews Service Level Agreement (09:00 to 18:00 when it runs all day).",
+	},
+	{
+		"fieldname": "anant_wait_hours",
+		"label": "Review wait hours",
+		"fieldtype": "Float",
+		"precision": "2",
+		"default": "0",
+		"insert_after": "anant_owner_hours",
+		"read_only": 1,
+		"no_copy": 1,
+		"description": "Set when the task is done: working hours waiting in review (excluded from owner execution time).",
+	},
+	{
+		"fieldname": "anant_effort_ratio",
+		"label": "Effort ratio",
+		"fieldtype": "Float",
+		"precision": "2",
+		"default": "0",
+		"insert_after": "anant_wait_hours",
+		"read_only": 1,
+		"no_copy": 1,
+		"description": "Set when the task is done: Actual Time divided by Expected Time when both are positive.",
+	},
+	{
+		"fieldname": "anant_downstream_unblocked",
+		"label": "Downstream tasks unblocked",
+		"fieldtype": "Int",
+		"default": "0",
+		"insert_after": "anant_effort_ratio",
+		"read_only": 1,
+		"no_copy": 1,
+		"description": "Set when the task is done: open dependent tasks that became fully unblocked.",
+	},
+	{
 		"fieldname": "anant_panel",
 		"fieldtype": "HTML",
 		"insert_after": "anant_rework_count",
@@ -708,10 +780,19 @@ def ensure_roles():
 			)
 
 
-# Lookups the hourly service-level job and the morning summary make on the activity log.
+# Lookups the hourly service-level job, morning summary, and big-team boards make at scale.
 ACTIVITY_INDEXES = (
 	("activity_type", "reference_doctype", "reference_name"),
 	("activity_type", "user", "on"),
+	("task", "activity_type", "on"),
+)
+
+COMPOSITE_INDEXES = (
+	("Task", ("anant_stage", "company", "exp_end_date")),
+	("Task", ("project", "anant_stage")),
+	("Anant Task Member", ("user", "parenttype", "parent")),
+	("Anant Task Member", ("parent", "member_role")),
+	("Anant Review Round", ("task", "status", "round_no")),
 )
 
 
@@ -720,6 +801,15 @@ def add_indexes():
 		# "on" is an SQL keyword, so every column is quoted
 		frappe.db.add_index(
 			"Anant Activity", [f"`{f}`" for f in fields], index_name="anant_" + "_".join(fields)
+		)
+	for doctype, fields in COMPOSITE_INDEXES:
+		if not frappe.db.table_exists(doctype):
+			continue
+		meta = frappe.get_meta(doctype)
+		if not all(meta.has_field(f) or f in ("parent", "parenttype") for f in fields):
+			continue
+		frappe.db.add_index(
+			doctype, [f"`{f}`" for f in fields], index_name="anant_" + "_".join(fields)
 		)
 
 

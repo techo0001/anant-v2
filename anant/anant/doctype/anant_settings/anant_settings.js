@@ -271,7 +271,7 @@ const ANANT_STANDARD_SCREENS = [
 		items: [
 			["/desk/workflow?document_type=Task", __("Workflow")],
 			["/desk/task/view/kanban/Anant%20Stages", __("Stage board")],
-			["/desk/anant-deadline-extension-rule", __("Deadline extension rules")],
+			["/desk/anant-rule", __("Rules")],
 		],
 	},
 	{

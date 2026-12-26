@@ -20,7 +20,9 @@ anant.ui.register("anant-my-work", __("My Work"), (page) => {
 					...(d.points_this_month == null ? [] : [{ key: "points", label: __("Points this month"), value: d.points_this_month }]),
 				])}
 				<div class="anant-grid-2">
-					<div class="anant-col-main">${anant.ui.section(__("My tasks"), '<div class="anant-stage-tabs"></div>')}</div>
+					<div class="anant-col-main">
+						${(d.focus_today || []).length ? anant.ui.section(__("Focus today"), anant.ui.scroll(focus(d.focus_today)), load(d.my_load)) : ""}
+						${anant.ui.section(__("My tasks"), '<div class="anant-stage-tabs"></div>')}</div>
 					<div class="anant-col-side">
 						${anant.ui.section(__("Waiting on you"), anant.ui.scroll(waiting(d.waiting)))}
 						${anant.ui.section(__("My requests"), anant.ui.scroll(mine(d.mine)))}
@@ -83,6 +85,16 @@ anant.ui.register("anant-my-work", __("My Work"), (page) => {
 		const intro = help ? anant.dialogs.help_brief(row) : anant.dialogs.handover_brief(row);
 		anant.dialogs.answer(method, row.name, title, __("Accept"), __("Decline"), intro).then(render);
 	};
+
+	const load = (l) => l
+		? `<span class="anant-item-meta">${__("{0} open in {1} active projects", [l.global_open, l.active_projects])} ${anant.ui.load_pill(l.load_level)}</span>`
+		: "";
+	const focus = (rows) => rows
+		.map((t) => `<div class="anant-item"><div class="anant-item-main">
+			<div class="anant-item-title">${anant.ui.task_link(t.name, t.subject)}</div>
+			<div class="anant-item-meta">${[t.project, t.exp_end_date ? __("Due {0}", [anant.ui.date(t.exp_end_date)]) : "", ...(t.focus_reasons || [])]
+				.filter(Boolean).map((x) => anant.esc(x)).join(" · ")}</div></div></div>`)
+		.join("");
 
 	const waiting = (rows) => {
 		if (!rows.length) return anant.ui.empty(__("Nothing is waiting on you."));

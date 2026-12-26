@@ -36,7 +36,19 @@ _NO_SHARE = """
 def pending_counts() -> dict:
 	no_stage = frappe.db.count("Task", {"anant_stage": ["is", "not set"], "is_template": 0})
 	no_team = frappe.db.sql(f"select count(*) {_NO_TEAM}")[0][0]
-	return {"no_stage": no_stage, "no_team": no_team}
+	no_baseline = (
+		frappe.db.count(
+			"Task",
+			{
+				"is_template": 0,
+				"exp_end_date": ["is", "set"],
+				"anant_original_end_date": ["is", "not set"],
+			},
+		)
+		if frappe.get_meta("Task").has_field("anant_original_end_date")
+		else 0
+	)
+	return {"no_stage": no_stage, "no_team": no_team, "no_baseline": no_baseline}
 
 
 def missing_shares() -> int:
@@ -49,7 +61,12 @@ def enqueue(force: bool = False):
 	because every task's stage may change with it."""
 	if not force:
 		counts = pending_counts()
-		if not counts["no_stage"] and not counts["no_team"] and not missing_shares():
+		if (
+			not counts["no_stage"]
+			and not counts["no_team"]
+			and not counts.get("no_baseline")
+			and not missing_shares()
+		):
 			return
 	frappe.enqueue(
 		"anant.services.backfill.run",
@@ -63,11 +80,14 @@ def enqueue(force: bool = False):
 
 def run() -> dict:
 	state_field = workflows.state_field()
-	fields = ["name", "status", "company", "anant_stage", "_assign"]
+	has_baseline = frappe.get_meta("Task").has_field("anant_original_end_date")
+	fields = ["name", "status", "company", "anant_stage", "_assign", "exp_end_date"]
+	if has_baseline:
+		fields.append("anant_original_end_date")
 	if state_field:
 		fields.append(state_field)
 	maps = {}
-	stages = teams = 0
+	stages = teams = baselines = 0
 	last = ""
 	while True:
 		# page by name, not by offset: each batch is an index range, however far in
@@ -89,6 +109,18 @@ def run() -> dict:
 				distinct=True,
 			)
 		)
+		first_ext = {}
+		if has_baseline and frappe.db.exists("DocType", "Anant Deadline Extension"):
+			need_base = [t.name for t in tasks if t.exp_end_date and not t.get("anant_original_end_date")]
+			if need_base:
+				for ext in frappe.get_all(
+					"Anant Deadline Extension",
+					filters={"task": ["in", need_base], "status": "Approved"},
+					fields=["task", "current_end_date"],
+					order_by="creation asc",
+				):
+					if ext.task not in first_ext and ext.current_end_date:
+						first_ext[ext.task] = ext.current_end_date
 		for t in tasks:
 			if t.company not in maps:
 				maps[t.company] = workflows.get_map(t.company)
@@ -98,8 +130,12 @@ def run() -> dict:
 				stages += 1
 			if t.name not in has_team and _add_team(t):
 				teams += 1
+			if has_baseline and t.exp_end_date and not t.get("anant_original_end_date"):
+				orig = first_ext.get(t.name) or t.exp_end_date
+				frappe.db.set_value("Task", t.name, "anant_original_end_date", orig, update_modified=False)
+				baselines += 1
 		frappe.db.commit()  # nosemgrep: commit per batch so a large site is not one long transaction
-	return {"stages": stages, "teams": teams, "shares": ensure_shares()}
+	return {"stages": stages, "teams": teams, "baselines": baselines, "shares": ensure_shares()}
 
 
 def ensure_shares() -> int:
