@@ -492,7 +492,7 @@ def extension_impact(task: str, new_end_date: str):
 	doc = get_task(task)
 	require_access(doc)
 	if not doc.get("exp_end_date") or not new_end_date:
-		return {"affected_count": 0, "max_slip_days": 0, "milestones_affected": [], "tasks": []}
+		return {"affected_count": 0, "max_slip_days": 0, "milestone_count": 0, "milestones_affected": [], "tasks": []}
 	extra_days = date_diff(getdate(new_end_date), getdate(doc.exp_end_date))
 	return extension_rules.cascade_impact(doc.name, extra_days)
 

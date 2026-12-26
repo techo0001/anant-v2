@@ -432,7 +432,7 @@ anant.approval_kind = (r) => KIND[r.kind] || { label: r.kind, color: "gray", met
 // What a later due date does to the tasks that depend on this one ("" when nothing slips).
 anant.cascade_text = (c) => {
 	if (!c || !c.affected_count) return "";
-	const ms = (c.milestones_affected || []).length;
+	const ms = cint(c.milestone_count);
 	return ms
 		? __("Schedule impact: {0} downstream task(s) delayed by up to {1} day(s), including {2} milestone(s).", [c.affected_count, c.max_slip_days, ms])
 		: __("Schedule impact: {0} downstream task(s) delayed by up to {1} day(s).", [c.affected_count, c.max_slip_days]);

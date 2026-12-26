@@ -114,6 +114,17 @@ def decide_alone(ext, approve: bool):
 
 
 MAX_CASCADE_TASKS = 20
+CASCADE_FIELDS = [
+	"name",
+	"subject",
+	"project",
+	"company",
+	"status",
+	"anant_stage",
+	"exp_start_date",
+	"exp_end_date",
+	"is_milestone",
+]
 
 
 def load_open_dependency_graph() -> dict:
@@ -130,16 +141,7 @@ def load_open_dependency_graph() -> dict:
 		for t in frappe.get_all(
 			"Task",
 			filters={"name": ["in", task_names]},
-			fields=[
-				"name",
-				"subject",
-				"project",
-				"status",
-				"anant_stage",
-				"exp_start_date",
-				"exp_end_date",
-				"is_milestone",
-			],
+			fields=CASCADE_FIELDS,
 		):
 			if t.anant_stage not in CLOSED_STAGES and t.status not in ("Completed", "Cancelled"):
 				info[t.name] = t
@@ -152,9 +154,15 @@ def cascade_impact(task_name: str, extra_days: int, graph: dict | None = None) -
 	Only the delay the extension adds is counted: a task slips by no more than the one before it,
 	less any slack between them, and an overlap already in the plan is not a delay. A task reached
 	by several paths takes the longest delay, which is passed on again when it grows. No delay can
-	exceed `extra_days`, so this ends even when tasks depend on each other in a circle."""
+	exceed `extra_days`, so this ends even when tasks depend on each other in a circle.
+
+	The day counts match what ERPNext does when the extension is approved: a dependent task that
+	would start on or before the new end date is moved to the day after it.
+
+	The counts cover every affected task; the tasks named are only those whose project and company
+	the signed-in user may see."""
 	extra = cint(extra_days)
-	empty = {"affected_count": 0, "max_slip_days": 0, "milestones_affected": [], "tasks": []}
+	empty = {"affected_count": 0, "max_slip_days": 0, "milestone_count": 0, "milestones_affected": [], "tasks": []}
 	if not task_name or extra <= 0:
 		return empty
 	from anant.constants import CLOSED_STAGES
@@ -183,16 +191,7 @@ def cascade_impact(task_name: str, extra_days: int, graph: dict | None = None) -
 				for t in frappe.get_all(
 					"Task",
 					filters={"name": ["in", to_fetch]},
-					fields=[
-						"name",
-						"subject",
-						"project",
-						"status",
-						"anant_stage",
-						"exp_start_date",
-						"exp_end_date",
-						"is_milestone",
-					],
+					fields=CASCADE_FIELDS,
 				):
 					info_cache[t.name] = t
 		return dependents[name]
@@ -215,16 +214,22 @@ def cascade_impact(task_name: str, extra_days: int, graph: dict | None = None) -
 				continue
 			if dep.anant_stage in CLOSED_STAGES or dep.status in ("Completed", "Cancelled"):
 				continue
-			anchor = dep.exp_start_date or dep.exp_end_date
-			if not anchor:
+			if dep.exp_start_date:
+				# it can start the day after the new end, at the earliest
+				slip = date_diff(new_end, getdate(dep.exp_start_date)) + 1
+			elif dep.exp_end_date:
+				slip = date_diff(new_end, getdate(dep.exp_end_date))
+			else:
 				continue
-			slip = min(delay, date_diff(new_end, getdate(anchor)))
+			slip = min(delay, slip)
 			if slip > best_slip.get(dep_name, 0):
 				best_slip[dep_name] = slip
 				queue.append(dep_name)
 
 	if not best_slip:
 		return empty
+
+	from anant.services.access import user_can_access_project
 
 	affected = []
 	for name, slip in best_slip.items():
@@ -240,10 +245,14 @@ def cascade_impact(task_name: str, extra_days: int, graph: dict | None = None) -
 			}
 		)
 	affected.sort(key=lambda r: (-r["is_milestone"], -r["slip_days"], r["name"]))
-	milestones = [r for r in affected if r["is_milestone"]]
+	user = frappe.session.user
+	visible = [
+		r for r in affected if user_can_access_project(user, r["project"], info_cache[r["name"]].get("company"))
+	]
 	return {
 		"affected_count": len(affected),
 		"max_slip_days": max(r["slip_days"] for r in affected),
-		"milestones_affected": milestones[:MAX_CASCADE_TASKS],
-		"tasks": affected[:MAX_CASCADE_TASKS],
+		"milestone_count": len([r for r in affected if r["is_milestone"]]),
+		"milestones_affected": [r for r in visible if r["is_milestone"]][:MAX_CASCADE_TASKS],
+		"tasks": visible[:MAX_CASCADE_TASKS],
 	}

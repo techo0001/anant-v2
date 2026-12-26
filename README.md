@@ -166,6 +166,12 @@ in any order:
   are Quality Inspection Reading rows judged by the standard acceptance code; corrective actions
   are Quality Actions. Only the inspection record itself is Anant's, because the stock Quality
   Inspection needs an item and cannot point at a Task.
+- **Quality Assurance Plans (QAP).** An Anant Quality Plan holds the inspection points agreed with a
+  vendor or customer, typed in or imported from .xlsx or .csv. It is submitted, approved or returned,
+  and revised. Approval turns it into Quality Inspection Templates, which are planned only on tasks of
+  the plan's own company, project (or project type) and stage, and retires the templates of earlier
+  revisions. Hold and Witness points need the sign-off of each party named before an inspection can
+  pass. Status, approver and revision are set only by these actions.
 - **Service levels are Service Level Agreements.** How long reviews, requests and inspections may
   stay pending, on which days and hours, is set in each Service Level Agreement; the standard hourly
   job marks breached ones and a Notification tells the managers.
@@ -260,7 +266,8 @@ Also in this version:
   with a condition for different hours); breached items show red on every screen and a Notification
   tells the managers once. Task reminders (due today, overdue) are Notifications too.
 - **Inspections.** Postpone, waive (never an inspection that stopped work), certificates (PDF), photos,
-  re-inspections and corrective actions (Quality Action).
+  re-inspections and corrective actions (Quality Action). Sign-offs by Own Team, Customer, TPI and Vendor
+  on the points a QAP marks Hold or Witness.
 
 ## Code layout
 
