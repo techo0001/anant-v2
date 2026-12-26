@@ -66,7 +66,7 @@ def ensure_parameter(text: str, create: bool = True) -> str:
 	off, for a dry run)."""
 	text = (text or "").strip()[:140]
 	if not text:
-		frappe.throw(_("An inspection point needs a name."))
+		frappe.throw(_("Inspection point name is required."))
 	if create and not frappe.db.exists(PARAMETER, text):
 		frappe.get_doc({"doctype": PARAMETER, "parameter": text}).insert(ignore_permissions=True)
 	return text
@@ -123,7 +123,7 @@ def make_template(
 	"""A Quality Inspection Template for Anant, with its check points (not yet saved when insert
 	is off)."""
 	if kind not in KINDS:
-		frappe.throw(_("An inspection template is for Quality or Safety inspections."))
+		frappe.throw(_("Inspection type must be Quality or Safety."))
 	doc = frappe.get_doc(
 		{
 			"doctype": TEMPLATE,
@@ -163,7 +163,7 @@ def validate_template(doc, method=None):
 		answer = row.get("anant_answer_type") or "Reading"
 		if answer == "Safe or not safe" and kind != "Safety":
 			frappe.throw(
-				_("Row {0}: \"Safe or not safe\" answers are for safety templates.").format(row.idx)
+				_("Row {0}: The \"Safe or not safe\" response type applies only to safety templates.").format(row.idx)
 			)
 		if answer == "Safe or not safe":
 			row.value = "Safe"

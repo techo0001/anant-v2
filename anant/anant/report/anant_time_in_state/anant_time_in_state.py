@@ -19,9 +19,9 @@ def execute(filters=None):
 def columns():
 	return [
 		{"fieldname": "state", "label": _("State"), "fieldtype": "Data", "width": 200},
-		{"fieldname": "avg_hours", "label": _("Average hours"), "fieldtype": "Float", "precision": 1, "width": 130},
-		{"fieldname": "avg_days", "label": _("Average days"), "fieldtype": "Float", "precision": 1, "width": 130},
-		{"fieldname": "stays", "label": _("Stays counted"), "fieldtype": "Int", "width": 120},
+		{"fieldname": "avg_hours", "label": _("Average Hours"), "fieldtype": "Float", "precision": 1, "width": 130},
+		{"fieldname": "avg_days", "label": _("Average Days"), "fieldtype": "Float", "precision": 1, "width": 130},
+		{"fieldname": "stays", "label": _("Occurrences"), "fieldtype": "Int", "width": 120},
 	]
 
 
@@ -29,6 +29,6 @@ def chart(rows):
 	if not rows:
 		return None
 	return {
-		"data": {"labels": [r["state"] for r in rows], "datasets": [{"name": _("Average hours"), "values": [r["avg_hours"] for r in rows]}]},
+		"data": {"labels": [r["state"] for r in rows], "datasets": [{"name": _("Average Hours"), "values": [r["avg_hours"] for r in rows]}]},
 		"type": "bar",
 	}

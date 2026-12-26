@@ -16,7 +16,7 @@ def feature_on(fieldname: str) -> bool:
 
 def require_feature(fieldname: str, label: str):
 	if not feature_on(fieldname):
-		frappe.throw(_("{0} is switched off in Anant Settings.").format(_(label)), frappe.PermissionError)
+		frappe.throw(_("{0} is disabled in Anant Settings.").format(_(label)), frappe.PermissionError)
 
 
 # The feature switch behind each part of Anant, and the name people see (one list, in constants).

@@ -57,7 +57,7 @@
    "fetch_from": "task.subject",
    "fieldname": "task_subject",
    "fieldtype": "Data",
-   "label": "Task name",
+   "label": "Task Subject",
    "read_only": 1
   },
   {
@@ -114,19 +114,19 @@
    "fieldname": "due_date",
    "fieldtype": "Date",
    "in_list_view": 1,
-   "label": "Due"
+   "label": "Due Date"
   },
   {
    "fieldname": "recheck_of",
    "fieldtype": "Link",
-   "label": "Re-inspection of",
+   "label": "Re-inspection Of",
    "options": "Anant Quality Inspection",
    "read_only": 1
   },
   {
    "fieldname": "checked_on",
    "fieldtype": "Datetime",
-   "label": "Inspected on",
+   "label": "Inspected On",
    "read_only": 1
   },
   {
@@ -148,7 +148,7 @@
   {
    "fieldname": "notes",
    "fieldtype": "Small Text",
-   "label": "Notes"
+   "label": "Remarks"
   },
   {
    "fieldname": "cb2",
@@ -157,7 +157,7 @@
   {
    "fieldname": "quality_action",
    "fieldtype": "Link",
-   "label": "Corrective action",
+   "label": "Corrective Action",
    "options": "Quality Action",
    "read_only": 1
   },
@@ -166,18 +166,18 @@
    "depends_on": "eval:['Postponed','Waived'].includes(doc.status) || doc.postponed_until || doc.waived_by",
    "fieldname": "outcome_section",
    "fieldtype": "Section Break",
-   "label": "Postponed or waived"
+   "label": "Postponement and Waiver"
   },
   {
    "fieldname": "postponed_until",
    "fieldtype": "Date",
-   "label": "Postponed until",
+   "label": "Postponed Until",
    "read_only": 1
   },
   {
    "fieldname": "postpone_reason",
    "fieldtype": "Small Text",
-   "label": "Why it was postponed",
+   "label": "Reason for Postponement",
    "read_only": 1
   },
   {
@@ -187,33 +187,33 @@
   {
    "fieldname": "waived_by",
    "fieldtype": "Link",
-   "label": "Waived by",
+   "label": "Waived By",
    "options": "User",
    "read_only": 1
   },
   {
    "fieldname": "waived_on",
    "fieldtype": "Datetime",
-   "label": "Waived on",
+   "label": "Waived On",
    "read_only": 1
   },
   {
    "fieldname": "waiver_reason",
    "fieldtype": "Small Text",
-   "label": "Why it was waived",
+   "label": "Reason for Waiver",
    "read_only": 1
   },
   {
    "fieldname": "opened_on",
    "fieldtype": "Datetime",
    "hidden": 1,
-   "label": "Opened on",
+   "label": "Opened On",
    "read_only": 1
   }
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-21 12:00:00.000000",
+ "modified": "2026-12-26 13:30:00.000000",
  "modified_by": "Administrator",
  "module": "Anant",
  "name": "Anant Quality Inspection",

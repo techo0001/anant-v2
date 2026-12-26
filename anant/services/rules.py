@@ -249,9 +249,9 @@ def check_handover(task, instructions: str | None, files: list | None) -> Outcom
 	most = _number(rule, "Maximum hand overs per task")
 	done = frappe.db.count("Anant Handover", {"task": task.name, "handover_type": "Hand over", "status": "Done"})
 	if most and done >= most:
-		breaches.append(("Maximum hand overs per task", _("{0} hand overs already, maximum {1}").format(done, most)))
+		breaches.append(("Maximum hand overs per task", _("{0} handovers already completed, maximum {1}").format(done, most)))
 	if has(rule, "Hand over instructions required") and not (instructions or "").strip():
-		breaches.append(("Hand over instructions required", _("hand over instructions are required")))
+		breaches.append(("Hand over instructions required", _("handover instructions are required")))
 	if has(rule, "Supporting documents required") and not files:
 		breaches.append(("Supporting documents required", _("supporting documents are required")))
 	_notice(rule, task, breaches)
@@ -267,7 +267,7 @@ def check_leave(task, user: str) -> Outcome | None:
 
 	breaches = []
 	if has(rule, "Not allowed for the Task Owner") and task_owner(task) == user:
-		breaches.append(("Not allowed for the Task Owner", _("the Task Owner cannot leave the task")))
+		breaches.append(("Not allowed for the Task Owner", _("the Task Owner cannot exit the task")))
 	most = _number(rule, "Maximum requests per person in 30 days")
 	if most:
 		used = frappe.db.count(
@@ -299,7 +299,7 @@ def check_collaboration(task, user: str, share_offered: float) -> Outcome | None
 			"Anant Collaboration Request", {"task": task.name, "status": ["in", [*HELP_PENDING, "Accepted"]]}
 		)
 		if used >= most:
-			breaches.append(("Maximum collaborators per task", _("{0} collaborators already, maximum {1}").format(used, most)))
+			breaches.append(("Maximum collaborators per task", _("{0} collaborators already assigned, maximum {1}").format(used, most)))
 	most = value(rule, "Maximum share offered per request (%)")
 	if most and flt(share_offered) > most:
 		breaches.append(
@@ -354,7 +354,7 @@ def check_out_of_office(doc):
 			used += date_diff(getdate(row.to_date), getdate(row.from_date)) + 1
 		if used + days > most:
 			breaches.append(
-				("Maximum days per calendar year", _("{0} days this year with this one, maximum {1}").format(used + days, most))
+				("Maximum days per calendar year", _("{0} days this calendar year including this period, maximum {1}").format(used + days, most))
 			)
 	if has(rule, "Reason required") and not (doc.get("reason") or "").strip():
 		breaches.append(("Reason required", _("a reason is required")))
@@ -362,7 +362,7 @@ def check_out_of_office(doc):
 		from anant.services.access import user_can_access_company
 
 		if not user_can_access_company(doc.to_user, doc.company):
-			breaches.append(("Stand-in must belong to the same company", _("the stand-in is not in {0}").format(doc.company)))
+			breaches.append(("Stand-in must belong to the same company", _("the delegate does not belong to {0}").format(doc.company)))
 	return judge(OUT_OF_OFFICE, rule, breaches)
 
 
@@ -377,7 +377,7 @@ def check_review_submission(task):
 	most = _number(rule, "Maximum review rounds per task")
 	done = cint(frappe.db.get_value("Task", task.name, "anant_review_round"))
 	if most and done >= most:
-		breaches.append(("Maximum review rounds per task", _("{0} review rounds already, maximum {1}").format(done, most)))
+		breaches.append(("Maximum review rounds per task", _("{0} review rounds already completed, maximum {1}").format(done, most)))
 	need = value(rule, "Minimum hours between submissions")
 	if need:
 		last = frappe.get_all(
@@ -399,7 +399,7 @@ def check_review_submission(task):
 	if has(rule, "Attachment required to submit") and not frappe.db.exists(
 		"File", {"attached_to_doctype": "Task", "attached_to_name": task.name}
 	):
-		breaches.append(("Attachment required to submit", _("attach the work to the task before submitting")))
+		breaches.append(("Attachment required to submit", _("an attachment is required before submission")))
 	return judge(REVIEW, rule, breaches)
 
 
@@ -428,7 +428,7 @@ def check_inspection_result(check, task):
 	if has(rule, "Photo required on failed points"):
 		missing = [r.specification for r in failed if not r.get(ANSWER_FIELDS["photo"])]
 		if missing:
-			breaches.append(("Photo required on failed points", _("add a photo to: {0}").format(", ".join(missing))))
+			breaches.append(("Photo required on failed points", _("a photo is required for: {0}").format(", ".join(missing))))
 	return judge(INSPECTION, rule, breaches)
 
 
@@ -445,7 +445,7 @@ def check_recheck(check, task):
 			done += 1
 	breaches = []
 	if done >= most:
-		breaches.append(("Maximum re-inspections", _("{0} re-inspections already, maximum {1}").format(done, most)))
+		breaches.append(("Maximum re-inspections", _("{0} re-inspections already conducted, maximum {1}").format(done, most)))
 	return judge(INSPECTION, rule, breaches)
 
 

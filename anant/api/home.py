@@ -247,7 +247,7 @@ def my_work(open_limit: int | None = None):
 					"kind": "changes",
 					"task": t.name,
 					"task_subject": t.subject,
-					"title": _("Changes needed on {0}").format(t.subject),
+					"title": _("Amendment required: {0}").format(t.subject),
 					"reason": notes,
 					"by_name": (fb or {}).get("by_name"),
 					"level_label": (fb or {}).get("level_label"),
@@ -259,11 +259,11 @@ def my_work(open_limit: int | None = None):
 					"kind": "changes",
 					"task": t.name,
 					"task_subject": t.subject,
-					"title": _("{0} asked for changes on {1}").format(fb["level_label"] or _("A reviewer"), t.subject),
+					"title": _("{0} requested amendments: {1}").format(fb["level_label"] or _("Reviewer"), t.subject),
 					"reason": fb["notes"],
 					"by_name": fb["by_name"],
 					"level_label": fb["level_label"],
-					"note": _("The review goes on to the next approver, who decides. You can start on the changes now."),
+					"note": _("The review continues to the next approver for a decision. Work on the amendments can begin now."),
 				}
 			)
 	mine = {
@@ -342,14 +342,14 @@ def _team_tasks(
 	companies = _visible_companies(user)
 	if project:
 		if not user_can_access_project(user, project):
-			frappe.throw(_("You cannot see project {0}.").format(project), frappe.PermissionError)
+			frappe.throw(_("You do not have access to project {0}.").format(project), frappe.PermissionError)
 		filters["project"] = project
 	elif projects is not None:
 		filters["project"] = ["in", projects]
 	requested_company = filters.get("company")
 	if isinstance(requested_company, str):
 		if companies is not None and requested_company not in companies:
-			frappe.throw(_("You cannot see company {0}.").format(requested_company), frappe.PermissionError)
+			frappe.throw(_("You do not have access to company {0}.").format(requested_company), frappe.PermissionError)
 	elif companies is not None:
 		filters["company"] = ["in", companies]
 	if person:
@@ -539,8 +539,8 @@ def reports(
 	by_project = {}
 	for t in tasks:
 		p = by_project.setdefault(
-			t.project or _("No project"),
-			{"project": t.project or _("No project"), "open": 0, "done": 0, "overdue": 0, "reworks": 0, "rounds": 0, "reviewed": 0},
+			t.project or _("No Project"),
+			{"project": t.project or _("No Project"), "open": 0, "done": 0, "overdue": 0, "reworks": 0, "rounds": 0, "reviewed": 0},
 		)
 		if t.is_closed:
 			p["done"] += 1

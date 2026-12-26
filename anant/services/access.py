@@ -68,7 +68,7 @@ def role_may_have_access(role: str) -> bool:
 def check_role_may_have_access(role: str):
 	if not role_may_have_access(role):
 		frappe.throw(
-			_("{0} cannot get Anant permissions: pick a role given to particular people who use the desk.").format(role),
+			_("Anant permissions cannot be assigned to {0}. Select a role with desk access that is assigned to individual users.").format(role),
 			frappe.PermissionError,
 		)
 
@@ -196,12 +196,12 @@ def check_delegation(task, *keys: str) -> str | None:
 	boss = next((b for b in (acting_for(d, task.get("company"), user) for d in keys) if b), None)
 	if not boss:
 		frappe.throw(
-			_("You need the permission \"{0}\" for this company to do this.").format(label(keys[0])),
+			_("This action requires the permission \"{0}\" for this company.").format(label(keys[0])),
 			frappe.PermissionError,
 		)
 	if is_involved(task, boss):
 		frappe.throw(
-			_("You are acting for {0}, who is one of this task's users, so you cannot decide on it.").format(
+			_("You are the delegate for {0}, who is assigned to this task. You cannot decide on it.").format(
 				frappe.utils.get_fullname(boss)
 			),
 			frappe.PermissionError,
@@ -380,7 +380,7 @@ def require_any_access(*keys: str, user: str | None = None):
 	held = set(access_list(user))
 	if not held.intersection(keys):
 		frappe.throw(
-			_("You need the permission \"{0}\" to do this. Ask your Anant administrator.").format(label(keys[0])),
+			_("This action requires the permission \"{0}\". Contact your Anant administrator.").format(label(keys[0])),
 			frappe.PermissionError,
 		)
 
@@ -461,7 +461,7 @@ def require_access(task, user: str | None = None):
 	"""Throw PermissionError unless the user may see the task's project and company."""
 	user = user or frappe.session.user
 	if not user_can_access_project(user, task.get("project"), task.get("company")):
-		frappe.throw(_("You cannot see this task's project or company."), frappe.PermissionError)
+		frappe.throw(_("You do not have access to the project or company of this task."), frappe.PermissionError)
 
 
 # ---------------------------------------------------------------- giving permissions

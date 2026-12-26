@@ -71,17 +71,17 @@ ACCESS_RULES = {
 
 # What each key means, in the words screens and messages use.
 ACCESS_LABELS = {
-	CAN_SETUP: "Set up Anant",
-	CAN_DECIDE: "Decide on reviews and approve requests",
+	CAN_SETUP: "Configure Anant",
+	CAN_DECIDE: "Decide reviews and approve requests",
 	CAN_REVIEW: "Review submitted work",
-	CAN_QUALITY: "Carry out quality inspections",
-	CAN_SAFETY: "Carry out safety inspections",
-	CAN_WORK: "Work on tasks",
+	CAN_QUALITY: "Conduct quality inspections",
+	CAN_SAFETY: "Conduct safety inspections",
+	CAN_WORK: "Execute tasks",
 	CAN_REPORTS: "View reports",
 	CAN_MANAGE_QUALITY: "Manage quality inspections",
 	CAN_MANAGE_SAFETY: "Manage safety inspections",
-	CAN_ASSIGN: "Assign task users",
-	CAN_HANDOVER: "Nominate hand over",
+	CAN_ASSIGN: "Assign users to tasks",
+	CAN_HANDOVER: "Initiate task handover",
 }
 
 # The project roles that come with the Projects module get Anant permissions too, so people who
@@ -152,10 +152,10 @@ STAGE_TASK_STATUS = {
 # Feature switches in Anant Settings, with the screen wording.
 FEATURES = {
 	"enable_reviews": "Reviews",
-	"enable_quality_checks": "Quality inspections",
-	"enable_safety_checks": "Safety inspections",
-	"enable_extensions": "Deadline extensions",
-	"enable_handover": "Hand over and leave a task",
+	"enable_quality_checks": "Quality Inspections",
+	"enable_safety_checks": "Safety Inspections",
+	"enable_extensions": "Deadline Extensions",
+	"enable_handover": "Task Handover and Exit",
 	"enable_collaboration": "Collaboration",
 }
 

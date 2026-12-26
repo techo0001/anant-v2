@@ -15,11 +15,11 @@ class AnantDelegation(Document):
 		# the person named answers (accepts or declines) on their own record
 		answering = self.flags.anant_answer and me == self.to_user
 		if not answering and self.from_user != me and me != "Administrator" and not has_access(CAN_SETUP, me, own_only=True):
-			frappe.throw(_("You can only hand your own work to someone while you are away."), frappe.PermissionError)
+			frappe.throw(_("You can only delegate your own responsibilities."), frappe.PermissionError)
 		if self.from_user == self.to_user:
-			frappe.throw(_("Pick someone other than the person who is away."))
+			frappe.throw(_("The delegate must be a different user."))
 		if getdate(self.to_date) < getdate(self.from_date):
-			frappe.throw(_("The end date is before the start date."))
+			frappe.throw(_("The end date cannot be earlier than the start date."))
 		if self.active:
 			self.check_delegate_and_period()
 			if not answering and self.rule_relevant_change():
@@ -40,7 +40,7 @@ class AnantDelegation(Document):
 			for row in overlap:
 				if not row.company or not self.company or row.company == self.company:
 					frappe.throw(
-						_("{0} already has someone acting for them in these dates ({1}).").format(
+						_("{0} already has a delegate for the selected dates ({1}).").format(
 							self.from_user, row.name
 						)
 					)
@@ -66,19 +66,19 @@ class AnantDelegation(Document):
 		handed_on = set(access_list(self.from_user, own_only=True)) - NOT_DELEGATED - {CAN_WORK}
 		if not handed_on and not approves_at_a_level(self.from_user):
 			frappe.throw(
-				_("{0} has no reviewing, approving, deciding or inspection work to hand on while away.").format(self.from_user),
+				_("{0} has no review, approval or inspection responsibilities to delegate.").format(self.from_user),
 				frappe.PermissionError,
 			)
 		to = frappe.db.get_value("User", self.to_user, ["enabled", "user_type"], as_dict=True)
 		if not to or not to.enabled or to.user_type != "System User":
-			frappe.throw(_("{0} cannot act for anyone: pick an active desk user.").format(self.to_user), frappe.PermissionError)
+			frappe.throw(_("{0} cannot be a delegate. Select an active desk user.").format(self.to_user), frappe.PermissionError)
 		if self.company and not user_can_access_company(self.to_user, self.company):
-			frappe.throw(_("{0} cannot see {1}, so they cannot act for anyone there.").format(self.to_user, self.company), frappe.PermissionError)
+			frappe.throw(_("{0} does not have access to {1} and cannot be a delegate for it.").format(self.to_user, self.company), frappe.PermissionError)
 		longest = cint(frappe.db.get_single_value("Anant Settings", "max_delegation_days")) or DEFAULT_MAX_DAYS
 		days = date_diff(self.to_date, self.from_date) + 1
 		if days > longest:
 			frappe.throw(
-				_("Someone can act for you for at most {0} days at a time ({1} days asked). Set up a new period when this one ends.").format(
+				_("The delegation period cannot exceed {0} days ({1} days requested). Create a new period when this one ends.").format(
 					longest, days
 				)
 			)

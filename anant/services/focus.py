@@ -44,24 +44,24 @@ def priority_score(task, ref_date=None) -> tuple[int, list[str]]:
 		if days_left < 0:
 			overdue_days = abs(days_left)
 			score += 50 + min(overdue_days * 3, 30)
-			reasons.append(_("Overdue by {0}d").format(overdue_days))
+			reasons.append(_("Overdue by {0} days").format(overdue_days) if overdue_days > 1 else _("Overdue by 1 day"))
 		elif days_left == 0:
 			score += 35
 			reasons.append(_("Due today"))
 		elif days_left <= 2:
 			score += 20
-			reasons.append(_("Due in {0}d").format(days_left))
+			reasons.append(_("Due in {0} days").format(days_left) if days_left > 1 else _("Due tomorrow"))
 		elif days_left <= 7:
 			score += 8
 
 	needed = task.get("needed_by") or []
 	if needed:
 		score += 15 * min(len(needed), 3)
-		reasons.append(_("Blocking {0}").format(len(needed)))
+		reasons.append(_("Blocking {0} task(s)").format(len(needed)))
 
 	if task.get("anant_stage") == STAGE_CHANGES:
 		score += 25
-		reasons.append(_("Changes needed"))
+		reasons.append(_("Amendment Required"))
 
 	p_weight = PRIORITY_WEIGHT.get(task.get("priority") or "", 0)
 	if p_weight:
@@ -76,7 +76,7 @@ def priority_score(task, ref_date=None) -> tuple[int, list[str]]:
 	blocked = task.get("blocked_by") or []
 	if blocked:
 		score -= 40
-		reasons.append(_("Blocked by {0}").format(len(blocked)))
+		reasons.append(_("Blocked by {0} task(s)").format(len(blocked)))
 
 	return score, reasons
 

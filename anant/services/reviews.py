@@ -58,7 +58,7 @@ def write_amendment_remarks(task, notes: str):
 	(Anant's own gate and other apps' checks) already sees it."""
 	notes = (notes or "").strip()
 	if not notes:
-		frappe.throw(_("Please enter the reason for amendment."))
+		frappe.throw(_("Reason for amendment is required."))
 	field = _remarks_field()
 	if frappe.get_meta("Task").has_field(field):
 		frappe.db.set_value("Task", task.name, field, notes, update_modified=False)
@@ -178,7 +178,7 @@ def validate_stage_move(task, old_stage: str, new_stage: str, old_row):
 		allowed = me == "Administrator" or (bool(roles) and (own_match or bool(boss)))
 		if not allowed:
 			frappe.throw(
-				_("Only {0} can take this task out of {1}.").format(", ".join(sorted(roles)) or _("the approver"), old_row.workflow_state),
+				_("Only {0} can move this task out of {1}.").format(", ".join(sorted(roles)) or _("the approver"), old_row.workflow_state),
 				frappe.PermissionError,
 			)
 		rnd_name = open_round(task.name)
@@ -227,9 +227,9 @@ def on_leave_review_state(task, new_stage: str):
 		rnd.save(ignore_permissions=True)
 	elif not left_review_approved(task, new_stage):
 		notes = frappe.flags.get("anant_amendment_notes") or amendment_remarks(task)
-		_set_decision(rnd, "Sent back", notes or _("Sent back from the workflow"))
+		_set_decision(rnd, "Sent back", notes or _("Returned for amendment through the workflow"))
 	else:
-		_set_decision(rnd, "Approved", _("Approved from the workflow"))
+		_set_decision(rnd, "Approved", _("Approved through the workflow"))
 
 
 def left_review_approved(task, new_stage: str) -> bool:
@@ -260,18 +260,18 @@ def tell_owner_to_complete(task):
 	me = frappe.session.user
 	if me != owner:
 		frappe.msgprint(
-			_("Approved. {0} (the Task Owner) completes the task next.").format(full_name(owner)),
-			title=_("Next: the Task Owner completes it"),
+			_("Approved. The Task Owner, {0}, can now complete the task.").format(full_name(owner)),
+			title=_("Next Step: Completion by Task Owner"),
 			indicator="green",
 		)
-	activity.notify(owner, _("{0} approved {1}. You can complete it now.").format(full_name(me), task.subject), doc=task)
+	activity.notify(owner, _("{0} approved {1}. The task can now be completed.").format(full_name(me), task.subject), doc=task)
 
 
 @clears_acting_for
 def recommend(round_name: str, recommendation: str, notes: str | None = None):
 	require_any_access(CAN_REVIEW, CAN_DECIDE)
 	if recommendation not in ("Approve", "Changes needed"):
-		frappe.throw(_("Pick Approve or Changes needed."))
+		frappe.throw(_("Select Approve or Amendment Required."))
 	rnd = _lock_round(round_name)
 	if rnd.status not in OPEN:
 		frappe.throw(_("This review round is already closed."))
@@ -280,7 +280,7 @@ def recommend(round_name: str, recommendation: str, notes: str | None = None):
 	not_on_own_task(task, "review")
 	check_delegation(task, CAN_REVIEW, CAN_DECIDE)
 	if recommendation == "Changes needed" and not (notes or "").strip():
-		frappe.throw(_("Say what needs to change."))
+		frappe.throw(_("Specify the amendments required."))
 	from anant.services import levels
 
 	wf_map = workflows.get_map(task.get("company"))
@@ -304,7 +304,7 @@ def recommend(round_name: str, recommendation: str, notes: str | None = None):
 	activity.log(
 		task,
 		"Review",
-		_("{0} recommended: {1}").format(full_name(frappe.session.user), _(recommendation)),
+		_("Recommendation by {0}: {1}").format(full_name(frappe.session.user), _(recommendation)),
 		reference=rnd,
 	)
 	activity.notify(
@@ -326,7 +326,7 @@ def decide(round_name: str, decision: str, notes: str | None = None):
 
 def _decide(round_name: str, decision: str, notes: str | None = None):
 	if decision not in ("Approved", "Sent back"):
-		frappe.throw(_("Pick Approve or Send back."))
+		frappe.throw(_("Select Approve or Return for Amendment."))
 	rnd = _lock_round(round_name)
 	if rnd.status not in OPEN:
 		frappe.throw(_("This review round is already closed."))
@@ -338,8 +338,8 @@ def _decide(round_name: str, decision: str, notes: str | None = None):
 	row = levels.level_row(task, wf_map)
 	if row is not None and levels.is_multi(wf_map) and not levels.is_final(row, wf_map):
 		frappe.throw(
-			_("This task is at {0}. The final decision comes after that level.").format(levels.label_of(row)),
-			title=_("Not at the final level yet"),
+			_("This task is at {0}. The final decision follows that level.").format(levels.label_of(row)),
+			title=_("Final Review Level Not Reached"),
 		)
 	me = frappe.session.user
 	# with a workflow, the roles on its steps out of this state decide who may approve (a Director
@@ -354,7 +354,7 @@ def _decide(round_name: str, decision: str, notes: str | None = None):
 
 		if role_boss and is_member(task, role_boss):
 			frappe.throw(
-				_("You are acting for {0}, who is one of this task's users, so you cannot act on it.").format(full_name(role_boss)),
+				_("You are the delegate for {0}, who is assigned to this task. You cannot act on it.").format(full_name(role_boss)),
 				frappe.PermissionError,
 			)
 		boss = role_boss
@@ -365,16 +365,16 @@ def _decide(round_name: str, decision: str, notes: str | None = None):
 	not_on_own_task(task, "decide on")
 	if boss and rnd.reviewer == boss:
 		frappe.throw(
-			_("{0} recommended on this round, so you cannot decide it for them.").format(full_name(boss)),
+			_("{0} submitted the recommendation for this review round. You cannot decide on their behalf.").format(full_name(boss)),
 			frappe.PermissionError,
 		)
 	if rnd.reviewer and rnd.reviewer == me and me != "Administrator":
 		frappe.throw(
-			_("You recommended on this round, so someone else has to make the decision."),
+			_("You submitted the recommendation for this review round. A different user must make the decision."),
 			frappe.PermissionError,
 		)
 	if decision == "Sent back" and not (notes or "").strip():
-		frappe.throw(_("Please enter the reason for amendment."))
+		frappe.throw(_("Reason for amendment is required."))
 	_set_decision(rnd, decision, notes)
 	frappe.flags.anant_decision_in_progress = True
 	try:
@@ -392,12 +392,12 @@ def _decide(round_name: str, decision: str, notes: str | None = None):
 		frappe.flags.anant_amendment_notes = None
 	if not moved and workflows.active_workflow():
 		frappe.msgprint(
-			_("Decision saved. The workflow has no step you can use from here, so move the task by hand."),
+			_("Decision recorded. No workflow transition is available to you from this state. Move the task manually."),
 			alert=True,
 		)
 	activity.notify(
 		team_users(task),
-		_("{0}: {1}").format(task.subject, _("approved") if decision == "Approved" else _("changes needed")),
+		_("{0}: {1}").format(task.subject, _("approved") if decision == "Approved" else _("amendment required")),
 		doc=rnd,
 		message=notes,
 	)

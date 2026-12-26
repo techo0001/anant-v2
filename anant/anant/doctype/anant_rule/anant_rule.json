@@ -58,11 +58,11 @@
  "autoname": "field:rule_name",
  "naming_rule": "By fieldname",
  "creation": "2026-12-25 12:00:00.000000",
- "modified": "2026-12-25 12:00:00.000000",
+ "modified": "2026-12-26 13:30:00.000000",
  "title_field": "rule_name",
  "sort_field": "sort_order",
  "sort_order": "ASC",
- "description": "Administrator-defined limits on Anant actions (deadline extensions, hand overs, leaving a task, collaboration, out of office, reviews and inspections). For each feature, the first enabled rule that matches applies.",
+ "description": "Administrator-defined limits on Anant actions (deadline extension, task handover, task exit, collaboration, out of office, review and inspection). For each feature, the first enabled rule that matches applies.",
  "field_order": [
   "rule_name",
   "feature",

@@ -52,5 +52,11 @@ site (`.github/workflows/ci.yml`). Add a test with every fix.
 
 ## Style
 
-Python: tabs, `ruff check` clean (`pyproject.toml`). User-facing text in plain words, wrapped in
-`_()` / `__()`.
+Python: tabs, `ruff check` clean (`pyproject.toml`). User-facing text is professional and wrapped in
+`_()` / `__()`: Title Case for labels and buttons, sentences for messages, and the terms in README
+("Wording"). Never rename a stored value (a status, a Select option) to change its wording: put
+the words people should see in `anant/translations/en.csv`, and never a common word there, because it
+applies to the whole desk.
+
+Screens are built from the shared parts in `public/js/anant/ui.js` (`cards`, `panel`, `table`, `row_actions`,
+`side`, `item`), one button per row and the rest in its menu.

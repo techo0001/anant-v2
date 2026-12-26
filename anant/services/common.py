@@ -52,9 +52,9 @@ def not_on_own_task(task, action: str, exc=frappe.ValidationError):
 	if me == "Administrator":
 		return
 	if is_member(task, me):
-		frappe.throw(_("You are one of this task's users, so you cannot {0} it.").format(_(action)), exc)
+		frappe.throw(_("You are assigned to this task and cannot {0} it.").format(_(action)), exc)
 	if me in former_members(task):
-		frappe.throw(_("You were one of this task's users, so you cannot {0} it.").format(_(action)), exc)
+		frappe.throw(_("You were previously assigned to this task and cannot {0} it.").format(_(action)), exc)
 
 
 def full_name(user: str | None) -> str:

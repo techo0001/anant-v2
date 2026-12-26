@@ -22,13 +22,13 @@
    "fieldname": "done",
    "fieldtype": "Check",
    "in_list_view": 1,
-   "label": "Done"
+   "label": "Completed"
   }
  ],
  "index_web_pages_for_search": 0,
  "istable": 1,
  "links": [],
- "modified": "2026-12-08 09:00:00.000000",
+ "modified": "2026-12-26 13:30:00.000000",
  "modified_by": "Administrator",
  "module": "Anant",
  "name": "Anant Exit Checklist Item",

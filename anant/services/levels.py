@@ -289,13 +289,13 @@ def check_one_level(rnd, row, user: str, boss: str | None = None):
 		last = earlier[-1]
 		if boss and last.by_user != user and last.get("acting_for") != user:
 			frappe.throw(
-				_("{0} already acted on this round at {1}, so you cannot act for them at {2}.").format(
+				_("{0} has already acted on this review round at {1}. You cannot act on their behalf at {2}.").format(
 					full_name(boss), last.level_label, label_of(row)
 				),
 				frappe.PermissionError,
 			)
 		frappe.throw(
-			_("You already acted on this round at {0}, so someone else has to act at {1}.").format(
+			_("You have already acted on this review round at {0}. A different user must act at {1}.").format(
 				last.level_label, label_of(row)
 			),
 			frappe.PermissionError,
@@ -379,7 +379,7 @@ def _tell_team(task, rnd, row, outcome: str, notes: str | None):
 
 	activity.notify(
 		team_users(task),
-		_("{0}: {1} asked for changes").format(task.subject, label_of(row)),
+		_("{0}: amendment requested by {1}").format(task.subject, label_of(row)),
 		doc=task,
 		message=notes,
 	)
@@ -432,7 +432,7 @@ def _arrived(task, rnd, row, wf_map):
 		values.update(workflows.state_update_values(final.workflow_state))  # the state's own field update
 		frappe.db.set_value("Task", task.name, values, update_modified=False)
 		task.update(values)
-		add_step(rnd, row, "", "Skipped", _("Project {0} goes straight to the final approver.").format(task.project))
+		add_step(rnd, row, "", "Skipped", _("Project {0} is routed directly to the final approver.").format(task.project))
 		rnd.status = "Waiting for review"
 		_move_round_to(rnd, final)
 		rnd.save(ignore_permissions=True)
@@ -452,7 +452,7 @@ def _arrived(task, rnd, row, wf_map):
 	if is_multi(wf_map):
 		activity.notify(
 			people,
-			_("{0} is waiting for your review (Level {1} of {2}: {3})").format(
+			_("{0} is pending your review (Level {1} of {2}: {3})").format(
 				task.subject, cint(row.review_level), len(level_rows(wf_map)), label_of(row)
 			),
 			doc=task,
@@ -571,7 +571,7 @@ def act(round_name: str, action: str, notes: str | None = None):
 		boss = acting_for(CAN_DECIDE if is_final(row, wf_map) else CAN_REVIEW, task.company, me)
 	if boss and is_involved(task, boss):
 		frappe.throw(
-			_("You are acting for {0}, who is or was one of this task's users, so you cannot act on it.").format(full_name(boss)),
+			_("You are the delegate for {0}, who is or was assigned to this task. You cannot act on it.").format(full_name(boss)),
 			frappe.PermissionError,
 		)
 	frappe.flags.anant_acting_for = boss
@@ -585,8 +585,8 @@ def act(round_name: str, action: str, notes: str | None = None):
 	if not step:
 		frappe.flags.anant_acting_for = None
 		if roles and action in {t.action for t in frappe.get_cached_doc("Workflow", wf_map.workflow).transitions if t.state == row.workflow_state}:
-			frappe.throw(_("Only {0} can take this step on this task.").format(", ".join(roles)), frappe.PermissionError)
-		frappe.throw(_("'{0}' is not a step you can take on this task now.").format(_(action)))
+			frappe.throw(_("Only {0} can perform this action on this task.").format(", ".join(roles)), frappe.PermissionError)
+		frappe.throw(_("The action '{0}' is not currently available to you on this task.").format(_(action)))
 	notes = (notes or "").strip()
 	if step.get("needs_reason") and not notes:
 		frappe.throw(workflows.reason_needed_message(action))
@@ -608,7 +608,7 @@ def act(round_name: str, action: str, notes: str | None = None):
 			if not is_final(row, wf_map) and step.get("next_state") not in {
 				t.next_state for t in frappe.get_cached_doc("Workflow", wf_map.workflow).transitions if t.state == row.workflow_state
 			}:
-				frappe.throw(_("The workflow does not allow this step from {0}.").format(label_of(row)), frappe.PermissionError)
+				frappe.throw(_("The workflow does not permit this action from {0}.").format(label_of(row)), frappe.PermissionError)
 			reviews._set_decision(rnd, "Approved", notes)
 			frappe.flags.anant_decision_in_progress = True
 		reviews._apply(task, action)

@@ -166,19 +166,19 @@ def check_move(doc, before, old_stage: str | None, new_stage: str):
 	if not member and new_stage != STAGE_CANCELLED and rules.decides_for(doc.get("company")):
 		frappe.throw(
 			_(
-				"Only the task's own users start, submit and complete its work. Add yourself to the task users, or ask the Task Owner."
+				"Only assigned users can start, submit and complete this task. Assign yourself to the task or contact the Task Owner."
 			),
 			frappe.PermissionError,
-			title=_("Not allowed"),
+			title=_("Not Permitted"),
 		)
 	if new_stage == STAGE_CANCELLED:
 		frappe.throw(
-			_("Only a project manager or the task's Task Owner can cancel this task."),
+			_("Only a project manager or the Task Owner can cancel this task."),
 			frappe.PermissionError,
-			title=_("Not allowed"),
+			title=_("Not Permitted"),
 		)
 	frappe.throw(
-		_("This step is not yours to take on this task. Ask the Task Owner or a project manager."),
+		_("You are not authorised to perform this action on this task. Contact the Task Owner or a project manager."),
 		frappe.PermissionError,
-		title=_("Not allowed"),
+		title=_("Not Permitted"),
 	)

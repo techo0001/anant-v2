@@ -1,5 +1,5 @@
 // Help: a guide for people new to Anant. The parts for the person's own permissions come first and open;
-// the rest stay folded below, then the words Anant uses.
+// the rest stay folded below, then a glossary of the terms Anant uses.
 anant.ui.register("anant-help", __("Help"), (page) => {
 	const link = (route, label) => `<a href="/desk/${route}">${anant.esc(label)}</a>`;
 	const steps = (items) => `<ol class="anant-help-steps">${items.map((s) => `<li>${s}</li>`).join("")}</ol>`;
@@ -9,96 +9,96 @@ anant.ui.register("anant-help", __("Help"), (page) => {
 	const GUIDES = [
 		{
 			key: "work",
-			title: __("Doing the work"),
+			title: __("Task Execution"),
 			access: ["WORK"],
-			lead: __("You are a task user: the Task Owner, or a Contributor with a share of the work."),
+			lead: __("For Task Owners and Contributors assigned to tasks."),
 			steps: () => [
-				__("Open {0}. It lists the tasks you are on, what is waiting for you, and your requests.", [link("anant-my-work", __("My Work"))]),
-				__("Click a task to open it on the side. The buttons there are the steps your workflow lets you take now, for example Start, then Submit for Review when the work is ready."),
-				__("If the work comes back, the task shows the reason as Amendment Remarks. Make the changes, then Resubmit."),
-				__("Need help? Use Request collaboration and pick a person. You can give them part of your share of the work; Anant asks you to confirm first."),
-				__("Running late? Use Deadline Extension with the new date and a reason. Your manager approves it."),
-				__("Leaving the task? Use Leave this task and tick the exit checklist. A manager approves it, and any share someone gave you goes back to them."),
-				__("When your task is approved into a state such as Approved, complete it with the last step."),
+				__("Open {0}. It lists your assigned tasks, items requiring your action, and your open requests.", [link("anant-my-work", __("My Work"))]),
+				__("Select a task to open its details. The buttons show the workflow steps available to you, for example Start, and Submit for Review once the work is complete."),
+				__("If the task is returned, the reason is shown as Amendment Remarks. Complete the amendments and resubmit the task."),
+				__("Use Request Collaboration to involve another user. You may offer part of your work share; Anant asks for confirmation before it is transferred."),
+				__("Use Deadline Extension to propose a revised due date with a justification. Your project manager approves the request."),
+				__("Use Exit Task to be released from a task. Complete the exit checklist; a project manager approves the request, and any work share you received reverts to its original holder."),
+				__("After final approval, close the task with the last workflow step."),
 			],
 		},
 		{
 			key: "review",
-			title: __("Reviewing work"),
+			title: __("Review and Approval"),
 			access: ["REVIEW"],
-			lead: __("You check work that others submit, at one review level of the workflow."),
+			lead: __("For reviewers who evaluate submitted work at a review level of the workflow."),
 			steps: () => [
-				__("Open {0}. It lists tasks waiting at the levels where your role acts.", [link("anant-review-queue", __("Review Queue"))]),
-				__("Read the task, its files and the submission notes, then take a step: pass it on, approve it, or send it back with a reason the team can act on."),
-				__("You never review a task you are on, and you act at only one level of the same review round."),
-				__("Going away? Use Out of office to name someone who reviews in your place while you are gone."),
+				__("Open {0}. It lists the tasks pending at the review levels assigned to your role.", [link("anant-review-queue", __("Review Queue"))]),
+				__("Examine the task, its attachments and the submission remarks, then recommend, approve or return it for amendment with specific remarks."),
+				__("Separation of duties applies: you cannot review a task you are assigned to, and you can act at only one level of a review round."),
+				__("Before an absence, use Out of Office to nominate a delegate for your reviews and approvals."),
 			],
 		},
 		{
 			key: "decide",
-			title: __("Running projects"),
+			title: __("Project Management"),
 			access: ["DECIDE"],
-			lead: __("You assign work, give final decisions and approve requests."),
+			lead: __("For project managers who assign work, take final decisions and approve requests."),
 			steps: () => [
-				__("Make a task with the Task Owner filled in (the new task pop-up asks for it). The owner is told."),
-				__("Watch progress on {0}: tasks by state, workload by person, and bulk actions for many tasks at once.", [link("anant-team-board", __("Team Board"))]),
-				__("Decide requests on {0}: more time, hand overs, people leaving a task and collaboration with people outside the project.", [link("anant-approvals", __("Approvals"))]),
-				__("Move a task to someone else with Hand over task. The new owner accepts it."),
-				__("You do not start or submit work on tasks you are not on; that is for the task users."),
-				__("See the numbers in the reports: {0}, {1}, {2} and {3}. Each one can be downloaded, printed or emailed on a schedule.", [link("query-report/Anant Task Delivery", __("Task Delivery")), link("query-report/Anant Project Summary", __("Project Summary")), link("query-report/Anant Inspection Results", __("Inspection Results")), link("query-report/Anant Time in State", __("Time in State"))]),
+				__("Create a task and assign a Task Owner. The Task Owner is notified automatically."),
+				__("Monitor progress on the {0}: tasks by status, workload by user, and bulk actions.", [link("anant-team-board", __("Team Board"))]),
+				__("Decide requests in {0}: deadline extensions, task handovers, task exits and collaboration with users outside the project.", [link("anant-approvals", __("Approvals"))]),
+				__("Use Task Handover to transfer a task to a new Task Owner. The transfer takes effect when the new owner accepts."),
+				__("Only assigned users can start or submit a task. Project managers who are not assigned to it cannot do so on their behalf."),
+				__("Analyse performance in the reports: {0}, {1}, {2} and {3}. Reports can be exported, printed or scheduled by email.", [link("query-report/Anant Task Delivery", __("Task Delivery")), link("query-report/Anant Project Summary", __("Project Summary")), link("query-report/Anant Inspection Results", __("Inspection Results")), link("query-report/Anant Time in State", __("Time in State"))]),
 			],
 		},
 		{
 			key: "inspect",
-			title: __("Carrying out inspections"),
+			title: __("Quality and Safety Inspections"),
 			access: ["QUALITY", "SAFETY", "MANAGE_QUALITY", "MANAGE_SAFETY"],
-			lead: __("You inspect tasks against a template's inspection points, with readings and photos."),
+			lead: __("For inspectors who assess tasks against the inspection points of a template."),
 			steps: () => [
-				__("Open {0} or {1}. Inspections assigned to you, and those due today, come first.", [link("anant-quality-inspections", __("Quality inspections")), link("anant-safety-inspections", __("Safety inspections"))]),
-				__("Record each inspection point, add photos where they help, then finish the inspection. A certificate is made once it is finished."),
-				__("If it fails, a re-inspection is opened once the fault is fixed, and a corrective action can be raised for the fixes."),
-				__("A safety inspector can Stop work. Only a passing safety re-inspection lifts it."),
-				__("Managers can reassign, postpone or waive an inspection, always with a reason."),
-				__("Your company may hide who inspects from the task's users (blind audit)."),
+				__("Open {0} or {1}. Inspections that are due or overdue are listed first.", [link("anant-quality-inspections", __("Quality Inspections")), link("anant-safety-inspections", __("Safety Inspections"))]),
+				__("Record the result of each inspection point, attach photographs where required, and complete the inspection. A certificate is then available to print."),
+				__("If an inspection fails, raise a corrective action and re-inspect once the corrective measures are closed."),
+				__("A safety inspector can issue a Stop Work Order. It is lifted only when a safety re-inspection is passed."),
+				__("Managers can reassign, postpone or waive an inspection. A reason is mandatory for postponement and waiver."),
+				__("Your company may withhold the inspector's identity from assigned users (blind audit)."),
 			],
 		},
 		{
 			key: "setup",
-			title: __("Setting Anant up"),
+			title: __("Configuration"),
 			access: ["SETUP"],
-			lead: __("You decide how Anant works for your company."),
+			lead: __("For administrators who configure Anant for the company."),
 			steps: () => [
-				__("Build your Task workflow in the Workflow builder, and give each state its Meaning in Anant (To do, Working, Review, Final decision, Inspections, Changes needed, Done or Cancelled)."),
-				__("Switch it on in {0} under Workflows. It lists states with no meaning and steps that cannot run on this site.", [link("anant-settings", __("Anant Settings"))]),
-				__("Give your roles their Anant permissions in Role Permission Manager (for example Decide on Anant Review Round). Anant checks permissions, not role names, so your own roles work too."),
-				__("Inspection templates are Quality Inspection Templates marked Quality or Safety for Anant; how long things may wait is set in Service Level Agreement."),
-				__("Anant Settings also holds the features, the leave checklist, each company's own settings (Companies tab) and links to the standard screens (Connections tab)."),
+				__("Design the Task workflow in Workflow Builder and assign a Status Category to each state (To Do, Working, Review, Final Decision, Inspections, Amendment Required, Done or Cancelled)."),
+				__("Activate the workflow in {0} under Workflows. The page lists states without a category and transitions that cannot run on this site.", [link("anant-settings", __("Anant Settings"))]),
+				__("Assign Anant permissions to your roles in Role Permission Manager, for example Decide on Anant Review Round. Anant checks permissions rather than role names, so custom roles are supported."),
+				__("Inspection templates are Quality Inspection Templates classified as Quality or Safety for Anant. Service levels are defined in Service Level Agreement."),
+				__("Anant Settings also contains the feature switches, the exit checklist, company-specific settings (Companies tab) and links to the standard screens (Connections tab)."),
 			],
 		},
 	];
 	const WORDS = [
-		[__("Task Owner"), __("The one person responsible for a task. Every task has exactly one.")],
-		[__("Contributor"), __("Someone else on the task, with a share of the work. Shares add up to 100%.")],
-		[__("Task users"), __("The Task Owner and the Contributors.")],
-		[__("Meaning"), __("What a workflow state means to Anant, set on each state in the Workflow builder.")],
-		[__("Review round"), __("One pass of the work through review. Sent back and resubmitted, it starts round 2.")],
-		[__("Amendment Remarks"), __("The reason written when work is sent back, shown to the task users.")],
-		[__("Inspection"), __("A quality or safety inspection from a template, which must pass before the task is done.")],
-		[__("Stop work"), __("A safety stop on a task. Nothing moves until a safety re-inspection passes.")],
-		[__("Permission"), __("What someone may do in Anant, given to roles in Role Permission Manager.")],
-		[__("Out of office"), __("Naming someone to act for you while you are away.")],
+		[__("Task Owner"), __("The user accountable for a task. Every task has exactly one.")],
+		[__("Contributor"), __("An additional user assigned to a task with a share of the work.")],
+		[__("Work Share"), __("The percentage of a task's work allocated to each assigned user. The shares of a task total 100%.")],
+		[__("Assigned Users"), __("The Task Owner and the Contributors of a task.")],
+		[__("Status Category"), __("How Anant interprets a workflow state. It is set on each state in Workflow Builder.")],
+		[__("Review Round"), __("One complete review cycle. A task that is returned and resubmitted starts a new round.")],
+		[__("Amendment Remarks"), __("The reason recorded when work is returned, visible to the assigned users.")],
+		[__("SLA"), __("Service Level Agreement: the time within which a review or request must be completed.")],
+		[__("Task Handover"), __("The transfer of a task to a new Task Owner, initiated by a project manager.")],
+		[__("Task Exit"), __("The release of an assigned user from a task, approved by a project manager.")],
+		[__("Stop Work Order"), __("A safety instruction that suspends a task until a safety re-inspection is passed.")],
+		[__("Out of Office"), __("The nomination of a delegate who acts on your reviews and approvals during an absence.")],
 	];
 
 	return () => {
 		const mine = (g) => g.access.some((d) => anant.can(d));
 		const ordered = [...GUIDES.filter(mine), ...GUIDES.filter((g) => !mine(g))];
 		const guide = (g) => `<details class="anant-help-guide" ${mine(g) ? "open" : ""}>
-			<summary><strong>${anant.esc(g.title)}</strong>${mine(g) ? ` <span class="indicator-pill blue anant-pill">${__("For you")}</span>` : ""}</summary>
+			<summary><strong>${anant.esc(g.title)}</strong>${mine(g) ? ` <span class="indicator-pill blue anant-pill">${__("Your Role")}</span>` : ""}</summary>
 			<p class="text-muted">${anant.esc(g.lead)}</p>${steps(g.steps())}</details>`;
 		page.$body.html(`
-			<div><h2 class="anant-greeting">${__("Getting started with Anant")}</h2>
-			<p class="anant-sub">${__("Every task has an owner, moves through your company's workflow, is reviewed by someone who did not do it, and passes its inspections before it counts as done.")}</p></div>
 			${anant.ui.section(__("Guides"), ordered.map(guide).join(""))}
-			${anant.ui.section(__("Words you will see"), `<dl class="anant-summary">${WORDS.map(([k, v]) => `<dt>${anant.esc(k)}</dt><dd>${anant.esc(v)}</dd>`).join("")}</dl>`)}`);
+			${anant.ui.section(__("Glossary"), `<dl class="anant-summary">${WORDS.map(([k, v]) => `<dt>${anant.esc(k)}</dt><dd>${anant.esc(v)}</dd>`).join("")}</dl>`)}`);
 	};
 });

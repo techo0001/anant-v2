@@ -117,7 +117,7 @@ def service_level_doc(doctype: str, hours: float, company: str | None = None):
 			"doctype": "Service Level Agreement",
 			"service_level": sla_name(doctype, company),
 			"document_type": doctype,
-			"description": _("How long Anant's {0} may wait.").format(_(TITLES[doctype].replace("Anant ", ""))),
+			"description": _("Service level for Anant {0}.").format(_(TITLES[doctype].replace("Anant ", ""))),
 			"enabled": 1,
 			"default_service_level_agreement": 0 if company else 1,
 			"condition": f"doc.company == {company!r}" if company else None,
@@ -188,7 +188,7 @@ def setup_breach_notifications():
 		name = notification_name(doctype)
 		if frappe.db.exists("Notification", name):
 			continue
-		subject = _("{0} on {1} is over its service level").format(
+		subject = _("{0} on {1} has breached its service level").format(
 			"{{ doc.doctype.replace('Anant ', '') }}", "{{ doc.task_subject or doc.task }}"
 		)
 		frappe.get_doc(
@@ -214,7 +214,7 @@ def setup_breach_notifications():
 
 REMINDERS = {
 	"Anant task due today": ("Days Before", 0, _("{0} is due today")),
-	"Anant task late": ("Days After", 1, _("{0} is past its end date")),
+	"Anant task late": ("Days After", 1, _("{0} is overdue")),
 }
 
 

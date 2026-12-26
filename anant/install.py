@@ -43,7 +43,7 @@ TASK_FIELDS = [
 		"in_standard_filter": 1,
 		"no_copy": 1,
 		"search_index": 1,
-		"description": "Set by Anant from the workflow state.",
+		"description": "Derived by Anant from the workflow state.",
 	},
 	{
 		# only while a task is being made: it lets the quick-entry pop-up name the owner, and on save
@@ -58,7 +58,7 @@ TASK_FIELDS = [
 		"depends_on": f"eval:doc.__islocal && !doc.is_template && {_CAN_ASSIGN}",
 		"mandatory_depends_on": f"eval:doc.__islocal && !doc.is_template && !(doc.anant_team || []).length && {_CAN_ASSIGN}",
 		"no_copy": 1,
-		"description": "Who owns this task. After saving, the Users tab shows the owner and contributors.",
+		"description": "User responsible for this task. After saving, the Users tab lists the Task Owner and contributors.",
 	},
 	{
 		"fieldname": "anant_team_tab",
@@ -73,7 +73,7 @@ TASK_FIELDS = [
 		"options": "Anant Task Member",
 		"insert_after": "anant_team_tab",
 		"no_copy": 1,
-		"description": "One owner, any number of contributors. Shares of work add up to 100%.",
+		"description": "One Task Owner and any number of contributors. Work shares must total 100%.",
 	},
 	{
 		"fieldname": "anant_team_cb",
@@ -82,20 +82,20 @@ TASK_FIELDS = [
 	},
 	{
 		"fieldname": "anant_checks_required",
-		"label": "Inspections must pass before this task is done",
+		"label": "Inspections Mandatory Before Completion",
 		"fieldtype": "Check",
 		"insert_after": "anant_team_cb",
 		"no_copy": 1,
 	},
 	{
 		"fieldname": "anant_reviews_tab",
-		"label": "Reviews and inspections",
+		"label": "Reviews and Inspections",
 		"fieldtype": "Tab Break",
 		"insert_after": "anant_checks_required",
 	},
 	{
 		"fieldname": "anant_review_round",
-		"label": "Review round",
+		"label": "Review Round",
 		"fieldtype": "Int",
 		"insert_after": "anant_reviews_tab",
 		"read_only": 1,
@@ -103,7 +103,7 @@ TASK_FIELDS = [
 	},
 	{
 		"fieldname": "anant_review_via",
-		"label": "Review levels passed",
+		"label": "Review Levels Completed",
 		"fieldtype": "Data",
 		"insert_after": "anant_review_round",
 		"read_only": 1,
@@ -113,115 +113,115 @@ TASK_FIELDS = [
 	},
 	{
 		"fieldname": "anant_rework_count",
-		"label": "Rework count",
+		"label": "Rework Count",
 		"fieldtype": "Int",
 		"default": "0",
 		"insert_after": "anant_review_round",
 		"read_only": 1,
 		"no_copy": 1,
-		"description": "How many times the work was sent back for amendment.",
+		"description": "Number of times the task was returned for amendment.",
 	},
 	{
 		"fieldname": "anant_first_pass",
-		"label": "Approved first time",
+		"label": "First-Pass Approved",
 		"fieldtype": "Check",
 		"default": "0",
 		"insert_after": "anant_rework_count",
 		"read_only": 1,
 		"no_copy": 1,
-		"description": "Set when the task is done: approved on a review without ever being sent back. EPS rules can read it.",
+		"description": "Set on completion: approved in review without being returned for amendment. Available to EPS rules.",
 	},
 	{
 		"fieldname": "anant_days_late",
-		"label": "Days late when done",
+		"label": "Days Overdue at Completion",
 		"fieldtype": "Int",
 		"default": "0",
 		"insert_after": "anant_first_pass",
 		"read_only": 1,
 		"no_copy": 1,
-		"description": "Set when the task is done: days past the due date. EPS rules can read it.",
+		"description": "Set on completion: days past the due date. Available to EPS rules.",
 	},
 	{
 		"fieldname": "anant_inspections_first_pass",
-		"label": "Inspections passed first time",
+		"label": "First-Pass Inspections",
 		"fieldtype": "Check",
 		"default": "0",
 		"insert_after": "anant_days_late",
 		"read_only": 1,
 		"no_copy": 1,
-		"description": "Set when the task is done: every first inspection passed (re-inspections not counted). EPS rules can read it.",
+		"description": "Set on completion: every first inspection passed (re-inspections excluded). Available to EPS rules.",
 	},
 	{
 		"fieldname": "anant_original_end_date",
-		"label": "Original due date",
+		"label": "Original Due Date",
 		"fieldtype": "Date",
 		"insert_after": "anant_inspections_first_pass",
 		"read_only": 1,
 		"no_copy": 1,
-		"description": "Baseline due date frozen the first time Expected End Date is set. Never overwritten by deadline extensions.",
+		"description": "Baseline due date recorded when Expected End Date is first set. Not affected by deadline extensions.",
 	},
 	{
 		"fieldname": "anant_days_early",
-		"label": "Days early when done",
+		"label": "Days Early at Completion",
 		"fieldtype": "Int",
 		"default": "0",
 		"insert_after": "anant_original_end_date",
 		"read_only": 1,
 		"no_copy": 1,
-		"description": "Set when the task is done: days ahead of the due date. EPS rules can read it.",
+		"description": "Set on completion: days ahead of the due date. Available to EPS rules.",
 	},
 	{
 		"fieldname": "anant_extension_days_total",
-		"label": "Total extension days",
+		"label": "Total Extension Days",
 		"fieldtype": "Int",
 		"default": "0",
 		"insert_after": "anant_days_early",
 		"read_only": 1,
 		"no_copy": 1,
-		"description": "Set when the task is done: sum of approved deadline extension days. EPS rules can read it.",
+		"description": "Set on completion: total approved deadline extension days. Available to EPS rules.",
 	},
 	{
 		"fieldname": "anant_owner_hours",
-		"label": "Owner active hours",
+		"label": "Owner Active Hours",
 		"fieldtype": "Float",
 		"precision": "2",
 		"default": "0",
 		"insert_after": "anant_extension_days_total",
 		"read_only": 1,
 		"no_copy": 1,
-		"description": "Set when the task is done: working hours in In progress and Changes needed stages. Working days and hours come from the Anant reviews Service Level Agreement (09:00 to 18:00 when it runs all day).",
+		"description": "Set on completion: working hours in the In Progress and Amendment Required stages. Working days and hours follow the Anant reviews Service Level Agreement (09:00 to 18:00 when it covers the full day).",
 	},
 	{
 		"fieldname": "anant_wait_hours",
-		"label": "Review wait hours",
+		"label": "Review Wait Hours",
 		"fieldtype": "Float",
 		"precision": "2",
 		"default": "0",
 		"insert_after": "anant_owner_hours",
 		"read_only": 1,
 		"no_copy": 1,
-		"description": "Set when the task is done: working hours waiting in review (excluded from owner execution time).",
+		"description": "Set on completion: working hours spent pending review (excluded from owner active hours).",
 	},
 	{
 		"fieldname": "anant_effort_ratio",
-		"label": "Effort ratio",
+		"label": "Effort Ratio",
 		"fieldtype": "Float",
 		"precision": "2",
 		"default": "0",
 		"insert_after": "anant_wait_hours",
 		"read_only": 1,
 		"no_copy": 1,
-		"description": "Set when the task is done: Actual Time divided by Expected Time when both are positive.",
+		"description": "Set on completion: Actual Time divided by Expected Time, when both are positive.",
 	},
 	{
 		"fieldname": "anant_downstream_unblocked",
-		"label": "Downstream tasks unblocked",
+		"label": "Downstream Tasks Unblocked",
 		"fieldtype": "Int",
 		"default": "0",
 		"insert_after": "anant_effort_ratio",
 		"read_only": 1,
 		"no_copy": 1,
-		"description": "Set when the task is done: open dependent tasks that became fully unblocked.",
+		"description": "Set on completion: number of open dependent tasks fully unblocked.",
 	},
 	{
 		"fieldname": "anant_panel",
@@ -230,13 +230,13 @@ TASK_FIELDS = [
 	},
 	{
 		"fieldname": "anant_former_members",
-		"label": "Former task users",
+		"label": "Former Assigned Users",
 		"fieldtype": "Small Text",
 		"insert_after": "anant_team_cb",
 		"read_only": 1,
 		"hidden": 1,
 		"no_copy": 1,
-		"description": "People who were task users and left. They cannot review, inspect or approve this task either.",
+		"description": "Users previously assigned to this task. They cannot review, inspect or approve it.",
 	},
 ]
 
@@ -247,7 +247,7 @@ AMENDMENT_REMARKS_FIELD = {
 	"fieldtype": "Small Text",
 	"insert_after": "anant_rework_count",
 	"no_copy": 1,
-	"description": "Why the work was sent back. Filled in when someone sends the task back.",
+	"description": "Reason for the amendment. Recorded when the task is returned.",
 }
 AMENDMENT_LABEL = "Amendment Remarks"
 
@@ -263,7 +263,7 @@ CONNECTIONS_TAB_FIELD = {
 QUALITY_ACTION_FIELDS = [
 	{
 		"fieldname": "anant_section",
-		"label": "Raised from",
+		"label": "Source",
 		"fieldtype": "Section Break",
 		"insert_after": "feedback",
 		"collapsible": 0,
@@ -280,7 +280,7 @@ QUALITY_ACTION_FIELDS = [
 	},
 	{
 		"fieldname": "anant_check_doctype",
-		"label": "Inspection type",
+		"label": "Inspection Type",
 		"fieldtype": "Link",
 		"options": "DocType",
 		"insert_after": "anant_task",
@@ -300,10 +300,10 @@ QUALITY_ACTION_FIELDS = [
 PROJECT_FIELDS = [
 	{
 		"fieldname": "anant_skip_early_review",
-		"label": "Final approver only (skip earlier review levels)",
+		"label": "Final Approval Only (Skip Earlier Review Levels)",
 		"fieldtype": "Check",
 		"insert_after": "is_active",
-		"description": "Anant: tasks of this project go straight to the final review level of the task workflow.",
+		"description": "Tasks of this project are routed directly to the final review level of the task workflow.",
 	},
 ]
 
@@ -312,23 +312,23 @@ PROJECT_FIELDS = [
 WORKFLOW_STATE_FIELDS = [
 	{
 		"fieldname": "anant_meaning",
-		"label": "Meaning in Anant",
+		"label": "Status Category (Anant)",
 		"fieldtype": "Select",
 		"options": "\nTo do\nWorking\nReview\nFinal decision\nInspections\nChanges needed\nDone\nCancelled",
 		"insert_after": "allow_edit",
-		"description": "What this state means to Anant. Review opens a review round (Final decision ends it), "
-		"Inspections opens planned inspections that must pass, Done and Cancelled close the task.",
+		"description": "Defines how Anant treats this state. Review opens a review round, which Final Decision closes. "
+		"Inspections opens the planned inspections, which must be passed. Done and Cancelled close the task.",
 	},
 	{
 		"fieldname": "anant_level_label",
-		"label": "Review level name (Anant)",
+		"label": "Review Level Name (Anant)",
 		"fieldtype": "Data",
 		"insert_after": "anant_meaning",
 		"depends_on": "eval:in_list(['Review', 'Final decision'], doc.anant_meaning)",
 	},
 	{
 		"fieldname": "anant_notify_manager",
-		"label": "Tell managers when a task gets here (Anant)",
+		"label": "Notify Managers on Entry (Anant)",
 		"fieldtype": "Check",
 		"insert_after": "anant_level_label",
 	},
@@ -336,18 +336,18 @@ WORKFLOW_STATE_FIELDS = [
 WORKFLOW_TRANSITION_FIELDS = [
 	{
 		"fieldname": "anant_reason",
-		"label": "Reason needed (Anant)",
+		"label": "Reason Required (Anant)",
 		"fieldtype": "Select",
 		"options": "\nAsk for a reason\nNo reason",
 		"insert_after": "allow_self_approval",
-		"description": "Ask for a reason: the step needs Amendment Remarks and counts as asking for changes. "
-		"Blank: Anant decides from the step's name.",
+		"description": "Reason required: Amendment Remarks are mandatory and the action is treated as a return for amendment. "
+		"Leave blank to let Anant determine this from the action name.",
 	},
 ]
 WORKFLOW_FIELDS = [
 	{
 		"fieldname": "anant_template",
-		"label": "Anant ready-made template",
+		"label": "Anant Standard Template",
 		"fieldtype": "Check",
 		"read_only": 1,
 		"no_copy": 1,
@@ -371,16 +371,16 @@ TEMPLATE_FIELDS = [
 	},
 	{
 		"fieldname": "anant_inspection_type",
-		"label": "Anant inspection",
+		"label": "Anant Inspection",
 		"fieldtype": "Select",
 		"options": "\nQuality\nSafety",
 		"insert_after": "anant_section",
-		"description": "Use this template for Anant's quality or safety inspections on tasks.",
+		"description": "Makes this template available for Anant quality or safety inspections.",
 		"in_standard_filter": 1,
 	},
 	{
 		"fieldname": "anant_disabled",
-		"label": "Not used for new inspections",
+		"label": "Disabled for New Inspections",
 		"fieldtype": "Check",
 		"insert_after": "anant_inspection_type",
 		"depends_on": _ANANT_TEMPLATE,
@@ -394,18 +394,18 @@ TEMPLATE_FIELDS = [
 	},
 	{
 		"fieldname": "anant_rules",
-		"label": "Plan on tasks of",
+		"label": "Automatic Planning Rules",
 		"fieldtype": "Table",
 		"options": "Anant Inspection Template Rule",
 		"insert_after": "anant_description",
 		"depends_on": _ANANT_TEMPLATE,
-		"description": "Tasks of these task types, project types or projects get this inspection planned when they are made.",
+		"description": "This inspection is planned automatically on new tasks of the selected task types, project types or projects.",
 	},
 ]
 TEMPLATE_POINT_FIELDS = [
 	{
 		"fieldname": "anant_answer_type",
-		"label": "Answer (Anant)",
+		"label": "Response Type (Anant)",
 		"fieldtype": "Select",
 		"options": "Reading\nYes or no\nSafe or not safe",
 		"default": "Reading",
@@ -422,7 +422,7 @@ TEMPLATE_POINT_FIELDS = [
 	},
 	{
 		"fieldname": "anant_required",
-		"label": "Must pass (Anant)",
+		"label": "Mandatory (Anant)",
 		"fieldtype": "Check",
 		"default": "1",
 		"insert_after": "anant_unit",
@@ -432,7 +432,7 @@ TEMPLATE_POINT_FIELDS = [
 READING_FIELDS = [
 	{
 		"fieldname": "anant_answer_type",
-		"label": "Answer",
+		"label": "Response Type",
 		"fieldtype": "Select",
 		"options": "Reading\nYes or no\nSafe or not safe",
 		"insert_after": "specification",
@@ -449,7 +449,7 @@ READING_FIELDS = [
 	},
 	{
 		"fieldname": "anant_required",
-		"label": "Must pass",
+		"label": "Mandatory",
 		"fieldtype": "Check",
 		"insert_after": "anant_unit",
 		"read_only": 1,
@@ -457,21 +457,21 @@ READING_FIELDS = [
 	},
 	{
 		"fieldname": "anant_section",
-		"label": "Inspector's notes",
+		"label": "Inspector Remarks",
 		"fieldtype": "Section Break",
 		"insert_after": "reading_10",
 		"depends_on": _ANANT_READING,
 	},
 	{
 		"fieldname": "anant_not_applicable",
-		"label": "Not applicable",
+		"label": "Not Applicable",
 		"fieldtype": "Check",
 		"insert_after": "anant_section",
 		"depends_on": _ANANT_READING,
 	},
 	{
 		"fieldname": "anant_severity",
-		"label": "How serious",
+		"label": "Severity",
 		"fieldtype": "Select",
 		"options": "\nLow\nMedium\nHigh\nCritical",
 		"insert_after": "anant_not_applicable",
@@ -588,7 +588,7 @@ def check_versions():
 	major = int(frappe.__version__.split(".")[0])
 	if major != SUPPORTED_MAJOR:
 		frappe.throw(
-			_("Anant needs Frappe version {0}. This site has {1}.").format(
+			_("Anant requires Frappe version {0}. This site is running {1}.").format(
 				SUPPORTED_MAJOR, frappe.__version__
 			)
 		)

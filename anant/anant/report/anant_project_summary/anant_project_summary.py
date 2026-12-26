@@ -16,11 +16,11 @@ def columns():
 	return [
 		{"fieldname": "project", "label": _("Project"), "fieldtype": "Data", "width": 200},
 		{"fieldname": "open", "label": _("Open"), "fieldtype": "Int", "width": 90},
-		{"fieldname": "done", "label": _("Done"), "fieldtype": "Int", "width": 90},
-		{"fieldname": "overdue", "label": _("Late"), "fieldtype": "Int", "width": 90},
-		{"fieldname": "reworks", "label": _("Sent back"), "fieldtype": "Int", "width": 100},
-		{"fieldname": "reviewed", "label": _("Reviewed tasks"), "fieldtype": "Int", "width": 120},
-		{"fieldname": "avg_rounds", "label": _("Average review rounds"), "fieldtype": "Float", "precision": 2, "width": 160},
+		{"fieldname": "done", "label": _("Completed"), "fieldtype": "Int", "width": 90},
+		{"fieldname": "overdue", "label": _("Overdue"), "fieldtype": "Int", "width": 90},
+		{"fieldname": "reworks", "label": _("Returned for Amendment"), "fieldtype": "Int", "width": 100},
+		{"fieldname": "reviewed", "label": _("Reviewed Tasks"), "fieldtype": "Int", "width": 120},
+		{"fieldname": "avg_rounds", "label": _("Average Review Rounds"), "fieldtype": "Float", "precision": 2, "width": 160},
 	]
 
 
@@ -31,7 +31,7 @@ def chart(rows):
 	return {
 		"data": {
 			"labels": [r["project"] for r in top],
-			"datasets": [{"name": _("Sent back"), "values": [r["reworks"] for r in top]}],
+			"datasets": [{"name": _("Returned for Amendment"), "values": [r["reworks"] for r in top]}],
 		},
 		"type": "bar",
 	}
@@ -41,7 +41,7 @@ def summary(rows):
 	late = sum(r["overdue"] for r in rows)
 	return [
 		{"value": len(rows), "label": _("Projects"), "datatype": "Int", "indicator": "Blue"},
-		{"value": sum(r["open"] for r in rows), "label": _("Open tasks"), "datatype": "Int", "indicator": "Blue"},
-		{"value": late, "label": _("Late tasks"), "datatype": "Int", "indicator": "Red" if late else "Green"},
-		{"value": sum(r["reworks"] for r in rows), "label": _("Sent back"), "datatype": "Int", "indicator": "Orange"},
+		{"value": sum(r["open"] for r in rows), "label": _("Open Tasks"), "datatype": "Int", "indicator": "Blue"},
+		{"value": late, "label": _("Overdue Tasks"), "datatype": "Int", "indicator": "Red" if late else "Green"},
+		{"value": sum(r["reworks"] for r in rows), "label": _("Returned for Amendment"), "datatype": "Int", "indicator": "Orange"},
 	]

@@ -1,7 +1,7 @@
 # Anant
 
-Anant adds task teams, reviews, quality and safety inspections, deadline extensions, hand overs and help
-requests to Projects. Tasks stay ordinary tasks, so timesheets, Gantt charts, project
+Anant adds task teams, reviews, quality and safety inspections, deadline extensions, task handovers and
+collaboration requests to Projects. Tasks stay ordinary tasks, so timesheets, Gantt charts, project
 progress and reports keep working.
 
 This is Anant v2, a clean rebuild of v1. It installs everything it needs in one step and depends on
@@ -22,7 +22,7 @@ bench build --app anant
 
 There are no steps after install. Anant is set up in the standard screens: the Task workflow in the
 Workflow builder, permissions in Role Permission Manager, inspection templates in Quality Inspection
-Template, waiting times in Service Level Agreement. **Anant Settings** holds only what is Anant's own:
+Template, service levels in Service Level Agreement. **Anant Settings** holds only what is Anant's own:
 which workflow is live (Workflows tab), the features, each company's settings, and links to the
 standard screens (Connections tab).
 
@@ -39,11 +39,11 @@ standard screens (Connections tab).
 | 3 fields on Quality Action (`anant_task`, `anant_check_doctype`, `anant_check`) and `anant_skip_early_review` on Project | `anant/install.py` |
 | Fields on Quality Inspection Template (Anant inspection type, rules), its parameter rows (answer, unit, must pass) and Quality Inspection Reading (not applicable, how serious, photo, remarks) | `anant/install.py` (`create_custom_fields`) |
 | Create and write on Quality Action, Quality Inspection Template and Quality Inspection Parameter for the inspection roles; select and read on Project for every role that has an Anant permission | Custom DocPerm rows, visible in Role Permission Manager |
-| A Service Level Agreement for each kind of waiting record, a Notification for each that tells managers when one runs late, and two task reminder Notifications (switched off) | `anant/services/sla.py`, on a new site only |
+| A Service Level Agreement for each kind of pending record, a Notification for each that tells managers when its SLA is breached, and two task reminder Notifications (switched off) | `anant/services/sla.py`, on a new site only |
 | The "Anant Deadline Extension Approval" workflow (one step: the roles that decide) | `anant/services/extension_flow.py`, on a new site only |
 | Two indexes on the Anant Activity log | `anant/install.py` (`add_indexes`) |
-| 3 ready-made Task workflows (Simple, With Review, With Review and Inspections), all inactive, with a Meaning in Anant on each state | `anant/install.py`, created only if missing |
-| Every feature (reviews, inspections, extensions, hand over, collaboration) switched on in Anant Settings; switch them off there | `anant/install.py` (`setup_settings`) |
+| 3 standard Task workflow templates (Simple, With Review, With Review and Inspections), all inactive, with a Status Category on each state | `anant/install.py`, created only if missing |
+| Every feature (reviews, inspections, extensions, handover and exit, collaboration) switched on in Anant Settings; switch them off there | `anant/install.py` (`setup_settings`) |
 | "work" and "assign_users" on Task for the default roles (the other permissions come in the doctype files) | `anant/install.py` (`setup_default_access`), on a new site only |
 | "Anant Stages" Kanban board on Task (standard Kanban, one column per stage) | `anant/anant/doctype/task/kanban_board/` |
 | Workspace, sidebar and 9 desk pages | `anant/anant/workspace/`, `anant/anant/sidebar/`, `anant/anant/page/` |
@@ -67,9 +67,9 @@ what is missing, except the two marked *reverts*:
 | `ensure_notification_type` | Creates the "Anant" Notification Type if missing (Anant's notifications are emailed through it) |
 | `setup_quality_action_permissions`, `setup_template_permissions`, `setup_site_role_permissions`, `setup_project_access` | Adds Custom DocPerm rows that are missing; never for Guest, All, Desk User or roles without desk access |
 | `lock_service_doctypes` | *Reverts*: write, create and delete on Anant's service records (inspections, requests, review rounds) go back to administrators only. Each row it changes is listed in the Error Log |
-| `setup_workflow_templates`, `mark_workflow_templates`, `set_template_meanings` | Creates the ready-made workflows if missing, inactive; gives inactive ones without meanings their suggested meanings |
+| `setup_workflow_templates`, `mark_workflow_templates`, `set_template_meanings` | Creates the standard workflow templates if missing, inactive; gives inactive ones without status categories their suggested ones |
 | `add_indexes` | Adds missing indexes |
-| `adopt_workflow` | Never switches or copies the live workflow. Gives it suggested meanings only when none of its states has one; the Workflows tab of Anant Settings lists it as needing review when a state has no meaning or a step cannot run on the site |
+| `adopt_workflow` | Never switches or copies the live workflow. Gives it suggested status categories only when none of its states has one; the Workflows tab of Anant Settings lists it as needing review when a state has no category or a step cannot run on the site |
 | Bringing in existing tasks | A background job, queued only when tasks lack a stage, a team or their shares |
 
 Migrate never gives Anant permissions, and neither does anything else in Anant: they are given in
@@ -123,7 +123,7 @@ in any order:
 - when a task is done Anant stamps *Approved first time*, *Days late when done* and *Inspections
   passed first time* on it (`services/quality_marks.py`), so EPS rules can give bonuses or
   deductions for them. They are worked out by Anant and cannot be set by hand;
-- the Task form shows the task's EPS points, and My Work shows *Points this month*.
+- the Task form shows the task's EPS points, and My Work shows *Points This Month*.
 
 ## How it fits the standard Projects app
 
@@ -134,13 +134,13 @@ in any order:
   (`services/access.py`, `acting_roles`); and the Task form narrows the workflow buttons it shows
   to the steps Anant allows (`public/js/task.js`).
 - **Workflows are workflows.** Build a Task workflow in the Workflow builder and give each state
-  its **Meaning in Anant** there (To do, Working, Review, Final decision, Inspections, Changes
-  needed, Done, Cancelled), with an optional review level name and "Tell managers"; on each step,
-  "Reason needed". Anant keeps no copy: it reads the workflow itself, so an edit in the builder
+  its **Status Category** there (To Do, Working, Review, Final Decision, Inspections, Amendment
+  Required, Done, Cancelled), with an optional Review Level Name and "Notify Managers"; on each step,
+  "Reason Required". Anant keeps no copy: it reads the workflow itself, so an edit in the builder
   counts at once. One workflow means the same for every company; use step conditions (for example
   `doc.company == "..."`) for company paths. Anant only switches a workflow on after you confirm;
   `bench migrate` never switches or copies one. **Anant Settings > Workflows** shows each state's
-  meaning and roles, states with no meaning and steps that cannot run on the site, and switches
+  category and roles, states with no category and steps that cannot run on the site, and switches
   the live workflow (asking where open tasks in states the new one lacks should go).
 - **Permissions are role permissions.** Role Permissions decide what each role may do, User
   Permissions on Company and Project decide which records people see. People who decide, set Anant
@@ -151,7 +151,7 @@ in any order:
   they need it: it is taken back when the review ends, the inspection closes or the invitation is
   declined (recorded in **Anant Task Share**). A share given by hand is never taken back.
 - **Separation of duties.** Nobody reviews, inspects or approves a task, or a request on it, while
-  they are on it or after they leave it, and nobody acts at two review levels of one round, whether
+  they are on it or after they exit it, and nobody acts at two review levels of one round, whether
   from Anant's screens or the standard workflow buttons.
 - **Deleting a task keeps its activity log**, with a last line saying who deleted it.
 - **Permissions, not role names.** What people may do in Anant is a permission on a doctype (for
@@ -167,16 +167,16 @@ in any order:
   are Quality Actions. Only the inspection record itself is Anant's, because the stock Quality
   Inspection needs an item and cannot point at a Task.
 - **Service levels are Service Level Agreements.** How long reviews, requests and inspections may
-  wait, on which days and hours, is set in each Service Level Agreement; the standard hourly job
-  marks late ones and a Notification tells the managers.
-- **Request approvals are a workflow.** Who approves a request for more time, in how many steps,
+  stay pending, on which days and hours, is set in each Service Level Agreement; the standard hourly
+  job marks breached ones and a Notification tells the managers.
+- **Request approvals are a workflow.** Who approves a deadline extension, in how many steps,
   is the "Anant Deadline Extension Approval" workflow; add steps or company conditions in the
   Workflow builder.
 - **No workflow needed to start.** With no active Task workflow, stages follow the Task status
   (Open, Working, Pending Review, Completed, Cancelled). Anant reads the state field each workflow
   names for itself, so it never assumes a `workflow_state` column exists.
 - **Existing tasks come in automatically.** After install, after `bench migrate`
-  and whenever a workflow with meanings goes live, a background job gives older tasks their stage and builds
+  and whenever a workflow with status categories goes live, a background job gives older tasks their stage and builds
   their task team from Assigned To (first person owns the task). If no background worker is
   running at the time, the next `bench migrate` queues it again.
 - **The stage board is the standard Kanban.** Dragging a card sets the Stage; Anant turns that into
@@ -197,7 +197,7 @@ what would come in, what is skipped and what needs a look.
 | Task review rounds | Review rounds |
 | Task quality and safety inspections (a current Safety Hold keeps work stopped) | Quality and safety inspections |
 | EPS timeline extensions (not drafts) | Deadline extensions |
-| Task exit requests | Leave this task requests |
+| Task exit requests | Task exit requests |
 | Task collaboration requests | Collaboration requests |
 | Task events and exit events | Activity log |
 
@@ -220,14 +220,26 @@ bench --site <site> execute anant.legacy.v1_import.lock_v1_records
 | Team Board, Approvals | Decide on reviews and approve requests |
 | Stage board (Kanban on Task) | Everyone who can see tasks |
 | Review Queue | Review submitted work, Decide |
-| Quality inspections | Carry out quality inspections, Manage quality inspections, Decide |
-| Safety inspections | Carry out safety inspections, Manage safety inspections, Decide |
+| Quality Inspections | Carry out quality inspections, Manage quality inspections, Decide |
+| Safety Inspections | Carry out safety inspections, Manage safety inspections, Decide |
 | Reports: Task Delivery, Project Summary, Inspection Results, Time in State (standard Script Reports) | View reports (report on Anant Activity) |
 | Anant Settings (Workflows, Features, Companies, Connections) | Set up Anant (write on Anant Settings) |
 
-The Task form gains a stage track, a **Task** menu (Request collaboration, Ask for more time, Hand
-over task, Leave this task), a primary button for the next workflow step, and **Users** and
-**Reviews and inspections** tabs. Every screen opens tasks in a side drawer.
+The Task form gains a stage track, a **Task** menu (Request Collaboration, Deadline Extension, Exit
+Task, Task Handover), a primary button for the next workflow step, and **Users** and
+**Reviews and Inspections** tabs. Every screen opens tasks in a side drawer.
+
+Every list screen is laid out the same way, from the shared parts in `public/js/anant/ui.js`: a strip of
+figures (click one to filter the list), the main card with tabs and a search (`anant.ui.panel`), one table
+(`anant.ui.table`) and, where there is one, a side column of short lists (`anant.ui.side`). A row shows one
+button, its next step; the other actions are in its "..." menu (`anant.ui.row_actions`). Build new
+screens from these parts.
+
+**Wording.** Labels and buttons are in Title Case, messages in sentences, with one term for each thing:
+Task Handover, Exit Task, Deadline Extension, Collaboration, Overdue, Pending, Returned for Amendment,
+Delegate, Stop Work Order, Corrective Measures. Statuses and options kept in records (for example
+"Leave this task" or "Sent back") keep their stored values, which other apps, workflows and old
+records rely on; `anant/translations/en.csv` gives the words people see for them.
 
 Also in this version:
 
@@ -244,9 +256,9 @@ Also in this version:
   person's workflow roles, and the log says so. Setting Anant up is never delegated.
 - **Blind audit.** With "hide inspector from team" on, the task's people cannot find the inspector
   through the inspection's Assigned To, its "last changed by", version history or the activity log.
-- **Service levels.** A Service Level Agreement per kind of waiting record (add one per company
-  with a condition for different hours); late items show red on every screen and a Notification
-  tells the managers once. Task reminders (due today, late) are Notifications too.
+- **Service levels.** A Service Level Agreement per kind of pending record (add one per company
+  with a condition for different hours); breached items show red on every screen and a Notification
+  tells the managers once. Task reminders (due today, overdue) are Notifications too.
 - **Inspections.** Postpone, waive (never an inspection that stopped work), certificates (PDF), photos,
   re-inspections and corrective actions (Quality Action).
 
@@ -282,7 +294,7 @@ bench --site <test-site> run-tests --app anant
 
 The tests cover install, permissions and custom roles, task teams and sharing, stage mapping, the review
 round flow, quality inspections with corrective actions and re-inspections, stop work, deadline extensions,
-hand overs, leaving a task and help requests.
+task handovers, task exits and collaboration requests.
 
 Run them on a throwaway site only: they switch the site's active Task workflow and some commit.
 GitHub Actions runs them on a fresh version-16 site, with the Projects app, for every pull request and push

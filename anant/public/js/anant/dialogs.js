@@ -42,10 +42,10 @@ anant.dialogs.ask_for_time = (task, current_end) =>
 		if (rule) {
 			if (rule.max_days) limits.push(__("maximum {0} days", [rule.max_days]));
 			if (rule.max_extensions) limits.push(__("{0} of {1} extensions used", [rule.extensions_used, rule.max_extensions]));
-			if (rule.min_days_before_due) limits.push(__("at least {0} days before the due date", [rule.min_days_before_due]));
-			if (rule.owner_only) limits.push(__("Task Owner only"));
+			if (rule.min_days_before_due) limits.push(__("minimum notice of {0} days before the due date", [rule.min_days_before_due]));
+			if (rule.owner_only) limits.push(__("restricted to the Task Owner"));
 		}
-		const after = rule && rule.refers ? __("Requests beyond a limit go to a higher approver.") : "";
+		const after = rule && rule.refers ? __("Requests exceeding a limit are referred to a higher approver.") : "";
 		const rule_note = rule && limits.length
 			? `<p class="text-muted small">${anant.esc(__("Limits: {0}.", [limits.join(" · ")]))} ${anant.esc(after)}</p>`
 			: "";
@@ -68,18 +68,18 @@ anant.dialogs.ask_for_time = (task, current_end) =>
 			__("Deadline Extension"),
 			[
 				...(rule_note ? [{ fieldtype: "HTML", fieldname: "rule_note", options: rule_note }] : []),
-				{ fieldtype: "Date", fieldname: "new_end_date", label: __("New due date"), reqd: 1,
-					description: current_end ? __("Now due {0}", [anant.ui.date(current_end)]) : "" },
+				{ fieldtype: "Date", fieldname: "new_end_date", label: __("Proposed Due Date"), reqd: 1,
+					description: current_end ? __("Current due date: {0}", [anant.ui.date(current_end)]) : "" },
 				{ fieldtype: "HTML", fieldname: "impact_note", options: "" },
-				{ fieldtype: "Small Text", fieldname: "reason", label: __("Why do you need more time?"), reqd: 1 },
-				{ fieldtype: "Attach", fieldname: "evidence", label: __("Evidence"), reqd: rule && rule.evidence_required ? 1 : 0,
-					description: __("Add evidence such as delivery notes or photos") },
+				{ fieldtype: "Small Text", fieldname: "reason", label: __("Justification"), reqd: 1 },
+				{ fieldtype: "Attach", fieldname: "evidence", label: __("Supporting Evidence"), reqd: rule && rule.evidence_required ? 1 : 0,
+					description: __("Attach supporting documents such as delivery notes or photographs.") },
 			],
-			__("Send request"),
+			__("Submit Request"),
 			"task.ask_for_time",
 			(v) => ({ task, new_end_date: v.new_end_date, reason: v.reason, evidence: v.evidence }),
-			{ done: __("Request sent"),
-				intro: __("Your project manager decides, and says how many days you get. Some companies add a second step."),
+			{ done: __("Request submitted"),
+				intro: __("The project manager reviews the request and confirms the number of days granted. Additional approval levels may apply."),
 				on_show(d) {
 					const f = d.get_field("new_end_date");
 					if (f && f.$input) f.$input.on("change", () => update_impact(d));
@@ -99,8 +99,8 @@ anant.dialogs.hand_over = (task, team = []) => {
 		$w.html(`<div class="anant-handover-files">${files.length
 			? `<ul class="list-unstyled">${files.map((f, i) => `<li>${anant.esc(f.file_name)}
 				<button class="btn btn-xs btn-link" data-remove="${i}" aria-label="${__("Remove {0}", [anant.esc(f.file_name)])}">${__("Remove")}</button></li>`).join("")}</ul>`
-			: `<p class="text-muted small">${__("No documents or images added.")}</p>`}
-			<button class="btn btn-xs btn-default" data-add-files>${__("Add documents or images")}</button></div>`);
+			: `<p class="text-muted small">${__("No documents attached.")}</p>`}
+			<button class="btn btn-xs btn-default" data-add-files>${__("Attach Documents")}</button></div>`);
 		$w.find("[data-remove]").on("click", function (e) {
 			e.preventDefault();
 			files.splice(Number($(this).data("remove")), 1);
@@ -119,24 +119,24 @@ anant.dialogs.hand_over = (task, team = []) => {
 		});
 	};
 	const p = anant.dialogs._run(
-		__("Hand over task"),
+		__("Task Handover"),
 		[
-			{ fieldtype: "Select", fieldname: "from_user", label: __("Hand over from"), reqd: 1,
+			{ fieldtype: "Select", fieldname: "from_user", label: __("Transfer From"), reqd: 1,
 				options: team.map((m) => ({ value: m.user, label: `${m.name || m.user} (${__(m.member_role)})` })),
 				default: owner },
-			{ fieldtype: "Link", fieldname: "to_user", label: __("New owner"), options: "User", reqd: 1,
+			{ fieldtype: "Link", fieldname: "to_user", label: __("New Task Owner"), options: "User", reqd: 1,
 				get_query: () => ({ filters: { enabled: 1, user_type: "System User" } }) },
-			{ fieldtype: "Small Text", fieldname: "reason", label: __("Why is it handed over?"), reqd: 1 },
-			{ fieldtype: "Text", fieldname: "instructions", label: __("Hand over instructions"),
-				description: __("Where things stand, what is left to do, who to talk to.") },
-			{ fieldtype: "HTML", fieldname: "files_html", label: __("Documents and images") },
+			{ fieldtype: "Small Text", fieldname: "reason", label: __("Reason for Handover"), reqd: 1 },
+			{ fieldtype: "Text", fieldname: "instructions", label: __("Handover Instructions"),
+				description: __("Current status, pending work and key contacts.") },
+			{ fieldtype: "HTML", fieldname: "files_html", label: __("Supporting Documents") },
 		],
-		__("Send to new owner"),
+		__("Submit Handover"),
 		"task.hand_over",
 		(v) => ({ task, handover_type: "Hand over", from_user: v.from_user, to_user: v.to_user, reason: v.reason,
 			instructions: v.instructions, files: files.map((f) => f.file_url) }),
-		{ done: __("Hand over sent"), size: "large",
-			intro: __("The new owner sees your instructions and files and accepts. When they do, the hand over is done; it needs no other approval."),
+		{ done: __("Handover submitted"), size: "large",
+			intro: __("The handover is completed once the new Task Owner reviews the instructions and accepts. No further approval is required."),
 			on_show: (dlg) => { d = dlg; draw_files(); } }
 	);
 	return p;
@@ -145,13 +145,13 @@ anant.dialogs.hand_over = (task, team = []) => {
 // Leave this task: the person leaving gives a reason and ticks the exit checklist. A project
 // manager approves, and picks the new owner when the person leaving owns the task.
 anant.dialogs.leave = (task, checklist) => {
-	const fields = [{ fieldtype: "Small Text", fieldname: "reason", label: __("Why are you leaving this task?"), reqd: 1 }];
-	if ((checklist || []).length) fields.push({ fieldtype: "Section Break", label: __("Before you leave") });
+	const fields = [{ fieldtype: "Small Text", fieldname: "reason", label: __("Reason for Exit"), reqd: 1 }];
+	if ((checklist || []).length) fields.push({ fieldtype: "Section Break", label: __("Exit Checklist") });
 	(checklist || []).forEach((item, i) => fields.push({ fieldtype: "Check", fieldname: "c" + i, label: item }));
 	return anant.dialogs._run(
-		__("Leave this task"),
+		__("Exit Task"),
 		fields,
-		__("Send request"),
+		__("Submit Request"),
 		"task.hand_over",
 		(v) => ({
 			task,
@@ -159,16 +159,16 @@ anant.dialogs.leave = (task, checklist) => {
 			reason: v.reason,
 			checklist: (checklist || []).map((item, i) => ({ item, done: v["c" + i] ? 1 : 0 })),
 		}),
-		{ done: __("Request sent"),
-			intro: __("A project manager approves your request. If you own the task, they also pick who owns it next.") }
+		{ done: __("Request submitted"),
+			intro: __("The request is submitted to a project manager for approval. If you are the Task Owner, the project manager also assigns a new owner.") }
 	);
 };
 
 // What the reason box is called for a step that sends work back: a rejection is not an amendment.
 anant.dialogs.reason_label = (action) => {
 	const a = String(action || "").toLowerCase();
-	if (/reject|declin|disapprov|not approv/.test(a)) return __("Reason for rejection");
-	if (!a || /amend|change|rework|revis|send back|sent back|return|redo|fix/.test(a)) return __("Reason for amendment");
+	if (/reject|declin|disapprov|not approv/.test(a)) return __("Reason for Rejection");
+	if (!a || /amend|change|rework|revis|send back|sent back|return|redo|fix/.test(a)) return __("Reason for Amendment");
 	return __("Reason for '{0}'", [__(action)]);
 };
 
@@ -177,11 +177,11 @@ anant.dialogs.request_amendment = (task, action) =>
 	anant.dialogs._run(
 		__(action || "Send back"),
 		[{ fieldtype: "Small Text", fieldname: "notes", label: anant.dialogs.reason_label(action), reqd: 1,
-			description: __("Saved on the task as Amendment Remarks, so the people doing the work see what to change.") }],
+			description: __("Recorded on the task as Amendment Remarks and visible to all assigned users.") }],
 		__(action || "Send back"),
 		"task.move",
 		(v) => ({ task, action, notes: v.notes }),
-		{ done: action ? __("{0}: done", [__(action)]) : __("Sent back") }
+		{ done: action ? __("{0}: completed", [__(action)]) : __("Returned for Amendment") }
 	);
 
 // Run one workflow step from any screen: the right dialog for steps that need words.
@@ -191,14 +191,14 @@ anant.dialogs.level_action = (round_name, step, roles = []) =>
 	anant.dialogs._run(
 		__(step.action),
 		[{ fieldtype: "Small Text", fieldname: "notes", reqd: step.needs_reason ? 1 : 0,
-			label: step.needs_reason ? anant.dialogs.reason_label(step.action) : step.next_state ? __("Notes for {0}", [step.next_state]) : __("Notes") }],
+			label: step.needs_reason ? anant.dialogs.reason_label(step.action) : step.next_state ? __("Remarks for {0}", [step.next_state]) : __("Remarks") }],
 		__(step.action),
 		"task.review_action",
 		(v) => ({ round_name, action: step.action, notes: v.notes }),
-		{ done: __("{0}: done", [__(step.action)]),
+		{ done: __("{0}: completed", [__(step.action)]),
 			intro: [
-				(roles || []).length ? __("You take this step as {0}.", [anant.esc(roles.join(", "))]) : "",
-				step.next_state ? __("The task moves to {0}.", [anant.esc(step.next_state)]) : "",
+				(roles || []).length ? __("Acting as {0}.", [anant.esc(roles.join(", "))]) : "",
+				step.next_state ? __("The task will move to {0}.", [anant.esc(step.next_state)]) : "",
 			].filter(Boolean).join(" ") }
 	);
 
@@ -206,51 +206,51 @@ anant.dialogs.run_step = (task, step) => {
 	if (step.needs_reason) return anant.dialogs.request_amendment(task, step.action);
 	if (step.open_review) return anant.dialogs.submit_for_review(task, step.action);
 	return anant.call("task.move", { task, action: step.action }).then((r) => {
-		frappe.show_alert({ message: __("{0}: done", [__(step.action)]), indicator: "green" });
+		frappe.show_alert({ message: __("{0}: completed", [__(step.action)]), indicator: "green" });
 		return r;
 	});
 };
 
 anant.dialogs.postpone_check = (doctype, name) =>
 	anant.dialogs._run(
-		__("Postpone inspection"),
+		__("Postpone Inspection"),
 		[
-			{ fieldtype: "Date", fieldname: "until", label: __("New date"), reqd: 1 },
-			{ fieldtype: "Small Text", fieldname: "reason", label: __("Why is it postponed?"), reqd: 1 },
+			{ fieldtype: "Date", fieldname: "until", label: __("Revised Date"), reqd: 1 },
+			{ fieldtype: "Small Text", fieldname: "reason", label: __("Reason for Postponement"), reqd: 1 },
 		],
 		__("Postpone"),
 		"task.postpone_check",
 		(v) => ({ doctype, name, ...v }),
-		{ done: __("Inspection postponed"), intro: __("The inspection still has to be done before the task is done.") }
+		{ done: __("Inspection postponed"), intro: __("The inspection must still be completed before the task can be closed.") }
 	);
 
 anant.dialogs.waive_check = (doctype, name) =>
 	anant.dialogs._run(
-		__("Waive inspection"),
-		[{ fieldtype: "Small Text", fieldname: "reason", label: __("Why is this inspection not needed?"), reqd: 1 }],
+		__("Waive Inspection"),
+		[{ fieldtype: "Small Text", fieldname: "reason", label: __("Reason for Waiver"), reqd: 1 }],
 		__("Waive"),
 		"task.waive_check",
 		(v) => ({ doctype, name, ...v }),
-		{ done: __("Inspection waived"), intro: __("A waived inspection no longer stops the task from being done. The reason is kept in the task's activity.") }
+		{ done: __("Inspection waived"), intro: __("A waived inspection no longer prevents task completion. The reason is recorded in the task activity log.") }
 	);
 
 // Out of office: name someone to review, approve and decide in your place.
 anant.dialogs.out_of_office = () =>
 	anant.dialogs._run(
-		__("Out of office"),
+		__("Out of Office"),
 		[
-			{ fieldtype: "Link", fieldname: "to_user", label: __("Who acts in your place?"), options: "User", reqd: 1,
+			{ fieldtype: "Link", fieldname: "to_user", label: __("Delegate To"), options: "User", reqd: 1,
 				get_query: () => ({ filters: { enabled: 1, user_type: "System User" } }) },
 			{ fieldtype: "Date", fieldname: "from_date", label: __("From"), reqd: 1, default: frappe.datetime.get_today() },
 			{ fieldtype: "Date", fieldname: "to_date", label: __("To"), reqd: 1 },
-			{ fieldtype: "Link", fieldname: "company", label: __("Only for company"), options: "Company",
-				description: __("Leave empty for every company.") },
+			{ fieldtype: "Link", fieldname: "company", label: __("Company"), options: "Company",
+				description: __("Leave blank to apply to all companies.") },
 			{ fieldtype: "Small Text", fieldname: "reason", label: __("Reason") },
 		],
 		__("Save"),
 		"task.set_delegation",
 		(v) => v,
-		{ done: __("Saved"), intro: __("They see your reviews and approvals and can act on them. Each action is logged under their name, acting for you. They still cannot act on tasks they or you are on.") }
+		{ done: __("Saved"), intro: __("The delegate can act on your reviews and approvals for this period. Each action is logged under the delegate's name on your behalf. Tasks assigned to you or the delegate are excluded.") }
 	);
 
 // Ask someone to join a task. Opened from a task, `task` is set; from a screen (My Work, Team
@@ -264,21 +264,21 @@ anant.dialogs.ask_for_help = (task, my_share, opts = {}) => {
 	fields.push(
 		{ fieldtype: "Link", fieldname: "ask_user", label: __("Collaborator"), options: "User", reqd: 1,
 			get_query: () => ({ filters: { enabled: 1, user_type: "System User" } }) },
-		{ fieldtype: "Link", fieldname: "department", label: __("Team"), options: "Department" },
-		{ fieldtype: "Small Text", fieldname: "reason", label: __("What collaboration is needed?"), reqd: 1 },
-		{ fieldtype: "Percent", fieldname: "share_offered", label: __("Share of work to offer"), default: 0,
+		{ fieldtype: "Link", fieldname: "department", label: __("Department"), options: "Department" },
+		{ fieldtype: "Small Text", fieldname: "reason", label: __("Scope of Collaboration"), reqd: 1 },
+		{ fieldtype: "Percent", fieldname: "share_offered", label: __("Work Share Offered (%)"), default: 0,
 			description: task
-				? __("Taken from your share ({0}%) if they accept.", [my_share || 0])
-				: __("Taken from your share on the task (or the owner's, if you are a manager who is not one of its users).") }
+				? __("Deducted from your work share ({0}%) on acceptance.", [my_share || 0])
+				: __("Deducted from your work share on acceptance, or from the Task Owner's share if you are not assigned to the task.") }
 	);
 	return anant.dialogs._run(
-		__("Request collaboration"),
+		__("Request Collaboration"),
 		fields,
-		__("Send request"),
+		__("Submit Request"),
 		"task.ask_for_help",
 		(v) => ({ ...v, task: task || v.task }),
-		{ done: __("Collaboration request sent"),
-			intro: __("If they accept, they join the task users and the shares are adjusted. Someone who cannot see the project yet needs a manager's approval first."),
+		{ done: __("Collaboration request submitted"),
+			intro: __("On acceptance, the collaborator is assigned to the task and work shares are adjusted. Collaborators without access to the project require manager approval."),
 			confirm: (v) => anant.dialogs.share_question(v, task ? my_share : null) }
 	);
 };
@@ -298,47 +298,47 @@ anant.dialogs.share_question = async (v, mine) => {
 	const who = anant.esc(name);
 	const have = mine === null || mine === undefined ? null : Number(mine) || 0;
 	if (have === null) {
-		return __("If {0} accepts, {1}% of the work on this task moves to them from your share (or the Task Owner's, if you are not one of the task users). Send the request?", [who, offered]);
+		return __("On acceptance, {1}% of the work share will be transferred to {0} from your share, or from the Task Owner's share if you are not assigned to the task. Submit the request?", [who, offered]);
 	}
 	const left = Math.round((have - offered) * 100) / 100;
 	if (left <= 0) {
-		return `<p><strong>${__("This gives away all of your share.")}</strong></p>`
-			+ `<p>${__("If {0} accepts, your {1}% moves to them and you stay on the task with 0%. Send the request?", [who, offered])}</p>`;
+		return `<p><strong>${__("This transfers your entire work share.")}</strong></p>`
+			+ `<p>${__("On acceptance, your {1}% share will be transferred to {0} and you will remain assigned with 0%. Submit the request?", [who, offered])}</p>`;
 	}
-	return __("If {0} accepts, {1}% of your share moves to them and you keep {2}%. Send the request?", [who, offered, left]);
+	return __("On acceptance, {1}% of your work share will be transferred to {0} and you will retain {2}%. Submit the request?", [who, offered, left]);
 };
 
 anant.dialogs.submit_for_review = (task, action) =>
 	anant.dialogs._run(
-		__("Submit for review"),
-		[{ fieldtype: "Small Text", fieldname: "notes", label: __("What did you change?"),
-			description: __("The reviewer sees this with your attachments.") }],
+		__("Submit for Review"),
+		[{ fieldtype: "Small Text", fieldname: "notes", label: __("Summary of Work Completed"),
+			description: __("Shared with the reviewer together with the task attachments.") }],
 		__(action),
 		"task.move",
 		(v) => ({ task, action, notes: v.notes }),
-		{ done: __("Submitted") }
+		{ done: __("Submitted for review") }
 	);
 
 anant.dialogs.recommend = (round_name) =>
 	new Promise((resolve) => {
 		const d = new frappe.ui.Dialog({
-			title: __("Your recommendation"),
-			fields: [{ fieldtype: "Small Text", fieldname: "notes", label: __("Notes for the approver") }],
+			title: __("Your Recommendation"),
+			fields: [{ fieldtype: "Small Text", fieldname: "notes", label: __("Remarks for Approver") }],
 		});
 		const send = (recommendation, $b) => {
 			const notes = d.get_value("notes");
 			if (recommendation === "Changes needed" && !notes) {
-				frappe.msgprint(__("Say what needs to change."));
+				frappe.msgprint(__("Specify the amendments required."));
 				return;
 			}
 			anant.call("task.recommend", { round_name, recommendation, notes }, $b).then((r) => {
 				d.hide();
-				frappe.show_alert({ message: __("Recommendation sent"), indicator: "green" });
+				frappe.show_alert({ message: __("Recommendation submitted"), indicator: "green" });
 				resolve(r);
 			});
 		};
-		d.set_primary_action(__("Recommend approve"), () => send("Approve", d.get_primary_btn()));
-		d.set_secondary_action_label(__("Recommend changes"));
+		d.set_primary_action(__("Recommend Approval"), () => send("Approve", d.get_primary_btn()));
+		d.set_secondary_action_label(__("Recommend Amendment"));
 		d.set_secondary_action(() => send("Changes needed", d.get_secondary_btn()));
 		d.show();
 	});
@@ -346,23 +346,23 @@ anant.dialogs.recommend = (round_name) =>
 anant.dialogs.decide = (round_name) =>
 	new Promise((resolve) => {
 		const d = new frappe.ui.Dialog({
-			title: __("Decision"),
-			fields: [{ fieldtype: "Small Text", fieldname: "notes", label: __("Notes for the task users") }],
+			title: __("Review Decision"),
+			fields: [{ fieldtype: "Small Text", fieldname: "notes", label: __("Remarks for Assigned Users") }],
 		});
 		const send = (decision, $b) => {
 			const notes = d.get_value("notes");
 			if (decision === "Sent back" && !notes) {
-				frappe.msgprint(__("Add notes so the team knows what to change."));
+				frappe.msgprint(__("Enter remarks describing the amendments required."));
 				return;
 			}
 			anant.call("task.decide", { round_name, decision, notes }, $b).then((r) => {
 				d.hide();
-				frappe.show_alert({ message: decision === "Approved" ? __("Approved") : __("Sent back"), indicator: "green" });
+				frappe.show_alert({ message: decision === "Approved" ? __("Approved") : __("Returned for Amendment"), indicator: "green" });
 				resolve(r);
 			});
 		};
 		d.set_primary_action(__("Approve"), () => send("Approved", d.get_primary_btn()));
-		d.set_secondary_action_label(__("Send back with notes"));
+		d.set_secondary_action_label(__("Return for Amendment"));
 		d.set_secondary_action(() => send("Sent back", d.get_secondary_btn()));
 		d.show();
 	});
@@ -374,14 +374,14 @@ anant.dialogs.answer = (method, name, title, yes = __("Accept"), no = __("Declin
 			size: intro ? "large" : "small",
 			fields: [
 				...(intro ? [{ fieldtype: "HTML", fieldname: "intro", options: intro }] : []),
-				{ fieldtype: "Small Text", fieldname: "notes", label: __("Notes") },
+				{ fieldtype: "Small Text", fieldname: "notes", label: __("Remarks") },
 			],
 		});
 		const key = method.includes("decide") ? "approve" : "accept";
 		const send = (val, $b) =>
 			anant.call(method, { name, [key]: val, notes: d.get_value("notes") }, $b).then((r) => {
 				d.hide();
-				frappe.show_alert({ message: __("Answer sent"), indicator: "green" });
+				frappe.show_alert({ message: __("Response submitted"), indicator: "green" });
 				resolve(r);
 			});
 		d.set_primary_action(yes, () => send(1, d.get_primary_btn()));
@@ -392,21 +392,21 @@ anant.dialogs.answer = (method, name, title, yes = __("Accept"), no = __("Declin
 
 // One approval with everything needed to decide it, then Approve or Reject (notes needed to reject).
 const KIND = {
-	extension: { label: __("Deadline extension"), color: "blue", method: "task.decide_time" },
-	handover: { label: __("Hand over"), color: "purple", method: "task.decide_handover" },
-	leave: { label: __("Leave task"), color: "orange", method: "task.decide_handover" },
-	help: { label: __("Collaboration request"), color: "green", method: "task.decide_help" },
-	help_info: { label: __("Collaboration request"), color: "green", method: null },
+	extension: { label: __("Deadline Extension"), color: "blue", method: "task.decide_time" },
+	handover: { label: __("Task Handover"), color: "purple", method: "task.decide_handover" },
+	leave: { label: __("Task Exit"), color: "orange", method: "task.decide_handover" },
+	help: { label: __("Collaboration Request"), color: "green", method: "task.decide_help" },
+	help_info: { label: __("Collaboration Request"), color: "green", method: null },
 };
 // What the new owner sees before accepting a hand over: why, the instructions and the files.
 anant.dialogs.handover_brief = (r) => {
 	const rows = [];
-	if (r.nominated_by) rows.push([__("Nominated by"), anant.esc(r.nominated_by)]);
+	if (r.nominated_by) rows.push([__("Nominated By"), anant.esc(r.nominated_by)]);
 	rows.push([__("From"), anant.esc(r.from_name || "")]);
 	if (r.reason) rows.push([__("Reason"), `<div class="anant-summary-reason">${anant.esc(r.reason)}</div>`]);
-	rows.push([__("Instructions"), r.instructions ? `<div class="anant-summary-reason">${anant.esc(r.instructions)}</div>` : `<span class="text-muted">${__("None given")}</span>`]);
+	rows.push([__("Instructions"), r.instructions ? `<div class="anant-summary-reason">${anant.esc(r.instructions)}</div>` : `<span class="text-muted">${__("Not provided")}</span>`]);
 	if ((r.files || []).length) {
-		rows.push([__("Documents and images"), `<ul class="list-unstyled">${r.files.map((f) => {
+		rows.push([__("Supporting Documents"), `<ul class="list-unstyled">${r.files.map((f) => {
 			const url = anant.ui.safe_url(f.file);
 			return url ? `<li><a href="${anant.esc(url)}" target="_blank" rel="noopener noreferrer">${anant.esc(f.file_name || f.file)}</a></li>` : "";
 		}).join("")}</ul>`]);
@@ -418,10 +418,10 @@ anant.dialogs.handover_brief = (r) => {
 anant.dialogs.help_brief = (r) => {
 	const rows = [
 		[__("Task"), anant.ui.task_link(r.task, r.task_subject)],
-		[__("Asked by"), anant.esc(r.from_name || "")],
-		[__("Share of work"), Number(r.share_offered) > 0
-			? __("{0}% of the work moves to you if you accept", [anant.esc(r.share_offered)])
-			: `<span class="text-muted">${__("No share offered")}</span>`],
+		[__("Requested By"), anant.esc(r.from_name || "")],
+		[__("Work Share"), Number(r.share_offered) > 0
+			? __("{0}% of the work share is transferred to you on acceptance", [anant.esc(r.share_offered)])
+			: `<span class="text-muted">${__("No work share offered")}</span>`],
 	];
 	if (r.reason) rows.push([__("Reason"), `<div class="anant-summary-reason">${anant.esc(r.reason)}</div>`]);
 	return `<dl class="anant-summary">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>`;
@@ -434,26 +434,27 @@ anant.cascade_text = (c) => {
 	if (!c || !c.affected_count) return "";
 	const ms = (c.milestones_affected || []).length;
 	return ms
-		? __("Cascade impact: delays {0} downstream task(s) by up to {1} day(s), including {2} milestone(s).", [c.affected_count, c.max_slip_days, ms])
-		: __("Cascade impact: delays {0} downstream task(s) by up to {1} day(s).", [c.affected_count, c.max_slip_days]);
+		? __("Schedule impact: {0} downstream task(s) delayed by up to {1} day(s), including {2} milestone(s).", [c.affected_count, c.max_slip_days, ms])
+		: __("Schedule impact: {0} downstream task(s) delayed by up to {1} day(s).", [c.affected_count, c.max_slip_days]);
 };
 
 anant.approval_detail = (r) => {
 	if (r.kind === "extension") {
-		const step = r.step_label || __("Waiting for approval");
+		const step = r.step_label || __("Pending Approval");
 		return r.extra_days > 0
-			? __("+{0} days → {1} ({2})", [r.extra_days, anant.ui.date(r.new_end_date), step])
+			? __("+{0} days, to {1} ({2})", [r.extra_days, anant.ui.date(r.new_end_date), step])
 			: __("Due {0} ({1})", [anant.ui.date(r.new_end_date), step]);
 	}
 	if (r.kind === "leave") {
 		const items = r.checklist || [];
 		if (!items.length) return __("No exit checklist");
 		const done = items.filter((i) => i.done).length;
-		return done === items.length ? __("Exit checklist complete") : __("{0} of {1} checklist items done", [done, items.length]);
+		return done === items.length ? __("Exit checklist complete") : __("{0} of {1} checklist items completed", [done, items.length]);
 	}
-	if (r.kind === "handover") return r.to_name ? __("New owner: {0}", [r.to_name]) : __("Hand over");
+	if (r.kind === "handover") return r.to_name ? __("New Task Owner: {0}", [r.to_name]) : __("Task Handover");
 	if (r.kind === "help" || r.kind === "help_info") {
-		return r.share_offered ? __("{0}% share offered", [r.share_offered]) : __("No share offered");
+		const share = r.share_offered ? __("{0}% share offered", [r.share_offered]) : __("No work share offered");
+		return r.to_name ? `${__("Collaborator: {0}", [r.to_name])} · ${share}` : share;
 	}
 	return "";
 };
@@ -463,51 +464,51 @@ anant.dialogs.decide_request = (r) =>
 		const kind = anant.approval_kind(r);
 		const rows = [
 			[__("Task"), `${anant.ui.task_link(r.task, r.task_subject)}<div class="text-muted small">${anant.esc(r.task)}${r.project ? " · " + anant.esc(r.project) : ""}</div>`],
-			[__("Asked by"), `${anant.ui.avatar(r.from_user)} ${anant.esc(r.from_name || "")}`],
+			[__("Requested By"), anant.ui.person(r.from_user, r.from_name)],
 		];
 		if (r.kind === "extension") {
-			rows.push([__("Now due"), anant.esc(anant.ui.date(r.current_end_date) || __("No due date"))]);
-			rows.push([__("New due date"), `${anant.esc(anant.ui.date(r.new_end_date))} ${r.extra_days > 0 ? `<span class="anant-detail-badge">+${cint(r.extra_days)} ${__("days")}</span>` : ""}`]);
-			rows.push([__("Step"), anant.esc(r.step_label || "")]);
+			rows.push([__("Current Due Date"), anant.esc(anant.ui.date(r.current_end_date) || __("No due date"))]);
+			rows.push([__("Proposed Due Date"), `${anant.esc(anant.ui.date(r.new_end_date))} ${r.extra_days > 0 ? `<span class="anant-detail-badge">+${cint(r.extra_days)} ${__("days")}</span>` : ""}`]);
+			rows.push([__("Approval Level"), anant.esc(r.step_label || "")]);
 			const effect = anant.cascade_text(r.cascade);
-			if (effect) rows.push([__("Effect on other tasks"), anant.esc(__("If {0} days are given: {1}", [r.extra_days, effect]))]);
+			if (effect) rows.push([__("Schedule Impact"), anant.esc(__("If {0} days are granted: {1}", [r.extra_days, effect]))]);
 		}
 		if (r.applied_rule && r.rule_breaches) {
 			rows.push([__("Rule"), anant.esc(r.applied_rule)]);
-			rows.push([__("Limits exceeded"), `<div class="anant-summary-reason">${anant.esc(r.rule_breaches)}</div>`]);
+			rows.push([__("Limits Exceeded"), `<div class="anant-summary-reason">${anant.esc(r.rule_breaches)}</div>`]);
 		}
 		if (r.kind === "handover" || r.kind === "leave") {
 			if (!r.needs_new_owner) {
-				rows.push([r.kind === "leave" ? __("Who takes over") : __("New owner"),
-					r.to_user ? `${anant.ui.avatar(r.to_user)} ${anant.esc(r.to_name || "")}` : __("No one: their share goes back to the owner")]);
+				rows.push([r.kind === "leave" ? __("Successor") : __("New Task Owner"),
+					r.to_user ? anant.ui.person(r.to_user, r.to_name) : __("None. The work share reverts to the Task Owner.")]);
 			}
 			if ((r.checklist || []).length) {
-				rows.push([__("Exit checklist"), `<ul class="anant-checklist">${r.checklist
+				rows.push([__("Exit Checklist"), `<ul class="anant-checklist">${r.checklist
 					.map((i) => `<li>${i.done ? "✓" : "✗"} ${anant.esc(i.item)}</li>`).join("")}</ul>`]);
 			}
 		}
 		if (r.kind === "help") {
-			rows.push([__("Collaborator"), `${anant.ui.avatar(r.to_user)} ${anant.esc(r.to_name || "")}`]);
-			rows.push([__("Share offered"), `${r.share_offered || 0}%`]);
-			rows.push(["", `<span class="text-muted small">${__("{0} cannot see this project yet. Approving lets them see this task and its project.", [anant.esc(r.to_name || "")])}</span>`]);
+			rows.push([__("Collaborator"), anant.ui.person(r.to_user, r.to_name)]);
+			rows.push([__("Work Share Offered"), `${r.share_offered || 0}%`]);
+			rows.push(["", `<span class="text-muted small">${__("{0} does not have access to this project. Approval grants access to this task and its project.", [anant.esc(r.to_name || "")])}</span>`]);
 		}
 		if (r.reason) rows.push([__("Reason"), `<div class="anant-summary-reason">${anant.esc(r.reason)}</div>`]);
-		if (r.age_hours != null) rows.push([__("Waiting"), anant.ui.age_pill(r)]);
+		if (r.age_hours != null) rows.push([__("Pending"), anant.ui.age_pill(r)]);
 		if (r.acting_for) rows.push(["", anant.ui.acting(r)]);
 		const url = anant.ui.safe_url(r.evidence);
-		if (url) rows.push([__("Evidence"), `<a href="${anant.esc(url)}" target="_blank" rel="noopener noreferrer">${__("Open evidence")}</a>`]);
+		if (url) rows.push([__("Supporting Evidence"), `<a href="${anant.esc(url)}" target="_blank" rel="noopener noreferrer">${__("View Evidence")}</a>`]);
 		const d = new frappe.ui.Dialog({
-			title: __("{0}: your decision", [anant.esc(kind.label)]),
+			title: __("{0}: Review and Decision", [anant.esc(kind.label)]),
 			size: "large",
 			fields: [
 				{ fieldtype: "HTML", fieldname: "summary" },
-				...(r.kind === "extension" ? [{ fieldtype: "Int", fieldname: "days", label: __("Days to give"), default: r.extra_days || r.asked_days || 1,
-					description: [__("Asked for {0} days.", [r.asked_days || r.extra_days || 0]),
-						r.max_days && !r.needs_higher_approval ? __("The rule allows a maximum of {0}.", [r.max_days]) : ""].filter(Boolean).join(" ") }] : []),
-				...(r.needs_new_owner ? [{ fieldtype: "Link", fieldname: "to_user", label: __("New owner"), options: "User",
-					description: __("{0} owns this task. Pick who owns it next before you approve.", [anant.esc(r.from_name || "")]),
+				...(r.kind === "extension" ? [{ fieldtype: "Int", fieldname: "days", label: __("Days Granted"), default: r.extra_days || r.asked_days || 1,
+					description: [__("Requested: {0} days.", [r.asked_days || r.extra_days || 0]),
+						r.max_days && !r.needs_higher_approval ? __("Maximum permitted by rule: {0}.", [r.max_days]) : ""].filter(Boolean).join(" ") }] : []),
+				...(r.needs_new_owner ? [{ fieldtype: "Link", fieldname: "to_user", label: __("New Task Owner"), options: "User",
+					description: __("{0} is the current Task Owner. Select a new Task Owner before approving.", [anant.esc(r.from_name || "")]),
 					get_query: () => ({ filters: { enabled: 1, user_type: "System User" } }) }] : []),
-				{ fieldtype: "Small Text", fieldname: "notes", label: __("Notes"), description: __("Needed when you reject.") },
+				{ fieldtype: "Small Text", fieldname: "notes", label: __("Remarks"), description: __("Mandatory when rejecting.") },
 			],
 		});
 		d.fields_dict.summary.$wrapper.html(`<dl class="anant-summary">${rows
@@ -515,19 +516,19 @@ anant.dialogs.decide_request = (r) =>
 		const send = (approve, $b) => {
 			const notes = d.get_value("notes");
 			if (!approve && !(notes || "").trim()) {
-				frappe.msgprint(__("Add notes so they know why it was rejected."));
+				frappe.msgprint(__("Enter remarks stating the reason for rejection."));
 				return;
 			}
 			const args = { name: r.name, approve: approve ? 1 : 0, notes };
 			if (r.kind === "extension" && approve) {
 				args.days = cint(d.get_value("days"));
-				if (args.days < 1) return frappe.msgprint(__("Give at least 1 day."));
+				if (args.days < 1) return frappe.msgprint(__("Grant at least 1 day."));
 				if (r.max_days && !r.needs_higher_approval && frappe.session.user !== "Administrator" && args.days > r.max_days)
-					return frappe.msgprint(__("Up to {0} days can be given.", [r.max_days]));
+					return frappe.msgprint(__("A maximum of {0} days can be granted.", [r.max_days]));
 			}
 			if (r.needs_new_owner) {
 				args.to_user = d.get_value("to_user");
-				if (approve && !args.to_user) return frappe.msgprint(__("Pick the new owner before you approve."));
+				if (approve && !args.to_user) return frappe.msgprint(__("Select the new Task Owner before approving."));
 			}
 			anant.call(kind.method, args, $b).then((res) => {
 				d.hide();
@@ -549,51 +550,51 @@ anant.dialogs.fixes = (quality_action) =>
 			new Promise((resolve) => {
 				const open = qa.rows.filter((r) => r.status !== "Completed");
 				const d = new frappe.ui.Dialog({
-					title: __("Fixes for {0}", [anant.esc(qa.name)]),
+					title: __("Corrective Measures: {0}", [anant.esc(qa.name)]),
 					size: "large",
 					fields: [{ fieldtype: "HTML", fieldname: "rows" }],
 				});
 				const draw = () =>
 					d.fields_dict.rows.$wrapper.html(
 						qa.rows.length
-							? `<div class="anant-table-wrap"><table class="table table-sm"><thead><tr><th>${__("Problem")}</th><th>${__("Who fixes it")}</th>
-							<th>${__("What was done")}</th><th></th></tr></thead><tbody>${qa.rows
+							? `<div class="anant-table-wrap"><table class="table table-sm"><thead><tr><th>${__("Finding")}</th><th>${__("Responsible Person")}</th>
+							<th>${__("Action Taken")}</th><th></th></tr></thead><tbody>${qa.rows
 								.map((r) => `<tr data-row="${anant.esc(r.name)}"><td>${anant.esc(r.problem || "")}</td><td>${anant.esc(r.responsible_name || "")}</td>
-								<td>${r.status === "Completed" ? anant.esc(r.resolution || "") : `<input type="text" class="form-control input-sm" data-resolution aria-label="${__("What was done")}">`}</td>
-								<td>${r.status === "Completed" ? `<span class="indicator-pill green">${__("Fixed")}</span>`
-									: `<button class="btn btn-xs btn-primary" data-fix>${__("Mark fixed")}</button>`}</td></tr>`)
+								<td>${r.status === "Completed" ? anant.esc(r.resolution || "") : `<input type="text" class="form-control input-sm" data-resolution aria-label="${__("Action Taken")}">`}</td>
+								<td>${r.status === "Completed" ? `<span class="indicator-pill green">${__("Closed")}</span>`
+									: `<button class="btn btn-xs btn-primary" data-fix>${__("Close")}</button>`}</td></tr>`)
 								.join("")}</tbody></table></div>`
-							: anant.ui.empty(__("No fixes listed on this corrective action."))
+							: anant.ui.empty(__("No corrective measures are listed on this corrective action."))
 					);
 				draw();
 				d.fields_dict.rows.$wrapper.on("click", "[data-fix]", function () {
 					const $tr = $(this).closest("tr");
 					const resolution = $tr.find("[data-resolution]").val();
-					if (!(resolution || "").trim()) return frappe.msgprint(__("Say what was done to fix it."));
+					if (!(resolution || "").trim()) return frappe.msgprint(__("Enter the action taken to resolve the finding."));
 					anant.call("task.complete_fix", { quality_action, row_name: $tr.data("row"), resolution }, $(this)).then((res) => {
 						const row = qa.rows.find((x) => x.name === $tr.data("row"));
 						row.status = "Completed";
 						row.resolution = resolution;
 						draw();
-						frappe.show_alert({ message: res.status === "Completed" ? __("All fixes done") : __("Fix saved"), indicator: "green" });
+						frappe.show_alert({ message: res.status === "Completed" ? __("All corrective measures closed") : __("Corrective measure closed"), indicator: "green" });
 						if (res.status === "Completed") { d.hide(); resolve(res); }
 					});
 				});
 				d.onhide = () => resolve();
 				d.show();
-				if (!open.length) frappe.show_alert({ message: __("Every fix is already done."), indicator: "green" });
+				if (!open.length) frappe.show_alert({ message: __("All corrective measures are already closed."), indicator: "green" });
 			})
 	);
 
 anant.dialogs.stop_work = (name) =>
 	anant.dialogs._run(
-		__("Stop work"),
-		[{ fieldtype: "Small Text", fieldname: "reason", label: __("Why is work stopped?"), reqd: 1 }],
-		__("Stop work"),
+		__("Stop Work"),
+		[{ fieldtype: "Small Text", fieldname: "reason", label: __("Reason for Stop Work"), reqd: 1 }],
+		__("Stop Work"),
 		"task.stop_work",
 		(v) => ({ name, reason: v.reason }),
-		{ done: __("Work stopped"),
-			intro: __("The task cannot move on until a safety re-inspection passes. The team and the manager are told.") }
+		{ done: __("Work Stopped"),
+			intro: __("The task cannot progress until a safety re-inspection is passed. Assigned users and the project manager are notified.") }
 	);
 
 // Record a quality or safety check: one row per check point.
@@ -606,7 +607,7 @@ anant.dialogs.record_check = (doctype, name) =>
 					title: anant.esc(`${check.template} · ${check.task_subject || check.task}`),
 					size: "large",
 					fields: [{ fieldtype: "HTML", fieldname: "rows" }, { fieldtype: "Small Text", fieldname: "notes",
-						label: __("Notes"), default: check.notes }],
+						label: __("Remarks"), default: check.notes }],
 				});
 				const answer_input = (r) => {
 					if (r.answer_type === "Reading") {
@@ -630,22 +631,22 @@ anant.dialogs.record_check = (doctype, name) =>
 						<td>${anant.esc(r.check_point)}${r.required ? "" : ` <span class="text-muted">(${__("optional")})</span>`}
 							<div class="text-muted small">${r.expected_value ? __("Expected") + ": " + anant.esc(r.expected_value) : ""}</div></td>
 						<td class="anant-answer-cell">${answer_input(r)}</td>
-						${safety ? `<td style="width: 16%"><select class="form-control input-sm" data-f="severity" aria-label="${__("How serious")}">
+						${safety ? `<td style="width: 16%"><select class="form-control input-sm" data-f="severity" aria-label="${__("Severity")}">
 							${["", "Low", "Medium", "High", "Critical"].map((o) => `<option ${r.severity === o ? "selected" : ""} value="${o}">${__(o)}</option>`).join("")}
 							</select></td>` : ""}
 						<td><input type="text" class="form-control input-sm" data-f="remarks" value="${anant.esc(r.remarks || "")}"
 							placeholder="${__("Remarks")}" aria-label="${__("Remarks")}"></td>
 						<td><div class="anant-photo"><input type="hidden" data-f="photo" value="${anant.esc(r.photo || "")}">
 							<span class="anant-photo-thumb">${anant.ui.safe_url(r.photo) ? `<a href="${anant.esc(r.photo)}" target="_blank" rel="noopener"><img src="${anant.esc(r.photo)}" alt="${__("Photo")}"></a>` : ""}</span>
-							<label class="btn btn-xs btn-default anant-photo-btn">${r.photo ? __("Change") : __("Add photo")}
+							<label class="btn btn-xs btn-default anant-photo-btn">${r.photo ? __("Change") : __("Add Photo")}
 								<input type="file" accept="image/*" capture="environment" class="anant-visually-hidden" data-photo-input></label></div></td>
 						<td class="anant-result">${r.result ? `<span class="indicator-pill ${r.result === "Pass" ? "green" : r.result === "Fail" ? "red" : "gray"}">${__(r.result)}</span>` : ""}</td>
 					</tr>`
 					)
 					.join("");
 				d.fields_dict.rows.$wrapper.html(`<div class="anant-table-wrap"><table class="table table-sm anant-check-table">
-					<thead><tr><th>${__("Inspection point")}</th><th>${safety ? __("Answer") : __("Reading")}</th>
-					${safety ? `<th>${__("How serious")}</th>` : ""}<th>${__("Remarks")}</th><th>${__("Photo")}</th><th>${__("Result")}</th></tr></thead>
+					<thead><tr><th>${__("Inspection Point")}</th><th>${safety ? __("Response") : __("Reading")}</th>
+					${safety ? `<th>${__("Severity")}</th>` : ""}<th>${__("Remarks")}</th><th>${__("Photo")}</th><th>${__("Result")}</th></tr></thead>
 					<tbody>${rows}</tbody></table></div>`);
 				const $rows = d.fields_dict.rows.$wrapper;
 				$rows.on("click", ".anant-seg-btn", function () {
@@ -680,7 +681,7 @@ anant.dialogs.record_check = (doctype, name) =>
 								$cell.find(".anant-photo-thumb").html(`<a href="${anant.esc(url)}" target="_blank" rel="noopener"><img src="${anant.esc(url)}" alt="${__("Photo")}"></a>`);
 							}
 						})
-						.catch(() => frappe.msgprint(__("The photo could not be uploaded. Try again.")))
+						.catch(() => frappe.msgprint(__("The photo could not be uploaded. Please try again.")))
 						.finally(() => $label.removeClass("anant-busy"));
 				});
 				const collect = () =>
@@ -703,8 +704,8 @@ anant.dialogs.record_check = (doctype, name) =>
 								indicator: r.status === "Failed" ? "red" : "green" });
 							resolve(r);
 						});
-				d.set_primary_action(__("Finish inspection"), () => send(1, d.get_primary_btn()));
-				d.set_secondary_action_label(__("Save for later"));
+				d.set_primary_action(__("Complete Inspection"), () => send(1, d.get_primary_btn()));
+				d.set_secondary_action_label(__("Save Draft"));
 				d.set_secondary_action(() => send(0, d.get_secondary_btn()));
 				d.show();
 			})

@@ -1,5 +1,5 @@
 // Task drawer: a panel that slides in from the right so people can read and act on a task without
-// leaving My Work, Team Board, the Review Queue, Approvals or the check screens.
+// leaving My Work, Team Board, the Review Queue, Approvals or the inspection screens.
 
 frappe.provide("anant.drawer");
 
@@ -41,7 +41,7 @@ anant.drawer.load = (task, $root, changed) =>
 			console.error(e);
 			$root.find(".anant-drawer-body").html(
 				`<div class="anant-drawer-head"><button class="btn btn-xs btn-default anant-drawer-close" data-close aria-label="${__("Close")}">&times;</button></div>
-				${anant.ui.error(__("This task could not be loaded. You may not have access to it."))}`
+				${anant.ui.error(__("This task could not be loaded. You may not have the required permission."))}`
 			);
 		});
 
@@ -55,21 +55,21 @@ anant.drawer.render = (d, $root, changed) => {
 	// quick actions
 	const quick = [];
 	if (open && d.is_member && f.enable_extensions && !d.open_requests.extension) quick.push(["time", __("Deadline Extension")]);
-	if (open && d.is_member && f.enable_handover && !d.open_requests.handover) quick.push(["leave", __("Leave this task")]);
-	if (d.can_handover) quick.push(["handover", __("Hand over task")]);
+	if (open && d.is_member && f.enable_handover && !d.open_requests.handover) quick.push(["leave", __("Exit Task")]);
+	if (d.can_handover) quick.push(["handover", __("Task Handover")]);
 
 	const steps = open && !d.stopped_by ? d.transitions || [] : [];
 	const forward = anant.ui.forward_step(steps);
-	const step_btn = (t, primary) => `<button class="btn btn-sm ${primary ? "btn-primary" : t.needs_reason ? "btn-default anant-btn-warn" : "btn-default"}"
+	const step_btn = (t, primary) => `<button class="btn btn-sm ${primary ? "btn-primary" : "btn-default"}"
 		data-drawer-step="${anant.esc(t.action)}">${anant.esc(__(t.action))}</button>`;
 
 	const blocked = (d.blocked_by || []).length
-		? `<div class="anant-banner" role="status">${__("Waiting for other tasks: {0}", [
+		? `<div class="anant-banner" role="status">${__("Blocked by dependencies: {0}", [
 				d.blocked_by.map((b) => `${anant.ui.task_link(b.task, b.subject)} ${anant.ui.pill(b.stage)}`).join(", "),
 		  ])}</div>`
 		: "";
 	const stopped = d.stopped_by
-		? `<div class="anant-banner is-red" role="alert">${__("Work is stopped by safety inspection {0}.", [anant.esc(d.stopped_by)])}</div>`
+		? `<div class="anant-banner is-red" role="alert">${__("Stop Work Order in force under safety inspection {0}.", [anant.esc(d.stopped_by)])}</div>`
 		: "";
 	const remarks = d.amendment_remarks && !d.feedback
 		? `<div class="anant-callout is-amber"><div class="anant-callout-title">${__("Amendment Remarks")}</div>
@@ -77,12 +77,12 @@ anant.drawer.render = (d, $root, changed) => {
 		: "";
 
 	const overview = `
-		${d.description ? `<div class="anant-drawer-desc">${d.description}</div>` : `<p class="text-muted">${__("No description.")}</p>`}
+		${d.description ? `<div class="anant-drawer-desc">${d.description}</div>` : `<p class="text-muted">${__("No description provided.")}</p>`}
 		<dl class="anant-summary">
 			<dt>${__("Priority")}</dt><dd>${anant.esc(__(d.priority || ""))}</dd>
-			<dt>${__("Start")}</dt><dd>${anant.esc(anant.ui.date(d.exp_start_date))}</dd>
-			<dt>${__("Due")}</dt><dd class="${overdue ? "anant-late" : ""}">${anant.esc(anant.ui.date(d.exp_end_date))}${overdue ? " · " + __("Late") : ""}</dd>
-			<dt>${__("Rework count")}</dt><dd>${cint(d.rework_count)}</dd>
+			<dt>${__("Start Date")}</dt><dd>${anant.esc(anant.ui.date(d.exp_start_date))}</dd>
+			<dt>${__("Due Date")}</dt><dd class="${overdue ? "anant-late" : ""}">${anant.esc(anant.ui.date(d.exp_end_date))}${overdue ? " · " + __("Overdue") : ""}</dd>
+			<dt>${__("Rework Count")}</dt><dd>${cint(d.rework_count)}</dd>
 		</dl>
 		${(d.waits_for || []).length || (d.needed_by || []).length
 			? `<h4 class="anant-drawer-h">${__("Dependencies")}</h4>${anant.ui.dependency_list(d)}` : ""}
@@ -94,40 +94,49 @@ anant.drawer.render = (d, $root, changed) => {
 			.join("")}</ul>` : ""}
 		<h4 class="anant-drawer-h">${__("Comments")}</h4>
 		<div class="anant-comment-box"><textarea class="form-control" rows="2" data-comment placeholder="${__("Add a comment")}" aria-label="${__("Add a comment")}"></textarea>
-			<button class="btn btn-xs btn-default" data-add-comment>${__("Comment")}</button></div>
-		${(d.comments || []).map((c) => `<div class="anant-comment">${anant.ui.avatar(c.by)}<div><div class="anant-item-meta">
+			<button class="btn btn-xs btn-default" data-add-comment>${__("Add Comment")}</button></div>
+		${(d.comments || []).map((c) => `<div class="anant-comment">${anant.ui.avatar(c.by, "small", c.by_name)}<div><div class="anant-item-meta">
 			<b>${anant.esc(c.by_name)}</b> · ${anant.ui.ago(c.on)}</div><div class="anant-comment-text">${anant.esc(c.text)}</div></div></div>`).join("")
-			|| `<p class="text-muted">${__("No comments yet.")}</p>`}`;
+			|| `<p class="text-muted">${__("No comments.")}</p>`}`;
 
 	const users = d.team.length
-		? `<div class="anant-rows">${d.team.map((m) => `<div class="anant-row"><div class="anant-row-main">${anant.ui.avatar(m.user)} ${anant.esc(m.name)}</div>
-			<div>${anant.esc(__(m.member_role))}</div><div>${m.share || 0}%</div></div>`).join("")}</div>`
-		: anant.ui.empty(__("No Task Owner yet. A project manager can set one with Hand over task, or in the Users tab of the task."));
+		? anant.ui.table(
+			[{ label: __("User"), cls: "anant-col-main-cell" }, { label: __("Role"), width: "30%" }, { label: __("Work Share"), width: "24%" }],
+			d.team.map((m) => ({ cells: [anant.ui.person(m.user, m.name), anant.esc(anant.ui.role_label(m.member_role)), `${m.share || 0}%`] }))
+		)
+		: anant.ui.empty(__("No Task Owner assigned. A project manager can assign one through Task Handover or in the Users tab of the task."));
 
 	const reviews = (d.rounds || []).map((r) => `<div class="anant-item"><div class="anant-item-main">
-		<div class="anant-item-title">${__("Review round {0}", [r.round_no])} · <span class="indicator-pill ${r.status === "Approved" ? "green" : r.status === "Sent back" ? "orange" : "purple"}">${__(r.status)}</span></div>
+		<div class="anant-item-title">${__("Review Round {0}", [r.round_no])} · <span class="indicator-pill ${r.status === "Approved" ? "green" : r.status === "Sent back" ? "orange" : "purple"}">${__(r.status)}</span></div>
 		${r.submission_notes ? `<div class="anant-quote">${anant.esc(r.submission_notes)}</div>` : ""}
 		${anant.ui.review_steps(r.steps)}
-		${r.decision_notes && !(r.steps || []).length ? `<div class="anant-item-meta">${__("{0} decided: {1}", [anant.esc(r.decided_by_name), __(r.decision || "")])}</div><div class="anant-quote">${anant.esc(r.decision_notes)}</div>` : ""}
+		${r.decision_notes && !(r.steps || []).length ? `<div class="anant-item-meta">${__("Decision by {0}: {1}", [anant.esc(r.decided_by_name), __(r.decision || "")])}</div><div class="anant-quote">${anant.esc(r.decision_notes)}</div>` : ""}
 		</div></div>`).join("");
-	const checks = (d.checks || []).map((c) => `<div class="anant-item"><div class="anant-item-main">
-		<div class="anant-item-title">${__(c.kind === "Safety" ? "Safety inspection" : "Quality inspection")}: ${anant.esc(c.template)}
-		<span class="indicator-pill ${{ Passed: "green", Failed: "red", Open: "blue", Postponed: "orange", Waived: "gray", "Re-inspected": "green" }[c.status] || "gray"}">${__(c.status)}</span></div>
-		<div class="anant-item-meta">${anant.esc(c.inspector_name || __("No one assigned yet"))}${c.due_date ? " · " + __("Due {0}", [anant.ui.date(c.due_date)]) : ""}</div></div>
-		<div class="anant-item-actions">${["Open", "Postponed"].includes(c.status) && c.can_record ? `<button class="btn btn-xs btn-primary" data-record="${anant.esc(c.name)}" data-dt="${anant.esc(c.doctype)}">${__("Record")}</button>` : ""}
-		${c.can_recheck ? `<button class="btn btn-xs btn-primary" data-check-act="recheck" data-name="${anant.esc(c.name)}" data-dt="${anant.esc(c.doctype)}">${__("Re-inspect")}</button>` : ""}
-		${c.can_raise_action ? `<button class="btn btn-xs btn-default" data-check-act="action" data-name="${anant.esc(c.name)}" data-dt="${anant.esc(c.doctype)}">${__("Raise corrective action")}</button>` : ""}
-		${c.quality_action ? `<button class="btn btn-xs btn-default" data-check-act="fixes" data-name="${anant.esc(c.quality_action)}">${__("Fixes")}</button>` : ""}
-		${c.can_stop ? `<button class="btn btn-xs btn-danger" data-check-act="stop" data-name="${anant.esc(c.name)}">${__("Stop work")}</button>` : ""}
-		${["Passed", "Failed", "Re-inspected", "Waived"].includes(c.status) ? `<a class="btn btn-xs btn-default" target="_blank" rel="noopener"
-			href="${anant.ui.certificate_url(c)}">${__("Print PDF")}</a>` : ""}</div></div>`).join("");
+	const checks = (d.checks || []).map((c) => {
+		const data = `data-name="${anant.esc(c.name)}" data-dt="${anant.esc(c.doctype)}"`;
+		const button = (label, attrs) => `<button type="button" class="btn btn-xs btn-default" ${attrs}>${label}</button>`;
+		let main = "";
+		const items = [];
+		if (["Open", "Postponed"].includes(c.status) && c.can_record) main = button(__("Record Results"), `data-record="${anant.esc(c.name)}" data-dt="${anant.esc(c.doctype)}"`);
+		else if (c.can_recheck) main = button(__("Re-inspect"), `data-check-act="recheck" ${data}`);
+		if (c.can_raise_action) items.push({ label: __("Raise Corrective Action"), attrs: `data-check-act="action" ${data}` });
+		if (c.quality_action) items.push({ label: __("Corrective Measures"), attrs: `data-check-act="fixes" data-name="${anant.esc(c.quality_action)}"` });
+		if (["Passed", "Failed", "Re-inspected", "Waived"].includes(c.status)) items.push({ label: __("Print Certificate"), attrs: `data-check-act="print" ${data}` });
+		if (c.can_stop) items.push({ label: __("Issue Stop Work Order"), attrs: `data-check-act="stop" ${data}`, danger: true });
+		return anant.ui.item(
+			`${anant.esc(c.template)} <span class="indicator-pill ${{ Passed: "green", Failed: "red", Open: "blue", Postponed: "orange", Waived: "gray", "Re-inspected": "green" }[c.status] || "gray"} anant-pill">${__(c.status)}</span>`,
+			[__(c.kind === "Safety" ? "Safety inspection" : "Quality inspection"), anant.esc(c.inspector_name || __("Unassigned")),
+				c.due_date ? __("Due {0}", [anant.ui.date(c.due_date)]) : ""].filter(Boolean).join(" · "),
+			main || items.length ? anant.ui.row_actions(main, items, c.template) : ""
+		);
+	}).join("");
 	const activity = (d.activity || []).map((a) => `<div class="anant-activity-row"><span class="anant-item-meta">${anant.ui.ago(a.on)} · ${anant.esc(a.user_name)}</span>
-		<div>${anant.esc(a.summary)}</div></div>`).join("") || `<p class="text-muted">${__("Nothing yet.")}</p>`;
+		<div>${anant.esc(a.summary)}</div></div>`).join("") || `<p class="text-muted">${__("No activity recorded.")}</p>`;
 
 	const tabs = [
-		["overview", __("Overview & Comments"), overview],
+		["overview", __("Overview"), overview],
 		["users", __("Users"), users],
-		["reviews", __("Reviews & Inspections"), (reviews || "") + (checks || "") || anant.ui.empty(__("No reviews or inspections yet."))],
+		["reviews", __("Reviews & Inspections"), (reviews || "") + (checks || "") || anant.ui.empty(__("No reviews or inspections recorded."))],
 		["activity", __("Activity"), activity],
 	];
 
@@ -149,13 +158,11 @@ anant.drawer.render = (d, $root, changed) => {
 		<div class="anant-drawer-actions">
 			${forward ? step_btn(forward, true) : ""}
 			${steps.filter((t) => t !== forward).map((t) => step_btn(t, false)).join("")}
-			${quick.length ? `<div class="dropdown anant-more"><button class="btn btn-sm btn-default" data-toggle="dropdown" data-bs-toggle="dropdown"
-				aria-haspopup="true" aria-expanded="false">${__("More")}</button><ul class="dropdown-menu dropdown-menu-right dropdown-menu-end">${quick
-				.map(([k, label]) => `<li><a class="dropdown-item" href="#" data-quick="${k}">${label}</a></li>`).join("")}</ul></div>` : ""}
-			<a class="btn btn-sm btn-link" href="/desk/task/${encodeURIComponent(task)}" target="_blank" rel="noopener">${__("Open the full task form ↗")}</a>
+			${quick.length ? anant.ui.row_actions("", quick.map(([k, label]) => ({ label, attrs: `data-quick="${k}"` })), d.subject) : ""}
+			<a class="btn btn-sm btn-link" href="/desk/task/${encodeURIComponent(task)}" target="_blank" rel="noopener">${__("Open Full Form")}</a>
 		</div>
 		${remarks}
-		<div class="anant-tabs" role="tablist">${tabs.map(([k, label], i) => `<button role="tab" class="anant-tab ${i ? "" : "active"}" data-dtab="${k}" aria-selected="${!i}">${label}</button>`).join("")}</div>
+		<div class="anant-tabs" role="tablist">${tabs.map(([k, label], i) => `<button role="tab" type="button" class="anant-tab ${i ? "" : "active"}" data-dtab="${k}" aria-selected="${!i}">${label}</button>`).join("")}</div>
 		${tabs.map(([k, , html], i) => `<div class="anant-drawer-tab" data-dpanel="${k}" ${i ? "hidden" : ""}>${html}</div>`).join("")}
 	`);
 
@@ -183,11 +190,13 @@ anant.drawer.render = (d, $root, changed) => {
 	$b.on("click.anant-drawer-body", "[data-record]", function () {
 		anant.dialogs.record_check($(this).data("dt"), $(this).data("record")).then(changed);
 	});
-	$b.on("click.anant-drawer-body", "[data-check-act]", function () {
+	$b.on("click.anant-drawer-body", "[data-check-act]", function (e) {
+		e.preventDefault();
 		const $btn = $(this);
 		const name = $btn.data("name");
 		const dt = $btn.data("dt");
 		const act = $btn.data("check-act");
+		if (act === "print") return window.open(anant.ui.certificate_url({ doctype: dt, name }), "_blank", "noopener");
 		if (act === "recheck") return anant.call("task.recheck", { doctype: dt, name }, $btn).then(changed);
 		if (act === "action")
 			return anant.call("task.corrective_action", { doctype: dt, name }, $btn).then((r) => {

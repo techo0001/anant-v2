@@ -14,7 +14,7 @@ def figures(filters) -> dict:
 
 def message(data: dict) -> str | None:
 	if data.get("truncated"):
-		return _("Only the newest {0} tasks are counted. Pick a company, project or shorter period to see all.").format(
+		return _("Only the {0} most recent tasks are included. Filter by company, project or a shorter period to include all tasks.").format(
 			data["limit"]
 		)
 	return None

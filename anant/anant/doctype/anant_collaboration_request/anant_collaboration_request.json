@@ -56,7 +56,7 @@
    "fetch_from": "task.subject",
    "fieldname": "task_subject",
    "fieldtype": "Data",
-   "label": "Task name",
+   "label": "Task Subject",
    "read_only": 1
   },
   {
@@ -95,7 +95,7 @@
    "fieldname": "requested_by",
    "fieldtype": "Link",
    "in_list_view": 1,
-   "label": "Requested by",
+   "label": "Requested By",
    "options": "User",
    "read_only": 1
   },
@@ -108,14 +108,14 @@
    "fieldname": "ask_user",
    "fieldtype": "Link",
    "in_list_view": 1,
-   "label": "Person",
+   "label": "User",
    "options": "User",
    "reqd": 1
   },
   {
    "fieldname": "department",
    "fieldtype": "Link",
-   "label": "Team",
+   "label": "Department",
    "options": "Department"
   },
   {
@@ -123,57 +123,57 @@
    "fieldtype": "Column Break"
   },
   {
-   "description": "Taken from your own share if they accept.",
+   "description": "Deducted from the contributor's work share on acceptance.",
    "fieldname": "share_offered",
    "fieldtype": "Percent",
-   "label": "Share of work offered"
+   "label": "Work Share Offered (%)"
   },
   {
    "fieldname": "share_giver",
    "fieldtype": "Link",
    "options": "User",
-   "label": "Share comes from",
+   "label": "Share Contributed By",
    "read_only": 1
   },
   {
    "fieldname": "reason_section",
    "fieldtype": "Section Break",
-   "label": "Collaboration details"
+   "label": "Request Details"
   },
   {
    "fieldname": "reason",
    "fieldtype": "Small Text",
-   "label": "What collaboration is needed?",
+   "label": "Scope of Collaboration",
    "reqd": 1
   },
   {
    "fieldname": "answer_section",
    "fieldtype": "Section Break",
-   "label": "Answer"
+   "label": "Response"
   },
   {
    "fieldname": "responded_on",
    "fieldtype": "Datetime",
-   "label": "Answered on",
+   "label": "Responded On",
    "read_only": 1
   },
   {
    "fieldname": "response_notes",
    "fieldtype": "Small Text",
-   "label": "Notes",
+   "label": "Remarks",
    "read_only": 1
   },
   {
    "fieldname": "approved_by",
    "fieldtype": "Link",
    "options": "User",
-   "label": "Approved by",
+   "label": "Approved By",
    "read_only": 1
   },
   {
    "fieldname": "approved_on",
    "fieldtype": "Datetime",
-   "label": "Approved on",
+   "label": "Approved On",
    "read_only": 1
   },
   {
@@ -200,7 +200,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-25 12:00:00.000000",
+ "modified": "2026-12-26 13:30:00.000000",
  "modified_by": "Administrator",
  "module": "Anant",
  "name": "Anant Collaboration Request",

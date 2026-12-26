@@ -60,7 +60,7 @@
    "fetch_from": "task.subject",
    "fieldname": "task_subject",
    "fieldtype": "Data",
-   "label": "Task name",
+   "label": "Task Subject",
    "read_only": 1
   },
   {
@@ -99,15 +99,15 @@
    "fieldname": "requested_by",
    "fieldtype": "Link",
    "in_list_view": 1,
-   "label": "Asked by",
+   "label": "Requested By",
    "options": "User",
    "read_only": 1
   },
   {
-   "description": "The step of the approval workflow the request is at.",
+   "description": "Current state of the request in the approval workflow.",
    "fieldname": "workflow_state",
    "fieldtype": "Link",
-   "label": "Waiting on",
+   "label": "Approval Level",
    "no_copy": 1,
    "options": "Workflow State",
    "read_only": 1
@@ -120,14 +120,14 @@
   {
    "fieldname": "current_end_date",
    "fieldtype": "Date",
-   "label": "Current due date",
+   "label": "Current Due Date",
    "read_only": 1
   },
   {
    "fieldname": "new_end_date",
    "fieldtype": "Date",
    "in_list_view": 1,
-   "label": "New due date",
+   "label": "Proposed Due Date",
    "reqd": 1
   },
   {
@@ -137,7 +137,7 @@
   {
    "fieldname": "extra_days",
    "fieldtype": "Int",
-   "label": "Extra days",
+   "label": "Additional Days",
    "read_only": 1
   },
   {
@@ -148,13 +148,13 @@
   {
    "fieldname": "reason",
    "fieldtype": "Small Text",
-   "label": "Why more time is needed",
+   "label": "Reason for Extension",
    "reqd": 1
   },
   {
    "fieldname": "evidence",
    "fieldtype": "Attach",
-   "label": "Evidence"
+   "label": "Supporting Evidence"
   },
   {
    "fieldname": "rule_section",
@@ -173,13 +173,13 @@
   {
    "fieldname": "asked_days",
    "fieldtype": "Int",
-   "label": "Days asked for",
+   "label": "Days Requested",
    "read_only": 1
   },
   {
    "fieldname": "max_days",
    "fieldtype": "Int",
-   "label": "Most days the rule allows",
+   "label": "Maximum Days Permitted",
    "read_only": 1,
    "description": "0 means no limit."
   },
@@ -191,13 +191,13 @@
    "default": "0",
    "fieldname": "needs_higher_approval",
    "fieldtype": "Check",
-   "label": "Sent to a higher approver",
+   "label": "Referred to Higher Approver",
    "read_only": 1
   },
   {
    "fieldname": "higher_approver_role",
    "fieldtype": "Link",
-   "label": "Higher approver role",
+   "label": "Higher Approver Role",
    "options": "Role",
    "read_only": 1,
    "depends_on": "eval:doc.needs_higher_approval"
@@ -217,20 +217,20 @@
   {
    "fieldname": "decided_by",
    "fieldtype": "Link",
-   "label": "Decided by",
+   "label": "Decided By",
    "options": "User",
    "read_only": 1
   },
   {
    "fieldname": "decision_notes",
    "fieldtype": "Small Text",
-   "label": "Notes",
+   "label": "Remarks",
    "read_only": 1
   }
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-25 12:00:00.000000",
+ "modified": "2026-12-26 13:30:00.000000",
  "modified_by": "Administrator",
  "module": "Anant",
  "name": "Anant Deadline Extension",

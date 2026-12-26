@@ -3,7 +3,7 @@
  "allow_rename": 0,
  "autoname": "naming_series:",
  "creation": "2026-12-09 12:00:00.000000",
- "description": "While someone is away, the person they name can review, approve and decide in their place.",
+ "description": "Delegates review, approval and decision responsibilities to another user for a defined period.",
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
@@ -36,7 +36,7 @@
    "fieldtype": "Link",
    "in_list_view": 1,
    "in_standard_filter": 1,
-   "label": "Away",
+   "label": "Delegator",
    "options": "User",
    "reqd": 1
   },
@@ -45,13 +45,13 @@
    "fieldtype": "Link",
    "in_list_view": 1,
    "in_standard_filter": 1,
-   "label": "Acts in their place",
+   "label": "Delegate",
    "options": "User",
    "reqd": 1,
    "search_index": 1
   },
   {
-   "description": "Leave empty for every company.",
+   "description": "Leave blank to apply to all companies.",
    "fieldname": "company",
    "fieldtype": "Link",
    "label": "Company",
@@ -85,26 +85,26 @@
    "default": "Waiting for answer",
    "fieldname": "status",
    "fieldtype": "Select",
-   "label": "Answer",
+   "label": "Response",
    "options": "Waiting for answer\nAccepted\nDeclined",
    "read_only": 1,
    "in_list_view": 1,
    "in_standard_filter": 1,
-   "description": "The person named accepts before they act for anyone."
+   "description": "The delegation takes effect after the delegate accepts it."
   },
   {
    "fieldname": "answer_notes",
    "fieldtype": "Small Text",
-   "label": "Their notes",
+   "label": "Delegate Remarks",
    "read_only": 1,
    "depends_on": "eval:doc.status!=\"Waiting for answer\""
   },
   {
    "fieldname": "roles_lent",
    "fieldtype": "Small Text",
-   "label": "Roles given for these dates",
+   "label": "Temporary Roles",
    "read_only": 1,
-   "description": "Roles the person acting got from this out of office. They come off when it ends."
+   "description": "Roles assigned to the delegate for this period. Revoked automatically when the period ends."
   },
   {
    "fieldname": "reason_section",
@@ -118,7 +118,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-22 13:30:00.000000",
+ "modified": "2026-12-26 13:30:00.000000",
  "modified_by": "Administrator",
  "module": "Anant",
  "name": "Anant Delegation",

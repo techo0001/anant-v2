@@ -41,7 +41,7 @@
   {
    "fieldname": "workflows_html",
    "fieldtype": "HTML",
-   "label": "Task workflows"
+   "label": "Task Workflows"
   },
   {
    "fieldname": "features_tab",
@@ -49,7 +49,7 @@
    "label": "Features"
   },
   {
-   "description": "Switch each part of Anant on or off. Task users, My Work and the Team Board are always on.",
+   "description": "Enable or disable individual features. Task assignment, My Work and Team Board are always enabled.",
    "fieldname": "modules_section",
    "fieldtype": "Section Break",
    "label": "Features"
@@ -64,13 +64,13 @@
    "default": "1",
    "fieldname": "enable_quality_checks",
    "fieldtype": "Check",
-   "label": "Quality inspections"
+   "label": "Quality Inspections"
   },
   {
    "default": "1",
    "fieldname": "enable_safety_checks",
    "fieldtype": "Check",
-   "label": "Safety inspections"
+   "label": "Safety Inspections"
   },
   {
    "fieldname": "cb_modules",
@@ -80,13 +80,13 @@
    "default": "1",
    "fieldname": "enable_extensions",
    "fieldtype": "Check",
-   "label": "Deadline extensions"
+   "label": "Deadline Extensions"
   },
   {
    "default": "1",
    "fieldname": "enable_handover",
    "fieldtype": "Check",
-   "label": "Hand over and leave a task"
+   "label": "Task Handover and Exit"
   },
   {
    "default": "1",
@@ -103,14 +103,14 @@
    "default": "1",
    "fieldname": "notify_manager_on_stage_change",
    "fieldtype": "Check",
-   "label": "Enable notifications to Project Manager"
+   "label": "Notify Project Manager on Stage Change"
   },
   {
    "default": "1",
-   "description": "Anant's notifications also go by email to everyone who has Anant ticked under Email notifications in their own Notification Settings. Off: they show in the bell only. Needs an outgoing email account.",
+   "description": "Sends Anant notifications by email to users who have enabled Anant under Email Notifications in their Notification Settings. When disabled, notifications appear in the system only. Requires an outgoing email account.",
    "fieldname": "email_notifications",
    "fieldtype": "Check",
-   "label": "Email notifications"
+   "label": "Email Notifications"
   },
   {
    "fieldname": "cb_defaults",
@@ -118,56 +118,56 @@
   },
   {
    "default": "Work so far is saved on the task\nOpen questions are written in the task notes\nFiles and drawings are attached\nThe new owner has been briefed",
-   "description": "One item per line. Shown to anyone leaving a task.",
+   "description": "One item per line. All items must be completed before a user can exit a task.",
    "fieldname": "exit_checklist",
    "fieldtype": "Small Text",
-   "label": "Leave-task checklist"
+   "label": "Task Exit Checklist"
   },
   {
-   "description": "Extra Task fields (one fieldname per line) that only project managers may change, for example custom_anant_qc_required. Anant's own counters, and the due date while deadline extensions are on, are always protected.",
+   "description": "Additional Task fields (one fieldname per line) that only project managers can change, for example custom_anant_qc_required. Anant's own counters, and the due date while Deadline Extension is enabled, are always protected.",
    "fieldname": "protected_task_fields",
    "fieldtype": "Small Text",
-   "label": "Protected task fields"
+   "label": "Protected Task Fields"
   },
   {
    "default": "30",
-   "description": "Longest time one person can act for someone who is away (Out of office). Longer absences need a new period.",
+   "description": "Maximum duration of a single Out of Office delegation. Longer absences require a new period.",
    "fieldname": "max_delegation_days",
    "fieldtype": "Int",
-   "label": "Longest out-of-office period (days)",
+   "label": "Maximum Delegation Period (Days)",
    "non_negative": 1
   },
   {
    "fieldname": "connected_apps_section",
    "fieldtype": "Section Break",
-   "label": "Connected apps",
-   "description": "Other Techo apps on this site that make and update tasks. Each one stays off until you switch it on here."
+   "label": "Connected Applications",
+   "description": "Other Techo applications on this site that create and update tasks. Each integration can be enabled or disabled here."
   },
   {
    "fieldname": "sync_techo_solar",
    "fieldtype": "Check",
    "default": "1",
-   "label": "Sync tasks with Techo Solar",
-   "description": "On by default: Techo Solar makes and updates tasks for its field records, with a Task Owner. With a task workflow active, Techo Solar's approval steps are written to the Activity log and the workflow is not moved. \"Sync approvals with Anant tasks\" in Techo Solar Settings must be on too. Switch off to stop the sync."
+   "label": "Synchronise Tasks with Techo Solar",
+   "description": "Enabled by default. Techo Solar creates and updates tasks for its field records, with a Task Owner. When a task workflow is active, Techo Solar approval steps are recorded in the Activity Log and the workflow state is not changed. \"Sync approvals with Anant tasks\" must also be enabled in Techo Solar Settings."
   },
   {
    "default": "1",
-   "description": "On by default: Techo RCC adds the people a submitted Final Planning books for a task to its team, its open Issues show on the Task form, and it reads Anant's workload and task status for staffing. Techo RCC's own switch for Anant must be on too.",
+   "description": "Enabled by default. Employees confirmed in a submitted Final Planning are assigned to the task, open Issues are displayed on the Task form, and Techo RCC reads Anant workload and task status for staffing. The Anant integration must also be enabled in Techo RCC.",
    "fieldname": "sync_rcc",
    "fieldtype": "Check",
-   "label": "Sync with Techo RCC"
+   "label": "Synchronise with Techo RCC"
   },
   {
    "default": "1",
-   "description": "On by default: Techo EPS can split task points by the Anant team's shares, checks the team before an approval, and its points show on the Task form and My Work. Techo EPS's own switch for Anant must be on too.",
+   "description": "Enabled by default. Techo EPS distributes task points by work share, validates assigned users before an approval, and displays points on the Task form and My Work. The Anant integration must also be enabled in Techo EPS.",
    "fieldname": "sync_techo_eps",
    "fieldtype": "Check",
-   "label": "Sync with Techo EPS"
+   "label": "Synchronise with Techo EPS"
   },
   {
    "fieldname": "connected_apps_html",
    "fieldtype": "HTML",
-   "label": "Connected apps status"
+   "label": "Connected Applications Status"
   },
   {
    "fieldname": "companies_tab",
@@ -177,7 +177,7 @@
   {
    "fieldname": "company_settings_html",
    "fieldtype": "HTML",
-   "label": "Company settings"
+   "label": "Company Settings"
   },
   {
    "fieldname": "connections_tab",
@@ -187,13 +187,13 @@
   {
    "fieldname": "standard_screens_html",
    "fieldtype": "HTML",
-   "label": "Standard screens"
+   "label": "Standard Screens"
   }
  ],
  "index_web_pages_for_search": 0,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-22 10:30:00.000000",
+ "modified": "2026-12-26 13:30:00.000000",
  "modified_by": "Administrator",
  "module": "Anant",
  "name": "Anant Settings",
