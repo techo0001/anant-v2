@@ -38,6 +38,8 @@ POINT_FIELDS = (
 	"anant_answer_type",
 	"anant_unit",
 	"anant_required",
+	"anant_inspection_level",
+	"anant_verifying_party",
 )
 
 
@@ -81,6 +83,8 @@ def point_row(point: dict, create: bool = True) -> dict:
 		"anant_answer_type": answer,
 		"anant_unit": point.get("unit") or "",
 		"anant_required": cint(point.get("required", 1)),
+		"anant_inspection_level": point.get("inspection_level") or point.get("anant_inspection_level") or "",
+		"anant_verifying_party": point.get("verifying_party") or point.get("anant_verifying_party") or "",
 		"value": point.get("expected_value") or "",
 	}
 	if answer == "Yes or no":
@@ -288,6 +292,8 @@ def point_view(row) -> dict:
 		"max_value": row.get("max_value"),
 		"unit": row.get("anant_unit"),
 		"required": cint(row.get("anant_required")),
+		"inspection_level": row.get("anant_inspection_level") or "",
+		"verifying_party": row.get("anant_verifying_party") or "",
 		"reading": row.get("reading_value"),
 		"result": result_label(row),
 		"severity": row.get("anant_severity"),

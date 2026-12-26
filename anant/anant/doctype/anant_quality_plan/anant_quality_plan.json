@@ -1,0 +1,354 @@
+{
+ "actions": [],
+ "autoname": "naming_series:",
+ "creation": "2026-12-26 14:10:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "naming_series",
+  "plan_title",
+  "source_party",
+  "company",
+  "project",
+  "project_type",
+  "task_type",
+  "cb_main",
+  "status",
+  "revision_no",
+  "supplier",
+  "customer",
+  "item",
+  "task",
+  "supersedes",
+  "documents_section",
+  "qap_document",
+  "cb_docs",
+  "import_sheet",
+  "points_section",
+  "points",
+  "approval_section",
+  "submitted_by",
+  "submitted_on",
+  "cb_approval",
+  "approved_by",
+  "approved_on",
+  "reviewer_remarks",
+  "conversion_section",
+  "auto_convert_on_approve",
+  "auto_plan_open_tasks",
+  "generated_templates"
+ ],
+ "fields": [
+  {
+   "default": "QAP-.YYYY.-.#####",
+   "fieldname": "naming_series",
+   "fieldtype": "Select",
+   "hidden": 1,
+   "label": "Series",
+   "options": "QAP-.YYYY.-.#####",
+   "reqd": 1,
+   "set_only_once": 1
+  },
+  {
+   "fieldname": "plan_title",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Plan title",
+   "reqd": 1
+  },
+  {
+   "default": "Vendor",
+   "fieldname": "source_party",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Prepared by",
+   "options": "Vendor\nCustomer\nInternal Team",
+   "reqd": 1
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "in_standard_filter": 1,
+   "label": "Company",
+   "options": "Company",
+   "reqd": 1
+  },
+  {
+   "fieldname": "project",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Project",
+   "options": "Project",
+   "search_index": 1
+  },
+  {
+   "fieldname": "project_type",
+   "fieldtype": "Link",
+   "label": "Project Type",
+   "options": "Project Type"
+  },
+  {
+   "description": "Default Task Type for points that do not specify their own stage.",
+   "fieldname": "task_type",
+   "fieldtype": "Link",
+   "label": "Default Task Type",
+   "options": "Task Type"
+  },
+  {
+   "fieldname": "cb_main",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "Draft",
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Status",
+   "options": "Draft\nSubmitted for Approval\nRevision Requested\nApproved\nSuperseded",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "revision_no",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "label": "Revision",
+   "read_only": 1
+  },
+  {
+   "fieldname": "supplier",
+   "fieldtype": "Link",
+   "in_standard_filter": 1,
+   "label": "Vendor / Supplier",
+   "options": "Supplier"
+  },
+  {
+   "fieldname": "customer",
+   "fieldtype": "Link",
+   "in_standard_filter": 1,
+   "label": "Customer",
+   "options": "Customer"
+  },
+  {
+   "fieldname": "item",
+   "fieldtype": "Link",
+   "label": "Item / Equipment",
+   "options": "Item"
+  },
+  {
+   "description": "Optional Anant task tracking this QAP's review and approval.",
+   "fieldname": "task",
+   "fieldtype": "Link",
+   "label": "Approval Task",
+   "options": "Task"
+  },
+  {
+   "fieldname": "supersedes",
+   "fieldtype": "Link",
+   "label": "Supersedes QAP",
+   "options": "Anant Quality Plan",
+   "read_only": 1
+  },
+  {
+   "fieldname": "documents_section",
+   "fieldtype": "Section Break",
+   "label": "QAP documents & fast import"
+  },
+  {
+   "description": "Attach the signed or reference QAP document (PDF, Excel, etc.).",
+   "fieldname": "qap_document",
+   "fieldtype": "Attach",
+   "label": "QAP document"
+  },
+  {
+   "fieldname": "cb_docs",
+   "fieldtype": "Column Break"
+  },
+  {
+   "description": "Attach a .xlsx or .csv QAP checklist and click Import Points to populate the table below.",
+   "fieldname": "import_sheet",
+   "fieldtype": "Attach",
+   "label": "QAP checklist file (Excel / CSV)"
+  },
+  {
+   "fieldname": "points_section",
+   "fieldtype": "Section Break",
+   "label": "Inspection & hold/witness points"
+  },
+  {
+   "fieldname": "points",
+   "fieldtype": "Table",
+   "label": "Check points",
+   "options": "Anant Quality Plan Point"
+  },
+  {
+   "fieldname": "approval_section",
+   "fieldtype": "Section Break",
+   "label": "Approval & revision history"
+  },
+  {
+   "fieldname": "submitted_by",
+   "fieldtype": "Link",
+   "label": "Submitted by",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "submitted_on",
+   "fieldtype": "Datetime",
+   "label": "Submitted on",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cb_approval",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "approved_by",
+   "fieldtype": "Link",
+   "label": "Approved by",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "approved_on",
+   "fieldtype": "Datetime",
+   "label": "Approved on",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reviewer_remarks",
+   "fieldtype": "Small Text",
+   "label": "Approval / modification remarks"
+  },
+  {
+   "fieldname": "conversion_section",
+   "fieldtype": "Section Break",
+   "label": "Inspection templates"
+  },
+  {
+   "default": "1",
+   "description": "Automatically build standard ERPNext Quality Inspection Templates when this QAP is approved.",
+   "fieldname": "auto_convert_on_approve",
+   "fieldtype": "Check",
+   "label": "Auto-convert to template on approval"
+  },
+  {
+   "default": "0",
+   "description": "When converting, also plan inspections on existing open tasks in the linked project.",
+   "fieldname": "auto_plan_open_tasks",
+   "fieldtype": "Check",
+   "label": "Plan on existing open project tasks"
+  },
+  {
+   "fieldname": "generated_templates",
+   "fieldtype": "Table",
+   "label": "Generated templates",
+   "options": "Anant Quality Plan Template Link",
+   "read_only": 1
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [
+  {
+   "link_doctype": "Anant Quality Inspection",
+   "link_fieldname": "qap_reference"
+  }
+ ],
+ "modified": "2026-12-26 14:10:00.000000",
+ "modified_by": "Administrator",
+ "module": "Anant",
+ "name": "Anant Quality Plan",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Anant Administrator",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Anant Quality Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Quality Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Anant Project Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Anant Quality Inspector"
+  },
+  {
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Anant Team Member"
+  },
+  {
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Anant Viewer"
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "plan_title",
+ "track_changes": 1
+}

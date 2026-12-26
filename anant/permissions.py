@@ -61,6 +61,11 @@ def _query(doctype: str, user: str | None = None) -> str:
 		f"{table}.`task` in (select `share_name` from `tabDocShare` where `share_doctype` = 'Task' and `user` = {u})",
 	]
 	parts += [f"{table}.`{field}` = {u}" for field in RULES[doctype][1]]
+	if doctype == "Anant Quality Inspection":
+		parts.append(
+			f"{table}.`name` in (select `parent` from `tabAnant Inspection Witness` "
+			f"where `parenttype` = 'Anant Quality Inspection' and `user` = {u})"
+		)
 	return "(" + " or ".join(parts) + ")"
 
 
@@ -70,6 +75,9 @@ def _allowed(doc, user: str | None = None) -> bool:
 		return True
 	if any(doc.get(field) == user for field in RULES[doc.doctype][1]):
 		return True
+	if doc.doctype == "Anant Quality Inspection":
+		if any(w.get("user") == user for w in (doc.get("witnesses") or [])):
+			return True
 	task = doc.get("task")
 	if not task:
 		return False
@@ -85,9 +93,48 @@ def _allowed(doc, user: str | None = None) -> bool:
 
 
 def has_permission(doc, ptype=None, user=None, debug=False) -> bool:
+	if doc.doctype == "Anant Quality Plan":
+		return _quality_plan_allowed(doc, user)
 	if doc.doctype not in RULES:
 		return True
 	return _allowed(doc, user)
+
+
+def _quality_plan_allowed(doc, user: str | None = None) -> bool:
+	user = user or frappe.session.user
+	if user == "Administrator" or ADMIN_ROLES & set(frappe.get_roles(user)):
+		return True
+	from anant.services.access import access_list, user_can_access_project
+
+	held = set(access_list(user))
+	if held.intersection(SEE_ALL + (CAN_QUALITY, CAN_MANAGE_QUALITY)):
+		return True
+	if doc.get("owner") == user or doc.get("submitted_by") == user or doc.get("approved_by") == user:
+		return True
+	if doc.get("project"):
+		return user_can_access_project(user, doc.get("project"), doc.get("company"))
+	return False
+
+
+def quality_plan_query(user=None):
+	user = user or frappe.session.user
+	if user == "Administrator" or ADMIN_ROLES & set(frappe.get_roles(user)):
+		return ""
+	from anant.services.access import access_list, visible_projects
+
+	held = set(access_list(user))
+	if held.intersection(SEE_ALL + (CAN_QUALITY, CAN_MANAGE_QUALITY)):
+		return ""
+	u = frappe.db.escape(user)
+	table = "`tabAnant Quality Plan`"
+	parts = [f"{table}.`owner` = {u}", f"{table}.`submitted_by` = {u}", f"{table}.`approved_by` = {u}"]
+	projects = visible_projects(user)
+	if projects is None:
+		return ""
+	if projects:
+		plist = ", ".join(frappe.db.escape(p) for p in projects)
+		parts.append(f"{table}.`project` in ({plist})")
+	return "(" + " or ".join(parts) + ")"
 
 
 def quality_check_query(user=None):

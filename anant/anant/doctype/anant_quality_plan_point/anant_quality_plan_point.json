@@ -1,0 +1,117 @@
+{
+ "actions": [],
+ "creation": "2026-12-26 14:10:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "stage_task_type",
+  "check_point",
+  "answer_type",
+  "expected_value",
+  "min_value",
+  "max_value",
+  "unit",
+  "required",
+  "inspection_level",
+  "verifying_party",
+  "reference_standard",
+  "remarks"
+ ],
+ "fields": [
+  {
+   "columns": 2,
+   "fieldname": "stage_task_type",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Stage / Task Type",
+   "options": "Task Type"
+  },
+  {
+   "columns": 3,
+   "fieldname": "check_point",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Inspection point",
+   "reqd": 1
+  },
+  {
+   "columns": 1,
+   "default": "Reading",
+   "fieldname": "answer_type",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Answer type",
+   "options": "Reading\nYes or no",
+   "reqd": 1
+  },
+  {
+   "fieldname": "expected_value",
+   "fieldtype": "Data",
+   "label": "Expected value"
+  },
+  {
+   "fieldname": "min_value",
+   "fieldtype": "Float",
+   "label": "Min"
+  },
+  {
+   "fieldname": "max_value",
+   "fieldtype": "Float",
+   "label": "Max"
+  },
+  {
+   "fieldname": "unit",
+   "fieldtype": "Data",
+   "label": "Unit"
+  },
+  {
+   "default": "1",
+   "fieldname": "required",
+   "fieldtype": "Check",
+   "label": "Must pass"
+  },
+  {
+   "columns": 2,
+   "default": "Review",
+   "fieldname": "inspection_level",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Inspection level",
+   "options": "Review\nWitness\nHold",
+   "reqd": 1
+  },
+  {
+   "columns": 2,
+   "default": "Own Team",
+   "fieldname": "verifying_party",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Verifying party",
+   "options": "Own Team\nCustomer\nTPI\nVendor\nJoint (Own + Customer)\nJoint (Own + TPI)\nJoint (Own + Customer + TPI)",
+   "reqd": 1
+  },
+  {
+   "fieldname": "reference_standard",
+   "fieldtype": "Data",
+   "label": "Reference standard / clause"
+  },
+  {
+   "fieldname": "remarks",
+   "fieldtype": "Small Text",
+   "label": "Acceptance criteria / notes"
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "istable": 1,
+ "links": [],
+ "modified": "2026-12-26 14:10:00.000000",
+ "modified_by": "Administrator",
+ "module": "Anant",
+ "name": "Anant Quality Plan Point",
+ "owner": "Administrator",
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

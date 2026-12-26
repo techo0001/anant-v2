@@ -393,6 +393,15 @@ TEMPLATE_FIELDS = [
 		"depends_on": _ANANT_TEMPLATE,
 	},
 	{
+		"fieldname": "anant_quality_plan",
+		"label": "Source Quality Plan (QAP)",
+		"fieldtype": "Link",
+		"options": "Anant Quality Plan",
+		"insert_after": "anant_description",
+		"read_only": 1,
+		"depends_on": _ANANT_TEMPLATE,
+	},
+	{
 		"fieldname": "anant_rules",
 		"label": "Plan on tasks of",
 		"fieldtype": "Table",
@@ -428,6 +437,22 @@ TEMPLATE_POINT_FIELDS = [
 		"insert_after": "anant_unit",
 		"depends_on": _ANANT_PARENT,
 	},
+	{
+		"fieldname": "anant_inspection_level",
+		"label": "Inspection level (Anant)",
+		"fieldtype": "Select",
+		"options": "\nReview\nWitness\nHold",
+		"insert_after": "anant_required",
+		"depends_on": _ANANT_PARENT,
+	},
+	{
+		"fieldname": "anant_verifying_party",
+		"label": "Verifying party (Anant)",
+		"fieldtype": "Select",
+		"options": "\nOwn Team\nCustomer\nTPI\nVendor\nJoint (Own + Customer)\nJoint (Own + TPI)\nJoint (Own + Customer + TPI)",
+		"insert_after": "anant_inspection_level",
+		"depends_on": _ANANT_PARENT,
+	},
 ]
 READING_FIELDS = [
 	{
@@ -452,6 +477,24 @@ READING_FIELDS = [
 		"label": "Must pass",
 		"fieldtype": "Check",
 		"insert_after": "anant_unit",
+		"read_only": 1,
+		"depends_on": _ANANT_READING,
+	},
+	{
+		"fieldname": "anant_inspection_level",
+		"label": "Inspection level",
+		"fieldtype": "Select",
+		"options": "\nReview\nWitness\nHold",
+		"insert_after": "anant_required",
+		"read_only": 1,
+		"depends_on": _ANANT_READING,
+	},
+	{
+		"fieldname": "anant_verifying_party",
+		"label": "Verifying party",
+		"fieldtype": "Select",
+		"options": "\nOwn Team\nCustomer\nTPI\nVendor\nJoint (Own + Customer)\nJoint (Own + TPI)\nJoint (Own + Customer + TPI)",
+		"insert_after": "anant_inspection_level",
 		"read_only": 1,
 		"depends_on": _ANANT_READING,
 	},
