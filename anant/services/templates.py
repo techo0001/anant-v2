@@ -88,16 +88,11 @@ def point_row(point: dict, create: bool = True) -> dict:
 	elif answer == "Safe or not safe":
 		row["value"] = "Safe"
 	else:
-		row.update(range_criteria(point.get("min_value"), point.get("max_value")))
+		low, high = point.get("min_value"), point.get("max_value")
+		if low == 0 and high == 0:
+			low = high = None  # both left empty (stored as 0): no limits, not "must be exactly 0"
+		row.update(range_criteria(low, high))
 	return row
-
-
-def stored_limits(low, high) -> dict:
-	"""min_value and max_value for a check point read back from the database, where an empty number
-	is stored as 0: both 0 means no limits were set, not "must be exactly 0"."""
-	if not flt(low) and not flt(high):
-		return {"min_value": None, "max_value": None}
-	return {"min_value": low, "max_value": high}
 
 
 def range_criteria(low, high) -> dict:

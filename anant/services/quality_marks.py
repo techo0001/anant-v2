@@ -149,7 +149,7 @@ def _stage_hours(task: str | None, company: str | None = None, now=None) -> tupl
 		"Anant Activity",
 		filters={"task": task, "activity_type": "Stage change"},
 		fields=["on", "to_stage"],
-		order_by="`on` asc, creation asc",
+		order_by="on asc, creation asc",
 	)
 	if not rows:
 		return 0.0, 0.0

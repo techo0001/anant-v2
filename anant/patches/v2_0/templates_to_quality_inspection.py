@@ -59,7 +59,8 @@ def move_templates() -> dict:
 						"check_point": i.check_point,
 						"answer_type": i.answer_type,
 						"expected_value": i.expected_value,
-						**templates.stored_limits(i.min_value, i.max_value),
+						"min_value": i.min_value,
+						"max_value": i.max_value,
 						"unit": i.unit,
 						"required": i.required,
 					}
@@ -101,7 +102,8 @@ def move_readings():
 				"check_point": r.check_point,
 				"answer_type": r.answer_type,
 				"expected_value": r.expected_value,
-				**templates.stored_limits(r.min_value, r.max_value),
+				"min_value": r.min_value,
+				"max_value": r.max_value,
 				"unit": r.unit,
 				"required": r.required,
 			}

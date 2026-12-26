@@ -4791,10 +4791,10 @@ class TestReviewFixes(AnantTestCase):
 		task = self.make_task()
 		self.act("owner", task, "Start")
 		self.act("owner", task, "Submit for Review")
-		# Move directly to a state with no valid transition from Pending Review (e.g. Open) as PM
+		# Move directly to a state with no valid transition from Pending Review (To Do) as PM
 		frappe.set_user(u("pm"))
 		doc = frappe.get_doc("Task", task.name)
-		doc.workflow_state = "Open"
+		doc.workflow_state = "To Do"
 		self.assertRaises(frappe.PermissionError, doc.save)
 		frappe.set_user("Administrator")
 
@@ -4830,13 +4830,13 @@ class TestReviewFixes(AnantTestCase):
 
 	def test_postponed_check_blocks_duplicates_and_planned_blocks_stop_work(self):
 		task = self.make_task()
-		qc = checks.plan_check(task, "Test welding check")
+		qc = checks.plan_check(task, "Test panel check")
 		checks.open_check(qc)
 		frappe.set_user(u("qi"))
 		checks.postpone(qc.doctype, qc.name, add_days(today(), 2), "Waiting for gauge")
 		frappe.set_user("Administrator")
 		# Duplicate planned check is blocked while an existing check is Postponed
-		self.assertRaises(frappe.ValidationError, checks.plan_check, task, "Test welding check")
+		self.assertRaises(frappe.ValidationError, checks.plan_check, task, "Test panel check")
 
 		# Planned safety inspection cannot stop work before it is opened
 		sc = checks.plan_check(task, "Test height check")
@@ -4891,11 +4891,14 @@ class TestReviewFixes(AnantTestCase):
 
 		wf = frappe._dict(
 			transitions=[
-				frappe._dict(
-					state="Waiting for approval",
-					action="Approve",
-					allowed="Desk User",
-					condition=f"doc.company == \"Company A\" and frappe.session.user == {u('pm')!r}",
+				frappe.get_doc(
+					{
+						"doctype": "Workflow Transition",
+						"state": "Waiting for approval",
+						"action": "Approve",
+						"allowed": "Desk User",
+						"condition": f"doc.company == \"Company A\" and frappe.session.user == {u('pm')!r}",
+					}
 				)
 			]
 		)
@@ -4950,7 +4953,7 @@ class TestAnantV21Features(AnantTestCase):
 		).insert()
 
 	def test_baseline_freezes_and_survives_extension(self):
-		from frappe.utils import add_days, today
+		from frappe.utils import add_days, getdate, today
 
 		orig = add_days(today(), 5)
 		new_due = add_days(today(), 10)
@@ -4965,7 +4968,7 @@ class TestAnantV21Features(AnantTestCase):
 		frappe.set_user(u("pm"))
 		requests.decide_extension(ext.name, True, "Approved")
 		task.reload()
-		self.assertEqual(str(task.exp_end_date), str(new_due))
+		self.assertEqual(str(getdate(task.exp_end_date)), str(new_due))
 		self.assertEqual(str(task.anant_original_end_date), str(orig))
 
 	def test_quality_marks_stamps_phase1_metrics_on_done(self):
@@ -5133,9 +5136,14 @@ class TestAnantV21Features(AnantTestCase):
 	def test_blank_stored_limits_are_not_a_range(self):
 		from anant.services import templates
 
-		self.assertEqual(templates.range_criteria(**_limits(templates.stored_limits(0, 0))), {"numeric": 0})
-		self.assertEqual(templates.stored_limits(0, 5), {"min_value": 0, "max_value": 5})
-		self.assertEqual(templates.stored_limits(-5, 0), {"min_value": -5, "max_value": 0})
+		def point(low, high):
+			row = templates.point_row({"check_point": "Test point", "answer_type": "Reading", "min_value": low, "max_value": high})
+			return row["numeric"], row.get("min_value"), row.get("max_value")
+
+		self.assertEqual(point(0.0, 0.0), (0, None, None))
+		self.assertEqual(point(0, 5), (1, 0, 5))
+		self.assertEqual(point(-5, 0), (1, -5, 0))
+		self.assertEqual(point(None, 0)[0], 1)  # at most 0, given on its own, is a limit
 
 	def test_stage_hours_leave_out_nights_and_holidays(self):
 		from datetime import datetime, timedelta
@@ -5154,7 +5162,3 @@ class TestAnantV21Features(AnantTestCase):
 		with patch.object(sla, "agreement", return_value="SLA"), patch.object(frappe, "get_all", return_value=rows):
 			custom = quality_marks._working_hours("Company A")
 		self.assertEqual(quality_marks._working_seconds(start, end, set(), custom) / 3600, 2)
-
-
-def _limits(point):
-	return {"low": point["min_value"], "high": point["max_value"]}
