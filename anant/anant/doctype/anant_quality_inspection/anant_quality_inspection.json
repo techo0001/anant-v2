@@ -11,14 +11,18 @@
   "project",
   "company",
   "template",
+  "qap_reference",
   "cb1",
   "status",
   "inspector",
+  "inspector_party_type",
   "due_date",
   "recheck_of",
   "checked_on",
   "readings_section",
   "readings",
+  "witnesses_section",
+  "witnesses",
   "result_section",
   "notes",
   "cb2",
@@ -86,6 +90,15 @@
    "reqd": 1
   },
   {
+   "fieldname": "qap_reference",
+   "fieldtype": "Link",
+   "in_standard_filter": 1,
+   "label": "Quality Plan (QAP)",
+   "options": "Anant Quality Plan",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
    "fieldname": "cb1",
    "fieldtype": "Column Break"
   },
@@ -109,6 +122,14 @@
    "options": "User",
    "permlevel": 1,
    "search_index": 1
+  },
+  {
+   "default": "Own Team",
+   "fieldname": "inspector_party_type",
+   "fieldtype": "Select",
+   "in_standard_filter": 1,
+   "label": "Inspecting Party",
+   "options": "Own Team\nCustomer\nTPI\nVendor"
   },
   {
    "fieldname": "due_date",
@@ -139,6 +160,19 @@
    "fieldtype": "Table",
    "label": "Readings",
    "options": "Quality Inspection Reading"
+  },
+  {
+   "collapsible": 1,
+   "collapsible_depends_on": "eval:(doc.witnesses || []).length",
+   "fieldname": "witnesses_section",
+   "fieldtype": "Section Break",
+   "label": "Multi-Party Verification"
+  },
+  {
+   "fieldname": "witnesses",
+   "fieldtype": "Table",
+   "label": "Witness and Hold Point Sign-Offs",
+   "options": "Anant Inspection Witness"
   },
   {
    "fieldname": "result_section",
@@ -213,7 +247,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-26 13:30:00.000000",
+ "modified": "2026-12-26 15:00:00.000000",
  "modified_by": "Administrator",
  "module": "Anant",
  "name": "Anant Quality Inspection",

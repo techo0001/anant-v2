@@ -113,7 +113,25 @@ def suggested_templates(task) -> list[str]:
 		)
 	if not matched:
 		return []
-	return [t.name for t in templates.templates(kinds, names=matched)]
+	return [t.name for t in templates.templates(kinds, names=matched) if _qap_applies(t.name, task, values)]
+
+
+def _qap_applies(template: str, task, values: dict) -> bool:
+	"""A template's rules are alternatives: any one of them is enough. A template made from a Quality
+	Assurance Plan is for that plan's stage AND project (or project type) AND company, so all of
+	them have to match; otherwise one project's QAP would reach every project."""
+	plan = frappe.db.get_value(templates.TEMPLATE, template, "anant_quality_plan")
+	if not plan:
+		return True
+	company = frappe.db.get_value("Anant Quality Plan", plan, "company")
+	if company and task.get("company") and company != task.get("company"):
+		return False
+	rules = frappe.get_all(
+		"Anant Inspection Template Rule",
+		filters={"parenttype": templates.TEMPLATE, "parent": template},
+		fields=["applies_to", "value"],
+	)
+	return all(values.get(r.applies_to) == r.value for r in rules)
 
 
 def plan_from_rules(task):
@@ -138,6 +156,7 @@ def plan_check(task, template: str, quiet: bool = False):
 			return None
 		frappe.throw(_("{0} is already added to this task.").format(template))
 	check = frappe.get_doc({"doctype": doctype, "task": task.name, "template": template, "status": "Planned"})
+	_seed_qap_metadata(check)
 	check.insert(ignore_permissions=True)
 	return check
 
@@ -210,8 +229,34 @@ def copy_points(check):
 		check.append("readings", row)
 
 
+def _seed_qap_metadata(check):
+	"""Carry QAP link and Hold/Witness multi-party sign-off rows onto Quality Inspections."""
+	if check.doctype != "Anant Quality Inspection" or not check.get("template"):
+		return
+	if not check.get("qap_reference"):
+		qap_name = frappe.db.get_value(templates.TEMPLATE, check.template, "anant_quality_plan")
+		if qap_name:
+			check.qap_reference = qap_name
+	# the inspection points are copied when it opens, so the parties are read again then, unless
+	# someone has been named or has signed already
+	untouched = all(
+		w.status == "Pending" and not (w.user or w.representative_name or w.organization)
+		for w in check.get("witnesses") or []
+	)
+	if untouched:
+		check.set("witnesses", [])
+		from anant.services import qap
+
+		party_rows = qap.required_witness_parties(check.template)
+		for w in party_rows:
+			check.append("witnesses", w)
+		if len(party_rows) == 1 and not check.get("inspector_party_type"):
+			check.inspector_party_type = party_rows[0]["party_type"]
+
+
 def open_check(check, inspector: str | None = None):
 	copy_points(check)
+	_seed_qap_metadata(check)
 	check.status = "Open"
 	check.due_date = check.due_date or today()
 	check.opened_on = check.get("opened_on") or now_datetime()
@@ -407,7 +452,17 @@ def _finish(check, task):
 	from anant.services import rules
 
 	rules.check_inspection_result(check, task)
-	check.status = "Failed" if failed else "Passed"
+	witnesses = check.get("witnesses") or []
+	rejected_witnesses = [w for w in witnesses if cint(w.required) and w.status == "Rejected"]
+	pending_witnesses = [w.party_type for w in witnesses if cint(w.required) and w.status == "Pending"]
+	if not failed and not rejected_witnesses and pending_witnesses:
+		frappe.throw(
+			_("Sign-off is pending from: {0}. Use Record Witness Sign-Off on inspection {1}.").format(
+				", ".join(_(p) for p in pending_witnesses), check.name
+			),
+			title=_("Witness Sign-Off Pending"),
+		)
+	check.status = "Failed" if (failed or rejected_witnesses) else "Passed"
 	check.checked_on = now_datetime()
 	check.save(ignore_permissions=True)
 	kind = kind_of(check.doctype)
@@ -493,6 +548,16 @@ def raise_corrective_action(doctype: str, name: str):
 					"problem": (f"[{_(row.anant_severity)}] " if row.get("anant_severity") else "")
 					+ f"{row.specification}: {row.reading_value or ''}"
 					+ (f" ({row.anant_remarks})" if row.get("anant_remarks") else ""),
+					"status": "Open",
+					"responsible": responsible,
+				},
+			)
+	for w in check.get("witnesses") or []:
+		if cint(w.required) and w.status == "Rejected":
+			qa.append(
+				"resolutions",
+				{
+					"problem": _("Rejected by {0}: {1}").format(_(w.party_type), w.remarks or ""),
 					"status": "Open",
 					"responsible": responsible,
 				},
@@ -909,3 +974,62 @@ def open_planned(doctype: str, name: str):
 	if check.status != "Planned":
 		frappe.throw(_("Only a planned inspection can be opened."))
 	return open_check(check)
+
+
+@clears_acting_for
+def sign_off_witness(
+	name: str,
+	party_type: str,
+	decision: str,
+	remarks: str | None = None,
+	row_name: str | None = None,
+	representative_name: str | None = None,
+):
+	"""Record a party's (Own Team, Customer, TPI or Vendor) sign-off on a Quality Inspection: by the
+	person named on the row, or by a quality inspector or manager on the party's behalf, with the
+	name of its representative."""
+	if decision not in ("Approved", "Rejected"):
+		frappe.throw(_("Witness decision must be Approved or Rejected."))
+	if decision == "Rejected" and not (remarks or "").strip():
+		frappe.throw(_("Enter the reason for rejection."))
+	doctype = "Anant Quality Inspection"
+	frappe.db.get_value(doctype, name, "name", for_update=True)
+	check = frappe.get_doc(doctype, name)
+	task = frappe.get_doc("Task", check.task)
+	if check.status not in RECORDABLE:
+		frappe.throw(_("Witness sign-offs can only be recorded on open inspections."))
+	user = frappe.session.user
+	pending = [
+		w
+		for w in check.get("witnesses") or []
+		if w.status == "Pending" and w.party_type == party_type and (not row_name or w.name == row_name)
+	]
+	target = next((w for w in pending if w.user == user), None) or (pending[0] if pending else None)
+	if not target:
+		frappe.throw(_("No pending sign-off was found for {0}.").format(_(party_type)))
+	# separation of duties: the task's own people do not sign off its inspection
+	not_on_own_task(task, "inspect", frappe.PermissionError)
+	if target.user != user and user != "Administrator":
+		needs = (INSPECT["Quality"], MANAGE_CHECK["Quality"], CAN_DECIDE)
+		if not any(has_access(key, user, company=task.get("company")) for key in needs):
+			frappe.throw(
+				_("You are not permitted to sign off as {0} on this inspection.").format(_(party_type)),
+				frappe.PermissionError,
+			)
+		_load(doctype, name, needs=needs)  # the task's project, and any Out of Office cover
+
+	target.status = decision
+	target.signed_by = user
+	target.signed_on = now_datetime()
+	if remarks is not None:
+		target.remarks = remarks
+	if representative_name:
+		target.representative_name = representative_name
+	check.save(ignore_permissions=True)
+	activity.log(
+		task,
+		ACTIVITY["Quality"],
+		_("{0} sign-off on {1}: {2}").format(_(target.party_type), check.template, _(decision)),
+		reference=check,
+	)
+	return check

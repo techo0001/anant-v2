@@ -4930,8 +4930,8 @@ class TestReviewFixes(AnantTestCase):
 			)
 
 
-class TestAnantV21Features(AnantTestCase):
-	"""Phase 1 performance telemetry, cascade impact, Smart Focus ranking, and cross-project load."""
+class TestProjectTasks(AnantTestCase):
+	"""A project of its own for each test, and tasks in it."""
 
 	def setUp(self):
 		super().setUp()
@@ -4955,6 +4955,10 @@ class TestAnantV21Features(AnantTestCase):
 		return frappe.get_doc(
 			{"doctype": "Task", "subject": "Anant v2.1 test", "project": project, "anant_team": team, **values}
 		).insert()
+
+
+class TestAnantV21Features(TestProjectTasks):
+	"""Phase 1 performance telemetry, cascade impact, Smart Focus ranking, and cross-project load."""
 
 	def test_baseline_freezes_and_survives_extension(self):
 		from frappe.utils import add_days, getdate, today
@@ -5190,3 +5194,280 @@ class TestAnantV21Features(AnantTestCase):
 			self.assertIn(" ", old, "single words are shared with the rest of the desk")
 			self.assertIn(old, source, "nothing in Anant uses these words any more")
 			self.assertEqual(re.findall(r"\{\d\}", old), re.findall(r"\{\d\}", new), old)
+
+class TestAnantQAPWorkflow(TestProjectTasks):
+	"""QAP lifecycle: Excel/CSV import -> revision loop -> template conversion -> multi-party sign-off."""
+
+	def test_parse_qap_csv_and_xlsx_rows(self):
+		import io
+
+		import openpyxl
+
+		from anant.services import qap
+
+		csv_bytes = qap.sample_csv_content().encode("utf-8")
+		rows, warnings = qap.parse_qap_rows(csv_bytes, "vendor_qap.csv")
+		self.assertEqual(len(rows), 2)
+		self.assertEqual(warnings, [])
+		self.assertEqual(rows[0]["answer_type"], "Yes or no")
+		self.assertEqual(rows[1]["inspection_level"], "Hold")
+		self.assertEqual(rows[1]["verifying_party"], "Joint (Own + Customer + TPI)")
+		self.assertEqual(rows[1]["min_value"], 100.0)
+
+		wb = openpyxl.Workbook()
+		ws = wb.active
+		ws.append(["Parameter", "Answer Type", "Min", "Max", "Unit", "H/W/R", "Witness Party"])
+		ws.append(["Torque check", "Reading", 45, 55, "Nm", "H", "Third Party"])
+		ws.append(["Earthing continuity", "Yes/No", "", "", "", "W", "Own + Customer"])
+		buf = io.BytesIO()
+		wb.save(buf)
+		xrows, xwarn = qap.parse_qap_rows(buf.getvalue(), "vendor_qap.xlsx")
+		self.assertEqual(len(xrows), 2)
+		self.assertEqual(xwarn, [])
+		self.assertEqual(xrows[0]["inspection_level"], "Hold")
+		self.assertEqual(xrows[0]["verifying_party"], "TPI")
+		self.assertEqual(xrows[1]["inspection_level"], "Witness")
+		self.assertEqual(xrows[1]["verifying_party"], "Joint (Own + Customer)")
+
+	def test_qap_approval_auto_converts_template_and_supersedes_revision(self):
+		from anant.services import qap
+
+		frappe.set_user(u("pm"))
+		plan = frappe.get_doc(
+			{
+				"doctype": "Anant Quality Plan",
+				"plan_title": "Switchgear FAT QAP",
+				"source_party": "Vendor",
+				"company": self.company,
+				"project": self.project,
+				"auto_convert_on_approve": 1,
+				"points": [
+					{
+						"check_point": "IR test 5kV",
+						"answer_type": "Reading",
+						"min_value": 100,
+						"unit": "MOhm",
+						"required": 1,
+						"inspection_level": "Hold",
+						"verifying_party": "Joint (Own + Customer + TPI)",
+					},
+					{
+						"check_point": "Nameplate check",
+						"answer_type": "Yes or no",
+						"expected_value": "Yes",
+						"required": 1,
+						"inspection_level": "Review",
+						"verifying_party": "Own Team",
+					},
+				],
+			}
+		).insert(ignore_permissions=True)
+
+		qap.submit_plan(plan.name)
+		qap.request_revision(plan.name, "Add HV test clause")
+		self.assertEqual(frappe.db.get_value("Anant Quality Plan", plan.name, "status"), "Revision Requested")
+
+		qap.submit_plan(plan.name)
+		res = qap.approve_plan(plan.name, "Approved for execution")
+		self.assertEqual(res["status"], "Approved")
+		self.assertEqual(len(res["templates"]), 1)
+		tpl_v0 = res["templates"][0]
+		self.assertEqual(frappe.db.get_value("Quality Inspection Template", tpl_v0, "anant_quality_plan"), plan.name)
+		self.assertEqual(frappe.db.get_value("Quality Inspection Template", tpl_v0, "anant_disabled"), 0)
+
+		# Create Rev 1 and approve -> old QAP superseded & old template disabled
+		rev1 = qap.create_revision(plan.name)
+		self.assertEqual(rev1.revision_no, 1)
+		self.assertEqual(rev1.supersedes, plan.name)
+		qap.submit_plan(rev1.name)
+		res1 = qap.approve_plan(rev1.name)
+		self.assertEqual(res1["status"], "Approved")
+		self.assertEqual(frappe.db.get_value("Anant Quality Plan", plan.name, "status"), "Superseded")
+		self.assertEqual(frappe.db.get_value("Quality Inspection Template", tpl_v0, "anant_disabled"), 1)
+
+	def test_multi_party_witness_signoff_gate_on_quality_inspection(self):
+		from anant.services import checks, qap
+
+		frappe.set_user(u("pm"))
+		plan = frappe.get_doc(
+			{
+				"doctype": "Anant Quality Plan",
+				"plan_title": "TPI Hold QAP",
+				"source_party": "Customer",
+				"company": self.company,
+				"project": self.project,
+				"auto_convert_on_approve": 1,
+				"points": [
+					{
+						"check_point": "Hydrostatic pressure test",
+						"answer_type": "Reading",
+						"min_value": 10,
+						"max_value": 15,
+						"unit": "bar",
+						"required": 1,
+						"inspection_level": "Hold",
+						"verifying_party": "Joint (Own + TPI)",
+					}
+				],
+			}
+		).insert(ignore_permissions=True)
+		qap.submit_plan(plan.name)
+		res = qap.approve_plan(plan.name)
+		tpl_name = res["templates"][0]
+
+		task = self.task_in(self.project)
+		check = checks.plan_check(task, tpl_name)
+		checks.open_check(check, inspector=u("qi"))
+		check.reload()
+		self.assertEqual(check.qap_reference, plan.name)
+		parties = {w.party_type for w in check.witnesses}
+		self.assertEqual(parties, {"Own Team", "TPI"})
+
+		# Finishing without witness sign-offs must be blocked
+		frappe.set_user(u("qi"))
+		with self.assertRaises(frappe.ValidationError):
+			checks.save_readings(
+				check.doctype,
+				check.name,
+				[{"idx": 1, "reading": "12.5"}],
+				finish=True,
+			)
+
+		# Record both required witness sign-offs, then finish succeeds
+		checks.sign_off_witness(check.name, "Own Team", "Approved", "Verified at site")
+		checks.sign_off_witness(check.name, "TPI", "Approved", "Witnessed by TPI")
+		done = checks.save_readings(
+			check.doctype,
+			check.name,
+			[{"idx": 1, "reading": "12.5"}],
+			finish=True,
+		)
+		self.assertEqual(done.status, "Passed")
+
+	# ------------------------------------------------------------ what the plan's rules reach
+
+	def plan(self, **values):
+		point = {"check_point": f"Point {frappe.generate_hash(length=6)}", "answer_type": "Yes or no", "expected_value": "Yes"}
+		return frappe.get_doc(
+			{
+				"doctype": "Anant Quality Plan",
+				"plan_title": "Test QAP",
+				"company": self.company,
+				"project": self.project,
+				"points": [{**point, **values.pop("point", {})}],
+				**values,
+			}
+		).insert(ignore_permissions=True)
+
+	def approve(self, plan):
+		from anant.services import qap
+
+		qap.submit_plan(plan.name)
+		return qap.approve_plan(plan.name)["templates"][0]
+
+	def inspections(self, task, **filters):
+		return frappe.get_all("Anant Quality Inspection", filters={"task": task, **filters}, pluck="template")
+
+	def test_a_stage_point_reaches_only_that_stage_of_its_own_project(self):
+		stage = f"Stage {frappe.generate_hash(length=6)}"
+		frappe.get_doc({"doctype": "Task Type", "__newname": stage, "name": stage}).insert(ignore_permissions=True)
+		template = self.approve(self.plan(point={"stage_task_type": stage}))
+		self.assertEqual(self.inspections(self.task_in(self.project, type=stage).name), [template])
+		self.assertEqual(self.inspections(self.task_in(self.project).name), [], "another stage")
+		self.assertEqual(self.inspections(self.task_in(self.new_project(), type=stage).name), [], "another project")
+
+	def test_a_new_revision_replaces_inspections_not_opened_yet(self):
+		from anant.services import qap
+
+		task = self.task_in(self.project)
+		plan = self.plan(auto_plan_open_tasks=1)
+		first = self.approve(plan)
+		self.assertEqual(self.inspections(task.name, status="Planned"), [first])
+		a, b = qap.create_revision(plan.name), qap.create_revision(plan.name)
+		self.assertEqual((a.revision_no, b.revision_no), (1, 2))
+		self.approve(a)
+		last = self.approve(b)
+		self.assertEqual(self.inspections(task.name, status="Planned"), [last])
+		status = {n: frappe.db.get_value("Anant Quality Plan", n, "status") for n in (plan.name, a.name, b.name)}
+		self.assertEqual(status, {plan.name: "Superseded", a.name: "Superseded", b.name: "Approved"})
+
+	# ------------------------------------------------------------ who may do what
+
+	def test_status_cannot_be_set_by_hand(self):
+		from anant.services import qap
+
+		plan = self.plan(status="Approved", approved_by=u("pm"))
+		self.assertEqual((plan.status, plan.approved_by), ("Draft", None))
+		plan.status = "Approved"
+		plan.save(ignore_permissions=True)
+		self.assertEqual(frappe.db.get_value("Anant Quality Plan", plan.name, "status"), "Draft")
+		qap.submit_plan(plan.name)
+		plan.reload()
+		plan.points[0].check_point = "Changed after submission"
+		self.assertRaises(frappe.ValidationError, plan.save, ignore_permissions=True)
+		qap.approve_plan(plan.name)
+		self.assertRaises(frappe.ValidationError, frappe.delete_doc, "Anant Quality Plan", plan.name)
+
+	def test_people_on_the_approval_task_do_not_approve_and_readers_do_not_revise(self):
+		from anant.services import qap
+
+		frappe.set_user("Administrator")
+		task = self.make_task(owner="pm")
+		plan = self.plan(task=task.name)
+		qap.submit_plan(plan.name)
+		frappe.set_user(u("pm"))
+		self.assertRaises(frappe.PermissionError, qap.approve_plan, plan.name)
+		frappe.set_user("Administrator")
+		qap.approve_plan(plan.name)
+		frappe.set_user(u("owner"))
+		self.assertRaises(frappe.PermissionError, qap.create_revision, plan.name)
+
+	def test_import_reads_only_files_the_user_may_open(self):
+		from anant.services import qap
+
+		frappe.set_user("Administrator")
+		content = "Inspection Point,Min\nWall thickness,3 mm\nPaint finish,\n"
+		file = frappe.get_doc(
+			{"doctype": "File", "file_name": "qap.csv", "content": content, "is_private": 1}
+		).insert()
+		plan = self.plan()
+		frappe.set_user(u("pm"))
+		self.assertRaises(frappe.PermissionError, qap.import_points_from_file, plan.name, file.file_url)
+		frappe.set_user("Administrator")
+		out = qap.import_points_from_file(plan.name, file.file_url)
+		self.assertEqual(out["imported"], 2)
+		self.assertEqual(len(out["warnings"]), 1, "a limit that is not a number is reported, not read as 0")
+
+	def test_words_in_the_criteria_column_do_not_become_an_expected_reading(self):
+		from anant.services import qap
+
+		rows, _warnings = qap.parse_qap_rows(
+			"Parameter,Acceptance Criteria,Max\nCable laying,As per approved drawing,\nEarth resistance,,1\n", "q.csv"
+		)
+		self.assertEqual((rows[0]["answer_type"], rows[0]["expected_value"]), ("Yes or no", "Yes"))
+		self.assertEqual(rows[0]["remarks"], "As per approved drawing")
+		self.assertEqual((rows[1]["answer_type"], rows[1]["max_value"]), ("Reading", 1))
+
+	# ------------------------------------------------------------ sign-offs
+
+	def test_sign_off_rules(self):
+		template = self.approve(self.plan(point={"inspection_level": "Hold", "verifying_party": "Joint (Own + TPI)"}))
+		task = self.task_in(self.project)
+		check = frappe.get_doc("Anant Quality Inspection", {"task": task.name, "template": template})
+		checks.open_check(check, u("qi"))
+		frappe.set_user(u("owner"))
+		self.assertRaises(frappe.PermissionError, checks.sign_off_witness, check.name, "TPI", "Approved")
+		frappe.set_user(u("qi"))
+		self.assertRaises(frappe.ValidationError, checks.sign_off_witness, check.name, "TPI", "Rejected")
+		row = next(w.name for w in check.witnesses if w.party_type == "TPI")
+		checks.sign_off_witness(check.name, "TPI", "Rejected", "Surface rust", representative_name="A. Inspector")
+		self.assertRaises(
+			frappe.ValidationError, checks.sign_off_witness, check.name, "TPI", "Approved", row_name=row
+		)
+		done = checks.save_readings(check.doctype, check.name, [{"idx": 1, "reading": "Yes"}], finish=True)
+		self.assertEqual(done.status, "Failed")
+		action = checks.raise_corrective_action(check.doctype, check.name)
+		self.assertIn("Surface rust", action.resolutions[0].problem)
+		again = checks.create_recheck(check.doctype, check.name)
+		self.assertEqual({w.status for w in again.witnesses}, {"Pending"})
+		self.assertEqual(len(again.witnesses), 2)
