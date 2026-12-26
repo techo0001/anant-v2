@@ -5307,7 +5307,7 @@ class TestAnantQAPWorkflow(TestProjectTasks):
 		frappe.set_user(u("pm"))
 		plan = frappe.get_doc(
 			{
-				"doctype": "Anant Quality Plan",
+				"doctype": "Quality Plan",
 				"plan_title": "Switchgear FAT QAP",
 				"source_party": "Vendor",
 				"company": self.company,
@@ -5337,7 +5337,7 @@ class TestAnantQAPWorkflow(TestProjectTasks):
 
 		qap.submit_plan(plan.name)
 		qap.request_revision(plan.name, "Add HV test clause")
-		self.assertEqual(frappe.db.get_value("Anant Quality Plan", plan.name, "status"), "Revision Requested")
+		self.assertEqual(frappe.db.get_value("Quality Plan", plan.name, "status"), "Revision Requested")
 
 		qap.submit_plan(plan.name)
 		res = qap.approve_plan(plan.name, "Approved for execution")
@@ -5354,7 +5354,7 @@ class TestAnantQAPWorkflow(TestProjectTasks):
 		qap.submit_plan(rev1.name)
 		res1 = qap.approve_plan(rev1.name)
 		self.assertEqual(res1["status"], "Approved")
-		self.assertEqual(frappe.db.get_value("Anant Quality Plan", plan.name, "status"), "Superseded")
+		self.assertEqual(frappe.db.get_value("Quality Plan", plan.name, "status"), "Superseded")
 		self.assertEqual(frappe.db.get_value("Quality Inspection Template", tpl_v0, "anant_disabled"), 1)
 
 	def test_multi_party_witness_signoff_gate_on_quality_inspection(self):
@@ -5363,7 +5363,7 @@ class TestAnantQAPWorkflow(TestProjectTasks):
 		frappe.set_user(u("pm"))
 		plan = frappe.get_doc(
 			{
-				"doctype": "Anant Quality Plan",
+				"doctype": "Quality Plan",
 				"plan_title": "TPI Hold QAP",
 				"source_party": "Customer",
 				"company": self.company,
@@ -5423,7 +5423,7 @@ class TestAnantQAPWorkflow(TestProjectTasks):
 		point = {"check_point": f"Point {frappe.generate_hash(length=6)}", "answer_type": "Yes or no", "expected_value": "Yes"}
 		return frappe.get_doc(
 			{
-				"doctype": "Anant Quality Plan",
+				"doctype": "Quality Plan",
 				"plan_title": "Test QAP",
 				"company": self.company,
 				"project": self.project,
@@ -5461,7 +5461,7 @@ class TestAnantQAPWorkflow(TestProjectTasks):
 		self.approve(a)
 		last = self.approve(b)
 		self.assertEqual(self.inspections(task.name, status="Planned"), [last])
-		status = {n: frappe.db.get_value("Anant Quality Plan", n, "status") for n in (plan.name, a.name, b.name)}
+		status = {n: frappe.db.get_value("Quality Plan", n, "status") for n in (plan.name, a.name, b.name)}
 		self.assertEqual(status, {plan.name: "Superseded", a.name: "Superseded", b.name: "Approved"})
 
 	def test_limits_written_in_a_point_do_not_stop_the_approval(self):
@@ -5478,13 +5478,13 @@ class TestAnantQAPWorkflow(TestProjectTasks):
 		self.assertEqual((plan.status, plan.approved_by), ("Draft", None))
 		plan.status = "Approved"
 		plan.save(ignore_permissions=True)
-		self.assertEqual(frappe.db.get_value("Anant Quality Plan", plan.name, "status"), "Draft")
+		self.assertEqual(frappe.db.get_value("Quality Plan", plan.name, "status"), "Draft")
 		qap.submit_plan(plan.name)
 		plan.reload()
 		plan.points[0].check_point = "Changed after submission"
 		self.assertRaises(frappe.ValidationError, plan.save, ignore_permissions=True)
 		qap.approve_plan(plan.name)
-		self.assertRaises(frappe.ValidationError, frappe.delete_doc, "Anant Quality Plan", plan.name)
+		self.assertRaises(frappe.ValidationError, frappe.delete_doc, "Quality Plan", plan.name)
 
 	def test_people_on_the_approval_task_do_not_approve_and_readers_do_not_revise(self):
 		from anant.services import qap
@@ -5597,13 +5597,13 @@ class TestQualityMenu(AnantTestCase):
 		entries = self.dock_title()[1]
 		self.arrange()
 		links = self.links()
-		self.assertEqual(links.index("Anant Quality Plan"), links.index("Quality Inspection") + 1)
+		self.assertEqual(links.index("Quality Plan"), links.index("Quality Inspection") + 1)
 		self.assertEqual(self.site_layer().label, "Quality and Safety")
 		self.assertEqual(self.dock_title(), ("Quality and Safety", entries))
 		# ERPNext's own menu is not edited, and Anant's no longer lists the plans
 		self.assertEqual(frappe.db.get_value("Sidebar", self.address.sidebar, "title"), "Quality")
 		self.assertFalse(
-			frappe.db.exists("Sidebar Item", {"parenttype": "Sidebar", "link_to": "Anant Quality Plan"})
+			frappe.db.exists("Sidebar Item", {"parenttype": "Sidebar", "link_to": "Quality Plan"})
 		)
 		self.arrange()  # nothing doubles
 		self.assertEqual(self.links(), links)
@@ -5632,4 +5632,14 @@ class TestQualityMenu(AnantTestCase):
 		write_layer(self.address, None, None, label="QHSE")
 		self.arrange()
 		self.assertEqual(self.site_layer().label, "QHSE")
-		self.assertIn("Anant Quality Plan", self.links())
+		self.assertIn("Quality Plan", self.links())
+
+	def test_another_doctype_called_quality_plan_stops_the_update(self):
+		from anant.install import check_quality_plan_name
+
+		check_quality_plan_name()  # Anant's own is fine
+		frappe.db.set_value("DocType", "Quality Plan", "module", "Quality Management", update_modified=False)
+		try:
+			self.assertRaises(frappe.ValidationError, check_quality_plan_name)
+		finally:
+			frappe.db.set_value("DocType", "Quality Plan", "module", "Anant", update_modified=False)

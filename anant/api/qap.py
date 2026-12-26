@@ -1,4 +1,4 @@
-"""Whitelisted endpoints for Anant Quality Plans (QAP) and multi-party witness verification."""
+"""Whitelisted endpoints for Quality Plans (QAP) and multi-party witness verification."""
 
 import frappe
 from frappe.utils import cint

@@ -396,7 +396,7 @@ TEMPLATE_FIELDS = [
 		"fieldname": "anant_quality_plan",
 		"label": "Source Quality Plan (QAP)",
 		"fieldtype": "Link",
-		"options": "Anant Quality Plan",
+		"options": "Quality Plan",
 		"insert_after": "anant_description",
 		"read_only": 1,
 		"no_copy": 1,
@@ -627,6 +627,7 @@ WORKFLOW_ACTIONS = [
 
 def before_install():
 	check_versions()
+	check_quality_plan_name()
 
 
 def check_versions():
@@ -639,6 +640,18 @@ def check_versions():
 		)
 	if "erpnext" not in frappe.get_installed_apps():
 		frappe.throw(_("Install the Projects app before Anant."))
+
+
+def check_quality_plan_name():
+	"""Quality Plan has no "Anant" in its name, so a site may have made a doctype of the same name itself.
+	Syncing Anant's over it would change that one's fields: stop before anything is touched."""
+	names = ("Quality Plan", "Quality Plan Point", "Quality Plan Template Link")
+	for name in frappe.get_all("DocType", filters={"name": ["in", names], "module": ["!=", "Anant"]}, pluck="name"):
+		frappe.throw(
+			_("This site already has another DocType called {0}. Rename it before installing or updating Anant.").format(
+				name
+			)
+		)
 
 
 def after_install():

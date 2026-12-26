@@ -19,7 +19,7 @@ CONTROLLED = (
 EDITABLE = ("Draft", "Revision Requested")
 
 
-class AnantQualityPlan(Document):
+class QualityPlan(Document):
 	def validate(self):
 		if self.project and not self.company:
 			self.company = frappe.db.get_value("Project", self.project, "company")

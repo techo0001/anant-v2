@@ -1,4 +1,4 @@
-frappe.ui.form.on("Anant Quality Plan", {
+frappe.ui.form.on("Quality Plan", {
 	refresh(frm) {
 		frm.add_custom_button(
 			__("Download QAP CSV Template"),
@@ -144,7 +144,7 @@ frappe.ui.form.on("Anant Quality Plan", {
 						freeze: true,
 						callback(r) {
 							if (r.message && r.message.name) {
-								frappe.set_route("Form", "Anant Quality Plan", r.message.name);
+								frappe.set_route("Form", "Quality Plan", r.message.name);
 							}
 						},
 					});

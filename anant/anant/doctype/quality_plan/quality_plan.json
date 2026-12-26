@@ -152,7 +152,7 @@
    "fieldname": "supersedes",
    "fieldtype": "Link",
    "label": "Supersedes QAP",
-   "options": "Anant Quality Plan",
+   "options": "Quality Plan",
    "read_only": 1,
    "no_copy": 1
   },
@@ -186,7 +186,7 @@
    "fieldname": "points",
    "fieldtype": "Table",
    "label": "Inspection Points",
-   "options": "Anant Quality Plan Point"
+   "options": "Quality Plan Point"
   },
   {
    "fieldname": "approval_section",
@@ -257,7 +257,7 @@
    "fieldname": "generated_templates",
    "fieldtype": "Table",
    "label": "Generated Templates",
-   "options": "Anant Quality Plan Template Link",
+   "options": "Quality Plan Template Link",
    "read_only": 1,
    "no_copy": 1
   }
@@ -269,10 +269,10 @@
    "link_fieldname": "qap_reference"
   }
  ],
- "modified": "2026-12-26 15:00:00.000000",
+ "modified": "2026-12-26 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Anant",
- "name": "Anant Quality Plan",
+ "name": "Quality Plan",
  "owner": "Administrator",
  "permissions": [
   {
