@@ -4,7 +4,7 @@
  "creation": "2026-12-11 18:00:00.000000",
  "doctype": "DocType",
  "engine": "InnoDB",
- "description": "Task shares Anant gave to people outside the team, and why. Each is taken back when its reason closes.",
+ "description": "Temporary task access granted by Anant to users not assigned to the task. Revoked automatically when no longer required.",
  "field_order": [
   "task",
   "user",
@@ -51,26 +51,26 @@
   {
    "fieldname": "reference_doctype",
    "fieldtype": "Link",
-   "label": "For record type",
+   "label": "Reference Type",
    "options": "DocType"
   },
   {
    "fieldname": "reference_name",
    "fieldtype": "Dynamic Link",
-   "label": "For record",
+   "label": "Reference",
    "options": "reference_doctype"
   },
   {
    "default": "Now",
    "fieldname": "shared_on",
    "fieldtype": "Datetime",
-   "label": "Shared on"
+   "label": "Shared On"
   }
  ],
  "in_create": 1,
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-22 13:30:00.000000",
+ "modified": "2026-12-26 13:30:00.000000",
  "modified_by": "Administrator",
  "module": "Anant",
  "name": "Anant Task Share",

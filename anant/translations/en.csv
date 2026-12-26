@@ -1,0 +1,37 @@
+Hand over,Task Handover
+Leave this task,Task Exit
+Leave task,Task Exit
+Hand Over,Task Handover
+Leave a Task,Task Exit
+Out of office,Out of Office
+Maximum hand overs per task,Maximum handovers per task
+Hand over instructions required,Handover instructions required
+Stand-in must belong to the same company,Delegate must belong to the same company
+Waiting for approval,Pending Approval
+Waiting for answer,Pending Response
+Waiting for new owner,Pending Acceptance
+Waiting for review,Pending Review
+Sent back,Returned for Amendment
+Changes needed,Amendment Required
+Not started,Not Started
+In progress,In Progress
+In review,Under Review
+To do,To Do
+Final decision,Final Decision
+Recommended approval,Approval Recommended
+Recommended changes,Amendment Recommended
+Passed on,Forwarded
+Stage change,Stage Change
+Team change,Assignment Change
+Quality inspection,Quality Inspection
+Safety inspection,Safety Inspection
+Stop work,Stop Work
+Deadline extension,Deadline Extension
+Connected app,Connected Application
+Ask for a reason,Reason required
+No reason,No reason required
+Yes or no,Yes / No
+Safe or not safe,Safe / Not Safe
+Not safe,Not Safe
+New due date {0},Revised due date: {0}
+More time approved on {0},Deadline extension approved: {0}

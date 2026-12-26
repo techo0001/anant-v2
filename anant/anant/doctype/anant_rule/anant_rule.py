@@ -31,7 +31,7 @@ class AnantRule(Document):
 				)
 		refers = any(r.if_not_met == rules.REFER for r in self.limits)
 		if refers and not self.higher_approver_role:
-			frappe.throw(_("Set the Higher Approver Role: a limit refers requests to a higher approver."))
+			frappe.throw(_("Higher Approver Role is required because a limit refers requests to a higher approver."))
 		if not refers:
 			self.higher_approver_role = None
 		if self.feature == rules.OUT_OF_OFFICE:

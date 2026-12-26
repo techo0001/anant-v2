@@ -66,7 +66,7 @@
    "fetch_from": "task.subject",
    "fieldname": "task_subject",
    "fieldtype": "Data",
-   "label": "Task name",
+   "label": "Task Subject",
    "read_only": 1
   },
   {
@@ -112,7 +112,7 @@
    "fieldname": "to_user",
    "fieldtype": "Link",
    "in_list_view": 1,
-   "label": "New owner",
+   "label": "New Task Owner",
    "mandatory_depends_on": "eval:doc.handover_type=='Hand over'",
    "options": "User"
   },
@@ -128,16 +128,16 @@
    "reqd": 1
   },
   {
-   "description": "What the new owner needs to know to carry on: where things stand, what is left, who to talk to.",
+   "description": "Current status, pending work and key contacts for the new Task Owner.",
    "fieldname": "instructions",
    "fieldtype": "Text",
-   "label": "Hand over instructions"
+   "label": "Handover Instructions"
   },
   {
    "depends_on": "eval:doc.handover_type=='Leave this task'",
    "fieldname": "checklist_section",
    "fieldtype": "Section Break",
-   "label": "Before you leave"
+   "label": "Exit Checklist"
   },
   {
    "fieldname": "checklist",
@@ -153,20 +153,20 @@
   {
    "fieldname": "accepted_on",
    "fieldtype": "Datetime",
-   "label": "Accepted on",
+   "label": "Accepted On",
    "read_only": 1
   },
   {
    "fieldname": "decided_by",
    "fieldtype": "Link",
-   "label": "Approved by",
+   "label": "Approved By",
    "options": "User",
    "read_only": 1
   },
   {
    "fieldname": "decided_on",
    "fieldtype": "Datetime",
-   "label": "Decided on",
+   "label": "Decided On",
    "read_only": 1
   },
   {
@@ -176,7 +176,7 @@
   {
    "fieldname": "response_notes",
    "fieldtype": "Small Text",
-   "label": "Notes",
+   "label": "Remarks",
    "read_only": 1
   },
   {
@@ -203,7 +203,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-25 12:00:00.000000",
+ "modified": "2026-12-26 13:30:00.000000",
  "modified_by": "Administrator",
  "module": "Anant",
  "name": "Anant Handover",

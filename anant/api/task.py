@@ -160,7 +160,7 @@ def panel(task: str):
 	if checks.hide_inspector(doc):
 		for c in check_rows:
 			c.inspector = None
-			c.inspector_name = _("Assigned inspector")
+			c.inspector_name = _("Assigned Inspector")
 	from anant.events.task import dependency_links
 
 	deps = dependency_links([doc.name]).get(doc.name) or {"waits_for": [], "needed_by": []}
@@ -236,16 +236,16 @@ def move(task: str, action: str, notes: str | None = None):
 	if wf_name and workflows.broken_conditions(frappe.get_cached_doc("Workflow", wf_name[0])):
 		frappe.throw(
 			_(
-				"The active task workflow '{0}' has steps that read old records which are no longer on "
-				"this site, so tasks cannot move. An Anant administrator can fix this in Anant Settings > "
-				"Workflows: press 'Make a working copy', check its meanings and enable it."
+				"The active task workflow '{0}' has transitions that refer to records no longer available "
+				"on this site, so tasks cannot progress. An Anant administrator can resolve this in Anant "
+				"Settings > Workflows: select 'Create Working Copy', verify its status categories and enable it."
 			).format(wf_name[0]),
-			title=_("Workflow needs a working copy"),
+			title=_("Working Copy Required"),
 		)
 	if workflows.state_field():
 		step = next((t for t in workflows.transitions_for(doc) if t["action"] == action), None)
 		if not step:
-			frappe.throw(_("The step '{0}' is not open to you on this task.").format(_(action)), frappe.PermissionError)
+			frappe.throw(_("You are not permitted to perform '{0}' on this task.").format(_(action)), frappe.PermissionError)
 	else:
 		doc.check_permission("write")  # Anant's own steps save the task directly
 		step = workflows.no_workflow_step(doc, action)
@@ -265,7 +265,7 @@ def move(task: str, action: str, notes: str | None = None):
 		return {"stage": frappe.db.get_value("Task", doc.name, "anant_stage")}
 	sends_back = bool(step.get("needs_reason")) if step else workflows.needs_reason(action, None)
 	if sends_back and not (notes or "").strip():
-		frappe.throw(workflows.reason_needed_message(action), title=_("Reason needed"))
+		frappe.throw(workflows.reason_needed_message(action), title=_("Reason Required"))
 	frappe.flags.anant_submission_notes = None if sends_back else (notes or None)
 	try:
 		if sends_back:
@@ -373,7 +373,7 @@ def check_detail(doctype: str, name: str):
 		or checks.can_manage(kind)
 		or doc.has_permission("read")
 	):
-		frappe.throw(_("Not permitted"), frappe.PermissionError)
+		frappe.throw(_("Not Permitted"), frappe.PermissionError)
 	task = frappe.get_doc("Task", doc.task)
 	require_access(task)
 	out = _check_view(doc)
@@ -381,7 +381,7 @@ def check_detail(doctype: str, name: str):
 	if doc.recheck_of:
 		out.previous = _check_view(frappe.get_doc(doctype, doc.recheck_of))
 	if checks.hide_inspector(task):
-		out.inspector_name = _("Assigned inspector")
+		out.inspector_name = _("Assigned Inspector")
 		# who saved the check is its inspector too, so the record's own user fields go as well
 		for d in [out, out.get("previous")]:
 			if not d:
@@ -561,7 +561,7 @@ def fix_list(quality_action: str):
 			or qa.has_permission("read")
 		)
 		if not allowed:
-			frappe.throw(_("Not permitted"), frappe.PermissionError)
+			frappe.throw(_("Not Permitted"), frappe.PermissionError)
 	else:
 		qa.check_permission("read")
 	return {
@@ -644,7 +644,7 @@ def drawer_detail(task: str):
 		if hide and a.activity_type in checks.INSPECTOR_ACTIVITY:
 			# blind audit: the task's people do not see who checked or stopped the work
 			a.user = None
-			a.user_name = _("Assigned inspector")
+			a.user_name = _("Assigned Inspector")
 		else:
 			a.user_name = full_name(a.user)
 	out["can_handover"] = (
@@ -664,7 +664,7 @@ def add_comment(task: str, content: str):
 	require_access(doc)
 	text = (content or "").strip()
 	if not text:
-		frappe.throw(_("Write a comment first."))
+		frappe.throw(_("Enter a comment."))
 	html = frappe.utils.escape_html(text).replace("\n", "<br>")
 	comment = doc.add_comment("Comment", html, comment_email=frappe.session.user, comment_by=frappe.session.user)
 	return {"name": comment.name}
@@ -693,9 +693,9 @@ def _bulk(tasks, fn, key: str = CAN_DECIDE) -> dict:
 	require_any_access(key)
 	names = frappe.parse_json(tasks) if isinstance(tasks, str) else (tasks or [])
 	if not names:
-		frappe.throw(_("Pick at least one task."))
+		frappe.throw(_("Select at least one task."))
 	if len(names) > 200:
-		frappe.throw(_("Pick at most 200 tasks at a time."))
+		frappe.throw(_("A maximum of 200 tasks can be selected at a time."))
 	out = {"succeeded": [], "failed": []}
 	for name in names:
 		sp = f"anant_bulk_{frappe.generate_hash(length=8)}"
@@ -714,7 +714,7 @@ def _bulk(tasks, fn, key: str = CAN_DECIDE) -> dict:
 			else:
 				# an unexpected error: keep the details in the Error Log, not on the screen
 				frappe.log_error(title=f"Anant bulk action failed on {name}")
-				error = _("Something went wrong. The details are in the Error Log.")
+				error = _("An error occurred. Refer to the Error Log for details.")
 			out["failed"].append({"task": name, "error": error})
 		finally:
 			clear_action_flags()  # nothing one task set can reach the next
@@ -729,11 +729,11 @@ def bulk_assign_owner(tasks: str | list, owner: str):
 	from anant.services.access import user_can_access_project
 
 	if not owner or not frappe.db.get_value("User", owner, "enabled"):
-		frappe.throw(_("Pick an active user as the owner."))
+		frappe.throw(_("Select an active user as the Task Owner."))
 
 	def run(doc):
 		if not user_can_access_project(owner, doc.project, doc.company):
-			frappe.throw(_("{0} cannot see this project.").format(full_name(owner)))
+			frappe.throw(_("{0} does not have access to this project.").format(full_name(owner)))
 		current = team_service.task_owner(doc)
 		if current == owner:
 			return
@@ -782,7 +782,7 @@ def bulk_move(tasks: str | list, stage: str | None = None, notes: str | None = N
 			frappe.throw(_("Unknown stage {0}.").format(stage))
 		rework, closed = stage == STAGE_CHANGES, stage == STAGE_DONE
 	if rework and not (notes or "").strip():
-		frappe.throw(_("Please enter the reason for amendment."))
+		frappe.throw(_("Reason for amendment is required."))
 
 	def run(doc):
 		open_round = reviews.open_round(doc.name)
@@ -796,7 +796,7 @@ def bulk_move(tasks: str | list, stage: str | None = None, notes: str | None = N
 			step = next((t for t in workflows.transitions_for(doc) if t["next_state"] == state), None)
 			if not step:
 				frappe.throw(
-					_("The task workflow has no step from '{0}' to '{1}' that you can use.").format(workflows.task_state(doc), state)
+					_("The task workflow has no transition from '{0}' to '{1}' available to you.").format(workflows.task_state(doc), state)
 				)
 			workflows.run_step(doc.name, step["action"])
 			return
@@ -830,7 +830,7 @@ def set_delegation(to_user: str, from_date: str, to_date: str, reason: str | Non
 	# nothing is handed on until they accept (answer_delegation)
 	activity.notify(
 		to_user,
-		_("{0} has asked you to act for them from {1} to {2}").format(full_name(frappe.session.user), from_date, to_date),
+		_("{0} has nominated you as delegate from {1} to {2}").format(full_name(frappe.session.user), from_date, to_date),
 		doc=doc,
 		message=reason,
 		link=answer_link(doc),
@@ -844,12 +844,12 @@ def answer_delegation(name: str, accept: int, notes: str | None = None):
 	declines (and it ends)."""
 	doc = frappe.get_doc("Anant Delegation", name)
 	if doc.to_user != frappe.session.user:
-		frappe.throw(_("Only {0} can answer this.").format(full_name(doc.to_user)), frappe.PermissionError)
+		frappe.throw(_("Only {0} can respond to this request.").format(full_name(doc.to_user)), frappe.PermissionError)
 	if not doc.active or doc.status != "Waiting for answer":
-		frappe.throw(_("This out of office was already answered or ended."))
+		frappe.throw(_("This delegation has already been responded to or has ended."))
 	accept = bool(int(accept))
 	if not accept and not (notes or "").strip():
-		frappe.throw(_("Say why you are declining."))
+		frappe.throw(_("Enter the reason for declining."))
 	doc.status = "Accepted" if accept else "Declined"
 	doc.answer_notes = (notes or "").strip() or None
 	if not accept:
@@ -862,7 +862,7 @@ def answer_delegation(name: str, accept: int, notes: str | None = None):
 
 	activity.notify(
 		doc.from_user,
-		(_("{0} accepted to act for you from {1} to {2}") if accept else _("{0} declined to act for you from {1} to {2}")).format(
+		(_("{0} accepted the delegation from {1} to {2}") if accept else _("{0} declined the delegation from {1} to {2}")).format(
 			full_name(doc.to_user), doc.from_date, doc.to_date
 		),
 		doc=doc,
@@ -875,7 +875,7 @@ def answer_delegation(name: str, accept: int, notes: str | None = None):
 def end_delegation(name: str):
 	doc = frappe.get_doc("Anant Delegation", name)
 	if doc.from_user != frappe.session.user and not has_access(CAN_SETUP, own_only=True):
-		frappe.throw(_("Only the person who is away can end this."), frappe.PermissionError)
+		frappe.throw(_("Only the user who is out of office can end this delegation."), frappe.PermissionError)
 	doc.active = 0
 	doc.save(ignore_permissions=True)  # takes back the roles it gave (AnantDelegation.on_update)
 	return {"ok": 1}
@@ -913,7 +913,7 @@ def check_certificate(doctype: str, name: str):
 		task.check_permission("read")
 	require_access(task)
 	if check.status not in RESULT_CHECK_STATUSES:
-		frappe.throw(_("A certificate is made once the inspection is finished."))
+		frappe.throw(_("The certificate is available once the inspection is completed."))
 	fmt = "Anant Safety Certificate" if kind == "Safety" else "Anant Quality Certificate"
 	frappe.flags.ignore_print_permissions = True
 	try:

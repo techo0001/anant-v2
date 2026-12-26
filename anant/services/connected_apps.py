@@ -267,7 +267,7 @@ def _owner(owner: str | None, reference) -> str:
 	for user in (owner, getattr(reference, "owner", None), frappe.session.user):
 		if user and user != "Guest" and frappe.db.get_value("User", user, "enabled"):
 			return user
-	frappe.throw(_("No enabled user to own this task."), title=_("Task Owner needed"))
+	frappe.throw(_("No active user is available to be the Task Owner."), title=_("Task Owner Required"))
 
 
 def _all_or_nothing(fn, *args, **kwargs):
@@ -338,14 +338,14 @@ def _save_task(
 		except (frappe.ValidationError, frappe.PermissionError) as e:
 			frappe.db.rollback(save_point="anant_connected_app")
 			frappe.clear_last_message()
-			refused = str(e) or _("Anant's checks did not allow it")
+			refused = str(e) or _("not permitted by Anant validation")
 			doc = _prepare(app, values, task, owner, reference)
 			doc.save(ignore_permissions=True)
 	else:
 		doc.save(ignore_permissions=True)
 
 	if refused:
-		summary = _("{0} asked to move the task to {1}. It stays at {2}: {3}").format(
+		summary = _("{0} requested a move to {1}. The task remains at {2}: {3}").format(
 			label, _(stage), _(doc.anant_stage or ""), refused
 		)
 	elif stage and workflow_on:
@@ -493,8 +493,8 @@ def _add_planned_people(app: str, task: str, users: list[str], reference=None) -
 		activity.log(
 			frappe.get_doc("Task", task),
 			ACTIVITY_TYPE,
-			_("{0} planned {1} for this task, but they could not join: {2}").format(
-				app_label(app), ", ".join(added), str(e) or _("Anant's checks did not allow it")
+			_("{1} planned in {0} could not be assigned to this task: {2}").format(
+				app_label(app), ", ".join(added), str(e) or _("not permitted by Anant validation")
 			)[:1000],
 			reference=reference,
 		)
@@ -502,7 +502,7 @@ def _add_planned_people(app: str, task: str, users: list[str], reference=None) -
 	activity.log(
 		doc,
 		ACTIVITY_TYPE,
-		_("{0} planned {1} for this task, so they joined its team.").format(
+		_("{1} assigned to this task from the plan in {0}.").format(
 			app_label(app), ", ".join(frappe.utils.get_fullname(u) for u in added)
 		)[:1000],
 		reference=reference,
@@ -592,7 +592,7 @@ def eps_presets() -> list[dict]:
 			"share_table": "anant_team",
 			"share_column": "share",
 			"description": _(
-				"Splits a task's points by the shares of work in its Anant team (Users tab). Shares always add up to 100%."
+				"Distributes the points of a task by the work shares of its assigned users (Users tab). Shares always total 100%."
 			),
 		}
 	]

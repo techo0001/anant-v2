@@ -13,7 +13,7 @@ def execute(filters=None):
 
 def columns():
 	return [
-		{"fieldname": "check_point", "label": _("Inspection point"), "fieldtype": "Data", "width": 320},
+		{"fieldname": "check_point", "label": _("Inspection Point"), "fieldtype": "Data", "width": 320},
 		{"fieldname": "failures", "label": _("Failures"), "fieldtype": "Int", "width": 100},
 	]
 
@@ -39,6 +39,6 @@ def summary(data):
 		]
 	fp = data["first_pass"]
 	out.append(
-		{"value": percent(fp["checks_percent"]), "label": _("Passed first time"), "datatype": "Percent", "indicator": "Blue"}
+		{"value": percent(fp["checks_percent"]), "label": _("First-Pass Accepted"), "datatype": "Percent", "indicator": "Blue"}
 	)
 	return out

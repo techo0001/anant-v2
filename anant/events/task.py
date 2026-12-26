@@ -46,7 +46,7 @@ def validate(doc, method=None):
 		if not _owner_exempt(doc) and not team.task_owner(doc):
 			frappe.throw(
 				_("Assign a Task Owner in the Users tab before creating this task."),
-				title=_("Task Owner needed"),
+				title=_("Task Owner Required"),
 			)
 	team.validate(doc)
 
@@ -128,18 +128,18 @@ def _check_team_change(doc):
 			return
 		if [r.user for r in rows] != [me]:
 			frappe.throw(
-				_("You can make tasks for yourself only. Ask a project manager to add a Task Owner or collaborators."),
+				_("You can create tasks only for yourself. Contact a project manager to assign another Task Owner or collaborators."),
 				frappe.PermissionError,
-				title=_("Not allowed"),
+				title=_("Not Permitted"),
 			)
 		rows[0].member_role, rows[0].share = team.OWNER, 100
 		return
 	before = doc.get_doc_before_save()
 	if before is not None and _team_key(before) != _team_key(doc):
 		frappe.throw(
-			_("Only people with the Assign task users permission can change the Task Owner or collaborators. Use Request collaboration to ask someone to join."),
+			_("Only users with the permission to assign users to tasks can change the Task Owner or collaborators. Use Request Collaboration to invite a collaborator."),
 			frappe.PermissionError,
-			title=_("Not allowed"),
+			title=_("Not Permitted"),
 		)
 
 
@@ -213,9 +213,9 @@ def _check_protected_fields(doc, before):
 		return
 	labels = ", ".join(_(frappe.get_meta("Task").get_label(f)) for f in changed)
 	frappe.throw(
-		_("Only a project manager can change {0} on a task. Use the Anant requests (for example Deadline Extension) instead.").format(labels),
+		_("Only a project manager can change {0} on a task. Submit the relevant request instead, for example Deadline Extension.").format(labels),
 		frappe.PermissionError,
-		title=_("Not allowed"),
+		title=_("Not Permitted"),
 	)
 
 
@@ -268,8 +268,8 @@ def _check_mapped_state(doc, old_state, wf_map):
 		return
 	if workflows.state_row(doc, wf_map) is None:
 		frappe.throw(
-			_("The workflow state '{0}' is not set up in Anant yet. An administrator has to set its Meaning in Anant in the Workflow builder before tasks can move there.").format(new_state),
-			title=_("State not set up"),
+			_("Workflow state '{0}' is not configured in Anant. An administrator must set its Status Category in the Workflow Builder before tasks can move to it.").format(new_state),
+			title=_("State Not Configured"),
 		)
 
 
@@ -290,7 +290,7 @@ def _check_self_approval(doc, before, old_state):
 	]
 	steps = [t for t in steps if not t.condition or is_transition_condition_satisfied(t, before)]
 	if steps and not any(has_approval_access(user, before, t) for t in steps):
-		frappe.throw(_("Self approval is not allowed"), frappe.PermissionError)
+		frappe.throw(_("Self-approval is not permitted"), frappe.PermissionError)
 
 
 def _check_one_level(doc, before, wf_map):
@@ -315,29 +315,29 @@ def _gate(doc, before, old_stage, new_stage, wf_map):
 		owner = team.task_owner(doc)
 		if not owner or not frappe.db.get_value("User", owner, "enabled"):
 			frappe.throw(
-				_("Assign a Task Owner before starting work on this task."), title=_("Task Owner needed")
+				_("Assign a Task Owner before starting work on this task."), title=_("Task Owner Required")
 			)
 		_check_dependencies(doc)
 	if new_stage == STAGE_CHANGES and old_stage != STAGE_CHANGES:
 		if not (frappe.flags.get("anant_amendment_notes") or reviews.amendment_remarks(doc)):
 			frappe.throw(
-				_("Please enter the reason for amendment. Use the Send back button, or fill in Amendment Remarks and save before you use the workflow action."),
-				title=_("Reason for amendment needed"),
+				_("Reason for amendment is required. Use the return action, or enter Amendment Remarks and save before performing the workflow action."),
+				title=_("Reason for Amendment Required"),
 			)
 	stopper = checks.stopping_check(doc.name)
 	if stopper and new_stage != STAGE_CANCELLED:
 		frappe.throw(
 			_(
-				"Work on this task is stopped by safety inspection {0}. A safety re-inspection has to pass first."
+				"Stop Work Order in force under safety inspection {0}. A safety re-inspection must be passed first."
 			).format(stopper),
-			title=_("Work stopped"),
+			title=_("Work Stopped"),
 		)
 	if new_stage == STAGE_DONE and old_stage != STAGE_DONE:
 		blocking = checks.blocking_checks(doc.name)
 		if blocking:
 			frappe.throw(
-				_("These inspections have to pass before the task is done: {0}").format(", ".join(blocking)),
-				title=_("Inspections not passed"),
+				_("The following inspections must be passed before the task can be completed: {0}").format(", ".join(blocking)),
+				title=_("Inspections Pending"),
 			)
 	old_row = workflows.state_row(before, wf_map)
 	reviews.validate_stage_move(doc, old_stage, new_stage, old_row)
@@ -433,10 +433,10 @@ def _check_dependencies(doc):
 	]
 	if waiting:
 		frappe.throw(
-			_("This task depends on {0}, which is not done yet.").format(
+			_("This task depends on {0}, which is not yet completed.").format(
 				", ".join(f"{t.subject} ({t.name})" for t in waiting)
 			),
-			title=_("Blocked by other tasks"),
+			title=_("Blocked by Dependencies"),
 		)
 
 

@@ -95,10 +95,10 @@ def apply_requested_stage(doc, before, stage: str):
 			_apply_state_update(doc, t["next_state"])
 			return
 	frappe.throw(
-		_("The task workflow has no step from '{0}' to '{1}' that you can use.").format(
+		_("The task workflow has no transition from '{0}' to '{1}' available to you.").format(
 			task_state(before), _(stage)
 		),
-		title=_("Cannot move task"),
+		title=_("Task Cannot Be Moved"),
 	)
 
 
@@ -639,10 +639,10 @@ def check_map_fatal(wf_map) -> list[str]:
 	mapped = {r.workflow_state: r for r in wf_map.states}
 	for s in wf.states:
 		if s.state not in mapped:
-			problems.append(_("State '{0}' is not set up in Anant yet.").format(s.state))
+			problems.append(_("State '{0}' is not configured in Anant.").format(s.state))
 	for state in mapped:
 		if state not in {s.state for s in wf.states}:
-			problems.append(_("State '{0}' is no longer in the workflow.").format(state))
+			problems.append(_("State '{0}' no longer exists in the workflow.").format(state))
 	problems.extend(broken_conditions(wf))
 	return problems
 
@@ -663,7 +663,7 @@ def condition_problem(condition: str | None) -> str | None:
 		return None
 	for doctype in _DOCTYPE_IN_CONDITION.findall(condition):
 		if not frappe.db.exists("DocType", doctype) or not frappe.db.table_exists(doctype):
-			return _("it reads '{0}', which is not on this site").format(doctype)
+			return _("it refers to '{0}', which is not available on this site").format(doctype)
 
 	meta = frappe.get_meta("Task")
 	standard = {"name", "doctype", "owner", "creation", "modified", "docstatus", "idx", "modified_by"}
@@ -674,7 +674,7 @@ def condition_problem(condition: str | None) -> str | None:
 			and not hasattr(frappe.model.document.Document, field)
 			and not hasattr(_task_class(), field)
 		):
-			return _("it reads the Task field '{0}', which is not on this site").format(field)
+			return _("it refers to the Task field '{0}', which is not available on this site").format(field)
 	return None
 
 
@@ -693,7 +693,7 @@ def broken_conditions(wf) -> list[str]:
 		why = condition_problem(t.condition)
 		if why:
 			out.append(
-				_("The step '{0}' from '{1}' to '{2}' cannot run: {3}. Use 'Make a working copy'.").format(
+				_("Transition '{0}' from '{1}' to '{2}' cannot be executed: {3}. Use 'Create Working Copy'.").format(
 					t.action, t.state, t.next_state, why
 				)
 			)
@@ -950,10 +950,10 @@ def reason_needed_message(action: str | None) -> str:
 	(the dialogs name the box the same way)."""
 	name = (action or "").strip()
 	if _REJECT_WORDS.search(name.lower()):
-		return _("Please enter the reason for rejection.")
+		return _("Reason for rejection is required.")
 	if not name or _REASON_WORDS.search(name.lower()):
-		return _("Please enter the reason for amendment.")
-	return _("Please enter the reason for '{0}'.").format(_(name))
+		return _("Reason for amendment is required.")
+	return _("Reason for '{0}' is required.").format(_(name))
 
 
 def _with_reason(steps: list[dict], current_stage: str | None = None) -> list[dict]:
@@ -1005,8 +1005,8 @@ def no_workflow_step(task, action: str) -> dict:
 		if t["action"] == action:
 			return t
 	frappe.throw(
-		_("'{0}' is not a step you can take on this task now.").format(_(action)),
-		title=_("Cannot move task"),
+		_("The action '{0}' is not currently available to you on this task.").format(_(action)),
+		title=_("Task Cannot Be Moved"),
 	)
 
 
@@ -1189,7 +1189,7 @@ def run_step(task_name: str, action: str):
 	if not frappe.has_permission("Task", "write", doc):
 		offered = {t.action for t in get_transitions(doc)}
 		if action not in offered:
-			frappe.throw(_("You cannot take the step '{0}' on this task.").format(_(action)), frappe.PermissionError)
+			frappe.throw(_("You are not permitted to perform '{0}' on this task.").format(_(action)), frappe.PermissionError)
 		doc.flags.ignore_permissions = True
 	return apply_workflow(doc, action)
 
@@ -1211,7 +1211,7 @@ def apply_to_stage(task, stage: str, required: bool = True) -> bool:
 			return True
 	if required:
 		frappe.throw(
-			_("The task workflow has no step from '{0}' to a '{1}' state that you can use.").format(
+			_("The task workflow has no transition from '{0}' to a '{1}' state available to you.").format(
 				task_state(task), _(stage)
 			)
 		)
@@ -1289,13 +1289,13 @@ def enable_workflow(workflow: str, state_mapping: dict | None = None, company: s
 	preview = switch_preview(workflow, company)
 	if preview["fatal"]:
 		frappe.throw(
-			_("{0} cannot be used yet:<br>{1}").format(workflow, "<br>".join(frappe.utils.escape_html(p) for p in preview["fatal"])),
+			_("{0} cannot be enabled:<br>{1}").format(workflow, "<br>".join(frappe.utils.escape_html(p) for p in preview["fatal"])),
 			frappe.ValidationError,
 		)
 	missing = [c["state"] for c in preview["conflicts"] if c["state"] not in state_mapping]
 	if missing:
 		frappe.throw(
-			_("Choose where the open tasks in these states should go: {0}").format(", ".join(missing)),
+			_("Select a target state for the open tasks in these states: {0}").format(", ".join(missing)),
 			frappe.ValidationError,
 		)
 	old_field = state_field() if active_workflow() else None
@@ -1336,7 +1336,7 @@ def enable_workflow(workflow: str, state_mapping: dict | None = None, company: s
 				activity.log(
 					None,
 					"Setup",
-					_("{0} open tasks moved from '{1}' to '{2}' when {3} was switched on.").format(len(names), old_st, new_st, workflow),
+					_("{0} open tasks moved from '{1}' to '{2}' when {3} was enabled.").format(len(names), old_st, new_st, workflow),
 				)
 	if target_states:
 		empty = frappe.get_all("Task", filters={**OPEN_TASK_FILTERS, new_field: ["is", "not set"]}, pluck="name")
@@ -1345,7 +1345,7 @@ def enable_workflow(workflow: str, state_mapping: dict | None = None, company: s
 			activity.log(
 				None,
 				"Setup",
-				_("{0} open tasks with no workflow state were put in '{1}'.").format(len(empty), target_states[0]),
+				_("{0} open tasks without a workflow state were placed in '{1}'.").format(len(empty), target_states[0]),
 			)
 	reconcile_names = set(moved_names)
 	# tasks that kept the same state name can still enter or leave review when the state's meaning changed
@@ -1390,7 +1390,7 @@ def _reconcile_rounds(task_names: list[str], wf_map, workflow: str):
 			rnd.status = "Withdrawn"
 			rnd.save(ignore_permissions=True)
 			activity.log(
-				task, "Review", _("Review round {0} withdrawn when {1} was switched on").format(rnd.round_no, workflow), reference=rnd
+				task, "Review", _("Review round {0} withdrawn when {1} was enabled").format(rnd.round_no, workflow), reference=rnd
 			)
 		elif in_review and not rnd_name:
 			reviews.on_enter_review_state(task)

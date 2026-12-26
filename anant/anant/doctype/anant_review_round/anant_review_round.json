@@ -47,7 +47,7 @@
    "fetch_from": "task.subject",
    "fieldname": "task_subject",
    "fieldtype": "Data",
-   "label": "Task name",
+   "label": "Task Subject",
    "read_only": 1
   },
   {
@@ -75,7 +75,7 @@
    "fieldname": "round_no",
    "fieldtype": "Int",
    "in_list_view": 1,
-   "label": "Round",
+   "label": "Review Round",
    "read_only": 1
   },
   {
@@ -92,37 +92,37 @@
   {
    "fieldname": "current_level",
    "fieldtype": "Int",
-   "label": "Current review level",
+   "label": "Current Review Level",
    "read_only": 1
   },
   {
    "fieldname": "current_level_label",
    "fieldtype": "Data",
-   "label": "Waiting for",
+   "label": "Pending With",
    "read_only": 1
   },
   {
    "fieldname": "submission_section",
    "fieldtype": "Section Break",
-   "label": "What was submitted"
+   "label": "Submission"
   },
   {
    "fieldname": "submitted_by",
    "fieldtype": "Link",
-   "label": "Submitted by",
+   "label": "Submitted By",
    "options": "User",
    "read_only": 1
   },
   {
    "fieldname": "submitted_on",
    "fieldtype": "Datetime",
-   "label": "Submitted on",
+   "label": "Submitted On",
    "read_only": 1
   },
   {
    "fieldname": "submission_notes",
    "fieldtype": "Small Text",
-   "label": "What did you change?"
+   "label": "Summary of Work Completed"
   },
   {
    "fieldname": "review_section",
@@ -146,24 +146,24 @@
   {
    "fieldname": "recommended_on",
    "fieldtype": "Datetime",
-   "label": "Recommended on",
+   "label": "Recommended On",
    "read_only": 1
   },
   {
    "fieldname": "reviewer_notes",
    "fieldtype": "Small Text",
-   "label": "Reviewer notes",
+   "label": "Reviewer Remarks",
    "read_only": 1
   },
   {
    "fieldname": "decision_section",
    "fieldtype": "Section Break",
-   "label": "Manager's decision"
+   "label": "Manager Decision"
   },
   {
    "fieldname": "decided_by",
    "fieldtype": "Link",
-   "label": "Decided by",
+   "label": "Decided By",
    "options": "User",
    "read_only": 1
   },
@@ -177,24 +177,24 @@
   {
    "fieldname": "decided_on",
    "fieldtype": "Datetime",
-   "label": "Decided on",
+   "label": "Decided On",
    "read_only": 1
   },
   {
    "fieldname": "decision_notes",
    "fieldtype": "Small Text",
-   "label": "Notes for the task users",
+   "label": "Remarks for Assigned Users",
    "read_only": 1
   },
   {
    "fieldname": "levels_section",
    "fieldtype": "Section Break",
-   "label": "Review levels"
+   "label": "Review Levels"
   },
   {
    "fieldname": "steps",
    "fieldtype": "Table",
-   "label": "Steps",
+   "label": "Review Steps",
    "options": "Anant Review Step",
    "read_only": 1
   }
@@ -202,7 +202,7 @@
  "in_create": 1,
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-14 19:00:00.000000",
+ "modified": "2026-12-26 13:30:00.000000",
  "modified_by": "Administrator",
  "module": "Anant",
  "name": "Anant Review Round",

@@ -109,19 +109,19 @@ def validate(task):
 	total = 0.0
 	for row in rows:
 		if row.user in seen:
-			frappe.throw(_("{0} is in the task users twice.").format(row.full_name or row.user))
+			frappe.throw(_("{0} is assigned to this task more than once.").format(row.full_name or row.user))
 		seen.add(row.user)
 		if row.member_role == OWNER:
 			owners += 1
 		if flt(row.share) < 0:
-			frappe.throw(_("A share of work cannot be below zero."))
+			frappe.throw(_("Work share cannot be negative."))
 		total += flt(row.share)
 		if not row.joined_on:
 			row.joined_on = today()
 	if owners != 1:
-		frappe.throw(_("A task needs exactly one owner in its users."))
+		frappe.throw(_("A task must have exactly one Task Owner."))
 	if total and abs(total - 100) > 0.01:
-		frappe.throw(_("Shares of work add up to {0}%. They need to add up to 100%.").format(flt(total, 2)))
+		frappe.throw(_("Work shares total {0}%. The total must be 100%.").format(flt(total, 2)))
 
 
 def sync_shares(task):
@@ -155,9 +155,9 @@ def notify_new_members(task, before=None):
 			continue
 		was = old.get(row.user)
 		if row.member_role == OWNER and was != OWNER:
-			subject = _("{0} made you the Task Owner of {1}").format(by, task.subject)
+			subject = _("{0} assigned you as Task Owner: {1}").format(by, task.subject)
 		elif was is None:
-			subject = _("{0} added you to {1} as a Contributor ({2}% share)").format(by, task.subject, pct(row.share))
+			subject = _("{0} assigned you to {1} as Contributor ({2}% work share)").format(by, task.subject, pct(row.share))
 		else:
 			continue
 		activity.notify(row.user, subject, doc=task)
@@ -258,12 +258,12 @@ def add_member(
 	"""Add a person to the team. take_share_from moves that much share from another member, who is
 	remembered on the new row (share_from) so the share goes back to them if the person leaves."""
 	if is_member(task, user):
-		frappe.throw(_("{0} is already one of the task users.").format(user))
+		frappe.throw(_("{0} is already assigned to this task.").format(user))
 	gave = None
 	if take_share_from and share:
 		giver = _row(task, take_share_from)
 		if not giver or flt(giver.share) < flt(share):
-			frappe.throw(_("{0} does not have {1}% to give.").format(take_share_from, share))
+			frappe.throw(_("{0} does not hold a {1}% work share to transfer.").format(take_share_from, share))
 		giver.share = flt(giver.share) - flt(share)
 		gave = take_share_from
 	task.append(
@@ -310,7 +310,7 @@ def remove_member(task, user: str, give_share_to: str | None = None) -> str | No
 	if not row:
 		return None
 	if row.member_role == OWNER:
-		frappe.throw(_("The owner cannot leave the task until someone else owns it."))
+		frappe.throw(_("The Task Owner cannot exit the task until a new Task Owner is assigned."))
 	close_assignments(task.name, user)
 	receiver = _row(task, give_share_to or share_receiver(task, user))
 	if receiver:
@@ -363,7 +363,7 @@ def transfer_owner(task, from_user: str, to_user: str, via: str = "Hand over"):
 	"""Make to_user the owner with from_user's share. from_user leaves the team."""
 	old = _row(task, from_user)
 	if not old or old.member_role != OWNER:
-		frappe.throw(_("{0} does not own this task.").format(from_user))
+		frappe.throw(_("{0} is not the Task Owner of this task.").format(from_user))
 	new = _row(task, to_user)
 	if not new:
 		task.append(
@@ -439,7 +439,7 @@ def on_todo_change(todo, method=None):
 	activity.log(
 		task,
 		"Team change",
-		_("{0} joined the task users as {1}").format(
+		_("{0} assigned to the task as {1}").format(
 			row.full_name or row.user, _("owner") if row.member_role == OWNER else _("contributor")
 		),
 	)

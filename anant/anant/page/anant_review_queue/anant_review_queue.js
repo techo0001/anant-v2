@@ -1,311 +1,294 @@
-// Review Queue: reviewers recommend, project managers decide. With a review chain in the task
-// workflow (for example Tech Lead review, then Team Lead approval), each round shows its levels as a
-// chain (done, waiting on you, next) and the workflow's own steps for the person at that level.
-// Summary cards on top, then tabs: rounds that need me, rounds waiting on other roles (managers),
-// and other workflow steps waiting on me.
+// Review Queue: reviewers recommend, project managers decide. One row per review round, with the
+// workflow's own steps for the person at that level: the step that moves the work on is the row's
+// button, the others are in its menu. A row opens to show the review chain, the submission remarks
+// and the history. Tabs: rounds that need me, rounds with other reviewers (managers), and other
+// workflow steps pending with me.
 anant.ui.register("anant-review-queue", __("Review Queue"), (page) => {
 	// what the person picked stays while the page refreshes
-	const view = { tab: "mine", query: "", project: "", sort: "oldest", open: new Set() };
+	const view = { tab: "mine", query: "", project: "", sort: "oldest", sla: "", open: new Set() };
 	let data = null;
 
+	const project = page.add_field({
+		fieldtype: "Link", fieldname: "project", label: __("Project"), options: "Project",
+		change: () => { view.project = project.get_value() || ""; draw(); },
+	});
 	anant.ui.out_of_office_button(page, () => render());
+
 	const render = () =>
 		anant.ui.load(page, "task.review_queue", {}, (d) => {
 			data = d;
+			page.$body.html(`<div class="anant-rq-cards"></div>${anant.ui.panel(
+				"",
+				`${anant.ui.search(__("Search task, project or user"))}
+				${anant.ui.select("data-sort", __("Sort by"), [
+					["oldest", __("Oldest First")], ["newest", __("Newest First")], ["sla", __("SLA Priority")],
+				], view.sort)}`
+			)}`);
+			page.$body.find("[data-anant-search]").val(view.query);
+			bind();
 			draw();
 		});
 
-	// ------------------------------------------------------------------ helpers
+	// ------------------------------------------------------------------ what the list shows
 
 	const hours_left = (r) => {
 		if (!r || r.age_hours == null || !r.sla_hours) return null;
 		if (r.sla_due_by) return (frappe.datetime.str_to_obj(r.sla_due_by) - new Date()) / 3.6e6;
 		return Number(r.sla_hours) - Number(r.age_hours);
 	};
-	const is_over = (r) => Number(r.sla_breached) === 1;
-	const is_near = (r) => !is_over(r) && r.sla_hours && Number(r.age_hours) >= Number(r.sla_hours) * 0.75;
-
-	const wait_pill = (r) => {
-		if (r.age_hours == null) return "";
-		const h = Number(r.age_hours);
-		const waited = h >= 48 ? __("Waiting {0}d", [Math.floor(h / 24)]) : __("Waiting {0}h", [h]);
-		const left = hours_left(r);
-		let extra = "";
-		if (is_over(r)) extra = __("Over service level");
-		else if (left != null && left > 0) extra = left >= 48 ? __("{0}d left", [Math.floor(left / 24)]) : __("{0}h left", [Math.max(1, Math.round(left))]);
-		const tone = is_over(r) ? "is-over" : is_near(r) ? "is-near" : "";
-		return `<span class="anant-rq-wait ${tone}" title="${anant.esc(__("Service level: {0} hours", [r.sla_hours || ""]))}">
-			${frappe.utils.icon("clock", "xs")}${anant.esc(waited)}${extra ? ` · ${anant.esc(extra)}` : ""}</span>`;
-	};
-
-	const projects = () =>
-		[...new Set([...(data.rounds || []).map((r) => r.project), ...(data.waiting_steps || []).map((t) => t.project)].filter(Boolean))].sort();
+	const SLA_LABEL = { near: __("SLA at Risk"), over: __("SLA Breached") };
 
 	const sorted = (rows, since) => {
-		const out = rows.slice();
 		const at = (r) => String(r[since] || r.creation || "");
-		if (view.sort === "newest") out.sort((a, b) => at(b).localeCompare(at(a)));
-		else if (view.sort === "sla")
-			out.sort((a, b) => {
-				const la = is_over(a) ? -Infinity : hours_left(a) ?? Infinity;
-				const lb = is_over(b) ? -Infinity : hours_left(b) ?? Infinity;
-				return la - lb;
-			});
-		else out.sort((a, b) => at(a).localeCompare(at(b)));
-		return out;
+		const urgency = (r) => (anant.ui.sla_state(r) === "over" ? -Infinity : hours_left(r) ?? Infinity);
+		const by = {
+			newest: (a, b) => at(b).localeCompare(at(a)),
+			sla: (a, b) => {
+				const [x, y] = [urgency(a), urgency(b)];
+				return x === y ? at(a).localeCompare(at(b)) : x < y ? -1 : 1;
+			},
+			oldest: (a, b) => at(a).localeCompare(at(b)),
+		};
+		return rows.slice().sort(by[view.sort] || by.oldest);
 	};
 
-	const shown = (rows, since) =>
-		sorted(
-			rows.filter(
-				(r) =>
-					(!view.project || r.project === view.project) &&
-					anant.ui.matches({ ...r, owner_name: r.submitted_by_name }, view.query)
-			),
-			since
+	const shown = (rows) =>
+		rows.filter(
+			(r) =>
+				(!view.project || r.project === view.project) &&
+				anant.ui.matches({ ...r, owner_name: r.submitted_by_name }, view.query)
 		);
 
-	// ------------------------------------------------------------------ the page
-
 	const draw = () => {
-		const d = data;
-		const rounds = d.rounds || [];
-		const waiting = d.waiting_steps || [];
+		if (!data || !page.$body.find(".anant-panel").length) return;
+		const rounds = shown(data.rounds || []);
 		const mine = rounds.filter((r) => r.needs_my_action);
 		const others = rounds.filter((r) => !r.needs_my_action);
+		const steps = shown(data.waiting_steps || []);
+		const near = mine.filter((r) => anant.ui.sla_state(r) === "near");
+		const over = mine.filter((r) => anant.ui.sla_state(r) === "over");
+		page.$body.find(".anant-rq-cards").html(anant.ui.cards([
+			{ key: "mine", label: __("Pending My Action"), value: mine.length },
+			{ key: "near", label: SLA_LABEL.near, value: near.length, tone: near.length ? "near" : "" },
+			{ key: "over", label: SLA_LABEL.over, value: over.length, tone: over.length ? "late" : "" },
+			{ key: "others", label: __("With Other Reviewers"), value: others.length },
+		]));
 		const tabs = [
-			{ key: "mine", label: __("Needs my action"), rows: mine },
-			...(others.length || d.can_decide ? [{ key: "others", label: __("Waiting on other roles"), rows: others }] : []),
-			{ key: "steps", label: __("Other steps"), rows: waiting },
+			{ key: "mine", label: __("Pending My Action"), rows: mine },
+			...((data.rounds || []).some((r) => !r.needs_my_action) || data.can_decide
+				? [{ key: "others", label: __("With Other Reviewers"), rows: others }] : []),
+			{ key: "steps", label: __("Other Workflow Steps"), rows: steps },
 		];
 		if (!tabs.some((t) => t.key === view.tab)) view.tab = "mine";
-		const tab = tabs.find((t) => t.key === view.tab);
-		const list = view.tab === "steps" ? shown(tab.rows, "modified") : shown(tab.rows, "submitted_on");
-
-		const cards = anant.ui.cards([
-			{ key: "mine", label: __("Needs my action"), value: mine.length },
-			{ key: "sla-near", label: __("Close to service level"), value: mine.filter(is_near).length, tone: mine.some(is_near) ? "near" : "" },
-			{ key: "sla-over", label: __("Over service level"), value: mine.filter(is_over).length, tone: mine.some(is_over) ? "late" : "" },
-			{ key: "others", label: __("Waiting on other roles"), value: others.length },
-		]);
-		const tablist = `<div class="anant-rq-tabs" role="tablist">${tabs
-			.map(
-				(t) => `<button type="button" class="anant-rq-tab ${t.key === view.tab ? "is-active" : ""}" role="tab"
-				aria-selected="${t.key === view.tab}" data-tab="${t.key}">${anant.esc(t.label)}
-				<span class="anant-rq-count">${t.rows.length}</span></button>`
-			)
-			.join("")}</div>`;
-		const project_opts = projects();
-		const tools = `<div class="anant-rq-tools">
-			${anant.ui.search(__("Search task, project or person"))}
-			${project_opts.length > 1 ? `<select class="form-control input-sm" data-rq-project aria-label="${__("Project")}">
-				<option value="">${__("All projects")}</option>
-				${project_opts.map((p) => `<option value="${anant.esc(p)}" ${p === view.project ? "selected" : ""}>${anant.esc(p)}</option>`).join("")}
-			</select>` : ""}
-			<select class="form-control input-sm" data-rq-sort aria-label="${__("Sort")}">
-				<option value="oldest" ${view.sort === "oldest" ? "selected" : ""}>${__("Oldest first")}</option>
-				<option value="newest" ${view.sort === "newest" ? "selected" : ""}>${__("Newest first")}</option>
-				<option value="sla" ${view.sort === "sla" ? "selected" : ""}>${__("Closest to service level")}</option>
-			</select></div>`;
-
-		let body;
-		if (!list.length) {
-			const empty = {
-				mine: rounds.length || waiting.length ? __("Nothing is waiting for you.") : __("Nothing is waiting for review."),
-				others: __("No rounds are waiting on other roles."),
-				steps: __("No other workflow steps are waiting on you."),
-			}[view.tab];
-			body = anant.ui.empty(view.query || view.project ? __("Nothing matches this search.") : empty);
-		} else if (view.tab === "steps") {
-			body = `<div class="anant-rq-list">${list.map(step_card).join("")}</div>`;
-		} else {
-			body = `<div class="anant-rq-list">${list.map((r) => round_card(r, d)).join("")}</div>`;
-		}
-
-		page.$body.html(`${cards}<div class="anant-rq-bar">${tablist}${tools}</div>${body}`);
-		page.$body.find("[data-anant-search]").val(view.query);
-		bind(d, waiting);
+		if (view.tab !== "mine") view.sla = "";
+		page.$body.find(".anant-tabs").html(
+			anant.ui.tab_buttons(tabs.map((t) => ({ key: t.key, label: t.label, count: t.rows.length })), view.tab)
+		);
+		const rows = view.sla ? { near, over }[view.sla] : tabs.find((t) => t.key === view.tab).rows;
+		const chip = view.sla ? anant.ui.filter_chip(SLA_LABEL[view.sla]) : "";
+		page.$body.find(".anant-panel-body").html(chip + anant.ui.scroll(list(rows), true));
 	};
 
-	// redraw after typing stops, and put the cursor back in the search box
-	const search_later = frappe.utils.debounce(() => {
-		draw();
-		const el = page.$body.find("[data-anant-search]")[0];
-		if (el) {
-			el.focus();
-			el.setSelectionRange(view.query.length, view.query.length);
+	const list = (rows) => {
+		if (!rows.length) {
+			if (view.query || view.project || view.sla) return anant.ui.empty(__("No records match the current filters."));
+			return anant.ui.empty({
+				mine: __("No reviews are pending your action."),
+				others: __("No reviews are pending with other reviewers."),
+				steps: __("No other workflow steps are pending your action."),
+			}[view.tab]);
 		}
-	}, 250);
+		if (view.tab === "steps") return steps_table(sorted(rows, "modified"));
+		return rounds_table(sorted(rows, "submitted_on"));
+	};
 
-	const bind = (d, waiting) => {
-		const $b = page.$body;
-		anant.ui.bind_cards($b.find(".anant-number-cards"), (key) => {
-			if (key === "others") view.tab = "others";
-			else {
-				view.tab = "mine";
-				if (key !== "mine") view.sort = "sla";
+	// ------------------------------------------------------------------ review rounds
+
+	const rounds_table = (rows) =>
+		anant.ui.table(
+			[
+				{ cls: "anant-col-toggle", width: "40px" },
+				{ label: __("Task"), cls: "anant-col-main-cell" },
+				{ label: __("Submitted By"), width: "16%" },
+				{ label: __("Review Level"), width: "20%" },
+				{ label: __("Pending For"), width: "15%" },
+				{ cls: "anant-col-actions", width: "19%" },
+			],
+			rows.map((r) => {
+				const open = view.open.has(r.name);
+				return {
+					cells: [
+						`<button type="button" class="btn btn-xs anant-toggle ${open ? "is-open" : ""}" data-toggle-round="${anant.esc(r.name)}"
+							aria-expanded="${open}" aria-label="${anant.esc(__("Review details of {0}", [r.task_subject || r.task]))}">${frappe.utils.icon("chevron-right", "sm")}</button>`,
+						`${anant.ui.task_link(r.task, r.task_subject)}
+						<div class="anant-row-sub">${[anant.esc(r.project || ""), __("Round {0}", [r.round_no])].filter(Boolean).join(" · ")} ${anant.ui.acting(r)}</div>`,
+						`${anant.esc(r.submitted_by_name || "")}<span class="anant-sub-line">${anant.ui.ago(r.submitted_on)}</span>`,
+						level_cell(r),
+						anant.ui.age_pill(r),
+						round_actions(r),
+					],
+					detail: open ? details(r) : "",
+				};
+			})
+		);
+
+	const level_cell = (r) => {
+		const levels = r.levels || [];
+		const roles = (r.current_roles || []).join(", ");
+		const sub = [
+			r.multi_level && levels.length > 1 ? __("Level {0} of {1}", [r.current_level, levels.length]) : "",
+			r.needs_my_action ? "" : anant.esc(roles),
+		].filter(Boolean).join(" · ");
+		return `<span class="indicator-pill ${r.status === "Recommended" ? "blue" : "purple"} anant-pill">${anant.esc(
+			__(r.current_state || r.status || "")
+		)}</span>${sub ? `<span class="anant-sub-line">${sub}</span>` : ""}`;
+	};
+
+	// The step that moves the work on is the button; the others, the details and the task are in the menu.
+	const round_actions = (r) => {
+		const name = anant.esc(r.name);
+		let button = "";
+		const items = [];
+		if (r.needs_my_action && data.has_workflow) {
+			const steps = (r.actions || []).filter((t) => t.stage !== "Cancelled");
+			const forward = steps.find((t) => !t.needs_reason);
+			const attrs = (t) => `data-round="${name}" data-level-step="${anant.esc(t.action)}"`;
+			if (forward) button = `<button type="button" class="btn btn-xs btn-default" ${attrs(forward)}>${anant.esc(__(forward.action))}</button>`;
+			steps.filter((t) => t !== forward).forEach((t) => items.push({ label: __(t.action), attrs: attrs(t) }));
+		} else if (r.needs_my_action) {
+			if (data.can_decide) button = `<button type="button" class="btn btn-xs btn-default" data-decide="${name}">${__("Decide")}</button>`;
+			if (data.can_recommend && r.status === "Waiting for review") {
+				if (button) items.push({ label: __("Recommend"), attrs: `data-recommend="${name}"` });
+				else button = `<button type="button" class="btn btn-xs btn-default" data-recommend="${name}">${__("Recommend")}</button>`;
 			}
-			draw();
-		});
-		$b.find("[data-tab]").on("click", function () {
-			view.tab = String($(this).data("tab"));
-			draw();
-		});
-		$b.find("[data-anant-search]").on("input", function () {
-			view.query = $(this).val() || "";
-			search_later();
-		});
-		$b.find("[data-rq-project]").on("change", function () {
-			view.project = $(this).val() || "";
-			draw();
-		});
-		$b.find("[data-rq-sort]").on("change", function () {
-			view.sort = $(this).val() || "oldest";
-			draw();
-		});
-		$b.find("[data-rq-history]").on("click", function () {
-			const name = String($(this).data("rq-history"));
-			view.open.has(name) ? view.open.delete(name) : view.open.add(name);
-			draw();
-		});
-		$b.find("[data-recommend]").on("click", function () {
-			anant.dialogs.recommend($(this).data("recommend")).then(render);
-		});
-		$b.find("[data-decide]").on("click", function () {
-			anant.dialogs.decide($(this).data("decide")).then(render);
-		});
-		$b.find("[data-level-step]").on("click", function () {
-			const r = d.rounds.find((x) => x.name === $(this).data("round"));
-			const step = r && (r.actions || []).find((t) => t.action === String($(this).data("level-step")));
-			if (step) anant.dialogs.level_action(r.name, step, r.current_roles).then(render);
-		});
-		$b.find("[data-other-step]").on("click", function () {
-			const t = waiting.find((x) => x.name === $(this).data("task"));
-			const step = t && t.actions.find((s) => s.action === String($(this).data("other-step")));
-			if (step) anant.dialogs.run_step(t.name, step).then(render);
-		});
+		}
+		items.push({ label: view.open.has(r.name) ? __("Hide Review Details") : __("View Review Details"), attrs: `data-toggle-round="${name}"` });
+		items.push({ label: __("Open Task Form"), attrs: `data-open-task="${anant.esc(r.task)}"` });
+		return anant.ui.row_actions(button, items, r.task_subject || r.task);
 	};
 
-	// ------------------------------------------------------------------ one round
-
-	// The review chain: every level of the workflow, marked done (with who acted), current, or next.
+	// The review chain: every level of the workflow, completed (with who acted), current, or upcoming.
 	const chain = (r) => {
 		const levels = r.levels || [];
 		if (!r.multi_level || levels.length < 2) return "";
-		const steps = r.steps || [];
 		const cells = levels.map((l) => {
-			const step = [...steps].reverse().find((s) => Number(s.level) === Number(l.level));
+			const step = [...(r.steps || [])].reverse().find((s) => Number(s.level) === Number(l.level));
 			const roles = (l.roles || []).join(", ");
-			let tone, note;
+			let tone = "is-next";
+			let note = roles;
 			if (Number(l.level) === Number(r.current_level)) {
 				tone = "is-current";
-				note = r.needs_my_action
-					? l.final ? __("Your decision") : __("Your recommendation")
-					: roles ? __("Waiting on {0}", [roles]) : __("Waiting");
+				note = r.needs_my_action ? __("Pending your action") : roles ? __("Pending with {0}", [roles]) : __("Pending");
 			} else if (step) {
 				tone = step.outcome === "Skipped" ? "is-skipped" : "is-done";
-				note = step.outcome === "Skipped"
-					? __("Skipped")
-					: `${__(step.outcome)} · ${anant.esc(step.by_name || "")}${step.on ? ", " + anant.ui.ago(step.on) : ""}`;
-			} else {
-				tone = "is-next";
-				note = l.final ? __("Decides after this") : __("Next");
+				note = step.outcome === "Skipped" ? __("Skipped") : `${__(step.outcome)} · ${step.by_name || ""}`;
 			}
-			return `<li class="anant-rq-level ${tone}">
-				<div class="anant-rq-level-head"><span class="anant-rq-dot" aria-hidden="true">${tone === "is-done" ? frappe.utils.icon("check", "xs") : anant.esc(l.level)}</span>
-				${anant.esc(__("Level {0}", [l.level]))}${roles ? ` · ${anant.esc(roles)}` : ""}</div>
-				<div class="anant-rq-level-state">${anant.esc(__(l.workflow_state || l.label))}</div>
-				<div class="anant-rq-level-note">${tone === "is-done" ? note : anant.esc(note)}</div></li>`;
+			return `<li class="anant-chain-level ${tone}"${tone === "is-current" ? ' aria-current="step"' : ""}>
+				<span class="anant-chain-dot" aria-hidden="true">${tone === "is-done" ? frappe.utils.icon("check", "xs") : anant.esc(l.level)}</span>
+				<div class="anant-chain-text"><div class="anant-chain-state">${anant.esc(__(l.workflow_state || l.label))}</div>
+				<div class="anant-chain-note">${anant.esc(note)}</div></div></li>`;
 		});
-		return `<ol class="anant-rq-chain" aria-label="${__("Review levels")}" style="--anant-rq-cols: ${levels.length}">${cells.join("")}</ol>`;
+		return `<ol class="anant-chain" aria-label="${__("Review Levels")}">${cells.join("")}</ol>`;
 	};
 
-	// A one-level review (or no workflow): a single line saying where the round stands.
-	const status_line = (r) => {
-		if (r.multi_level && (r.levels || []).length > 1) return "";
-		const roles = (r.current_roles || []).join(", ");
-		const text = r.needs_my_action
-			? r.status === "Recommended" ? __("Recommended. Your decision.") : __("Waiting for your review.")
-			: roles ? __("Waiting on {0}", [roles]) : __(r.status || "");
-		return `<div class="anant-rq-status"><span class="indicator-pill ${r.status === "Recommended" ? "blue" : "purple"}">${anant.esc(
-			__(r.current_state || r.status)
-		)}</span> <span>${anant.esc(text)}</span></div>`;
-	};
-
-	const history = (r) => {
+	const details = (r) => {
+		const block = (title, html) => (html ? `<div class="anant-detail-block"><h4>${title}</h4>${html}</div>` : "");
+		const legacy = !(r.steps || []).length && r.recommendation
+			? `<div>${__("{0}: {1}", [anant.esc(r.reviewer_name), __(r.recommendation)])}</div>
+				${r.reviewer_notes ? `<div class="anant-quote">${anant.esc(r.reviewer_notes)}</div>` : ""}`
+			: "";
 		const earlier = (r.earlier || [])
 			.map((e) => `<li>${__("Round {0}: {1}", [e.round_no, __(e.decision || "Open")])}${e.decision_notes ? ` · ${anant.esc(e.decision_notes)}` : ""}</li>`)
 			.join("");
-		const legacy = !(r.steps || []).length && r.recommendation
-			? `<div class="anant-item-meta">${__("{0} recommends: {1}", [anant.esc(r.reviewer_name), __(r.recommendation)])}</div>
-				${r.reviewer_notes ? `<div class="anant-quote">${anant.esc(r.reviewer_notes)}</div>` : ""}`
-			: "";
-		const steps = anant.ui.review_steps(r.steps);
-		if (!steps && !legacy && !earlier) return `<div class="anant-rq-history"><div class="anant-item-meta">${__("No steps in this round yet.")}</div></div>`;
-		return `<div class="anant-rq-history">
-			${steps || legacy ? `<div class="anant-rq-history-title">${__("This round")}</div>${steps}${legacy}` : ""}
-			${earlier ? `<div class="anant-rq-history-title">${__("Earlier rounds")}</div><ul class="anant-rq-earlier">${earlier}</ul>` : ""}</div>`;
+		return `<div class="anant-detail">
+			${chain(r)}
+			${block(__("Submission Remarks"), r.submission_notes ? `<div class="anant-quote">${anant.esc(r.submission_notes)}</div>`
+				: `<div class="text-muted">${__("No remarks provided.")}</div>`)}
+			${block(__("Actions in This Round"), anant.ui.review_steps(r.steps) || legacy)}
+			${block(__("Previous Rounds"), earlier ? `<ul class="anant-plain-list">${earlier}</ul>` : "")}</div>`;
 	};
 
-	const buttons = (r, d) => {
-		if (d.has_workflow) {
-			if (!r.needs_my_action) return "";
-			const steps = (r.actions || []).filter((t) => t.stage !== "Cancelled");
-			const forward = steps.find((t) => !t.needs_reason);
-			// the steps that send work back first, the step that moves it on last and strongest
-			return [...steps.filter((t) => t !== forward), ...(forward ? [forward] : [])]
-				.map((t) => `<button class="btn btn-sm ${t === forward ? "btn-primary" : "btn-default anant-btn-warn"}" data-round="${anant.esc(r.name)}"
-					data-level-step="${anant.esc(t.action)}">${anant.esc(__(t.action))}</button>`)
-				.join("");
-		}
-		if (!r.needs_my_action) return "";
-		const out = [];
-		if (d.can_recommend && r.status === "Waiting for review")
-			out.push(`<button class="btn btn-sm btn-default" data-recommend="${anant.esc(r.name)}">${__("Recommend")}</button>`);
-		if (d.can_decide) out.push(`<button class="btn btn-sm btn-primary" data-decide="${anant.esc(r.name)}">${__("Decide")}</button>`);
-		return out.join("");
+	// ------------------------------------------------------------------ other workflow steps
+
+	const steps_table = (rows) =>
+		anant.ui.table(
+			[
+				{ label: __("Task"), cls: "anant-col-main-cell" },
+				{ label: __("Status"), width: "24%" },
+				{ label: __("Last Updated"), width: "18%" },
+				{ cls: "anant-col-actions", width: "22%" },
+			],
+			rows.map((t) => {
+				const attrs = (s) => `data-task="${anant.esc(t.name)}" data-other-step="${anant.esc(s.action)}"`;
+				const forward = t.actions.find((s) => !s.needs_reason);
+				return {
+					cells: [
+						`${anant.ui.task_link(t.name, t.subject)}${t.project ? `<div class="anant-row-sub">${anant.esc(t.project)}</div>` : ""}`,
+						`<span class="indicator-pill orange anant-pill">${anant.esc(__(t.workflow_state))}</span>`,
+						`<span class="text-muted">${anant.ui.ago(t.modified)}</span>`,
+						anant.ui.row_actions(
+							forward ? `<button type="button" class="btn btn-xs btn-default" ${attrs(forward)}>${anant.esc(__(forward.action))}</button>` : "",
+							[
+								...t.actions.filter((s) => s !== forward).map((s) => ({ label: __(s.action), attrs: attrs(s) })),
+								{ label: __("Open Task Form"), attrs: `data-open-task="${anant.esc(t.name)}"` },
+							],
+							t.subject || t.name
+						),
+					],
+				};
+			})
+		);
+
+	// ------------------------------------------------------------------ clicks
+
+	const bind = () => {
+		const $b = page.$body.off(".anant-rq");
+		const on = (selector, fn) =>
+			$b.on("click.anant-rq", selector, function (e) {
+				e.preventDefault();
+				fn($(this));
+			});
+		anant.ui.bind_cards($b, (key) => {
+			view.tab = key === "others" ? "others" : "mine";
+			view.sla = ["near", "over"].includes(key) ? key : "";
+			draw();
+		});
+		$b.on("input.anant-rq", "[data-anant-search]", frappe.utils.debounce(function () {
+			view.query = $(this).val() || "";
+			draw();
+		}, 200));
+		$b.on("change.anant-rq", "[data-sort]", function () {
+			view.sort = $(this).val() || "oldest";
+			draw();
+		});
+		on(".anant-tab", ($t) => {
+			view.tab = String($t.data("tab"));
+			view.sla = "";
+			draw();
+		});
+		on("[data-clear-filter]", () => {
+			view.sla = "";
+			draw();
+		});
+		on("[data-toggle-round]", ($t) => {
+			const name = String($t.data("toggle-round"));
+			if (!view.open.delete(name)) view.open.add(name);
+			draw();
+		});
+		on("[data-open-task]", ($t) => frappe.set_route("Form", "Task", String($t.data("open-task"))));
+		on("[data-recommend]", ($t) => anant.dialogs.recommend($t.data("recommend")).then(render));
+		on("[data-decide]", ($t) => anant.dialogs.decide($t.data("decide")).then(render));
+		on("[data-level-step]", ($t) => {
+			const r = data.rounds.find((x) => x.name === $t.data("round"));
+			const step = r && (r.actions || []).find((t) => t.action === String($t.data("level-step")));
+			if (step) anant.dialogs.level_action(r.name, step, r.current_roles).then(render);
+		});
+		on("[data-other-step]", ($t) => {
+			const t = data.waiting_steps.find((x) => x.name === $t.data("task"));
+			const step = t && t.actions.find((s) => s.action === String($t.data("other-step")));
+			if (step) anant.dialogs.run_step(t.name, step).then(render);
+		});
 	};
-
-	const round_card = (r, d) => {
-		const open = view.open.has(r.name);
-		const has_history = (r.steps || []).length || (r.earlier || []).length || r.recommendation;
-		return `<article class="anant-rq-card">
-			<div class="anant-rq-main">
-				<div class="anant-rq-head">
-					<div class="anant-rq-title">
-						<div>${anant.ui.task_link(r.task, r.task_subject)} <span class="anant-rq-round">${__("Round {0}", [r.round_no])}</span> ${anant.ui.acting(r)}</div>
-						<div class="anant-item-meta">${r.project ? `${anant.esc(r.project)} · ` : ""}${__("Submitted by {0}", [anant.esc(r.submitted_by_name)])} · ${anant.ui.ago(r.submitted_on)}</div>
-					</div>
-					${wait_pill(r)}
-				</div>
-				${chain(r)}${status_line(r)}
-				${r.submission_notes ? `<div class="anant-quote">${anant.esc(r.submission_notes)}</div>` : ""}
-				${open ? history(r) : ""}
-			</div>
-			<div class="anant-rq-foot">
-				<div class="anant-rq-links">
-					<a href="/desk/task/${encodeURIComponent(r.task)}">${__("Open task")}</a>
-					${has_history ? `<button type="button" class="btn btn-link btn-xs" data-rq-history="${anant.esc(r.name)}" aria-expanded="${open}">
-						${open ? __("Hide history") : __("Show history")}</button>` : ""}
-				</div>
-				<div class="anant-rq-actions">${buttons(r, d)}</div>
-			</div></article>`;
-	};
-
-	// ------------------------------------------------------------------ other steps
-
-	const step_card = (t) => `<article class="anant-rq-card">
-		<div class="anant-rq-main"><div class="anant-rq-head"><div class="anant-rq-title">
-			<div>${anant.ui.task_link(t.name, t.subject)} <span class="indicator-pill orange">${anant.esc(__(t.workflow_state))}</span></div>
-			<div class="anant-item-meta">${t.project ? `${anant.esc(t.project)} · ` : ""}${__("Last changed {0}", [anant.ui.ago(t.modified)])}</div>
-		</div></div></div>
-		<div class="anant-rq-foot">
-			<div class="anant-rq-links"><a href="/desk/task/${encodeURIComponent(t.name)}">${__("Open task")}</a></div>
-			<div class="anant-rq-actions">${t.actions
-				.map((s) => `<button class="btn btn-sm btn-primary" data-task="${anant.esc(t.name)}"
-				data-other-step="${anant.esc(s.action)}">${anant.esc(__(s.action))}</button>`)
-				.join("")}</div>
-		</div></article>`;
 
 	return render;
 });

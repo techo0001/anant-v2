@@ -3,6 +3,7 @@
 bench --site <test-site> run-tests --app anant
 """
 
+import os
 from contextlib import contextmanager
 from unittest.mock import patch
 
@@ -1090,7 +1091,7 @@ class TestOldWorkflowCopy(AnantTestCase):
 		try:
 			workflows.set_workflow_active(old.name)
 			frappe.set_user(u("owner"))
-			with self.assertRaisesRegex(frappe.ValidationError, "Make a working copy"):
+			with self.assertRaisesRegex(frappe.ValidationError, "Create Working Copy"):
 				move(task.name, "Start Work")
 		finally:
 			frappe.set_user("Administrator")
@@ -1651,7 +1652,7 @@ class TestCheckOutcomes(AnantTestCase):
 			frappe.set_user(u("owner"))
 			row = task_api.panel(task.name)["checks"][0]
 			self.assertIsNone(row.inspector)
-			self.assertEqual(row.inspector_name, "Assigned inspector")
+			self.assertEqual(row.inspector_name, "Assigned Inspector")
 			frappe.set_user(u("pm"))
 			self.assertEqual(task_api.panel(task.name)["checks"][0].inspector, u("qi"))
 		finally:
@@ -2026,7 +2027,7 @@ class TestReviewLevels(AnantTestCase):
 		subject = frappe.db.get_value(
 			"Notification Log", {"for_user": "anant.techlead@example.com", "document_name": task.name}, "subject"
 		)
-		self.assertIn("is waiting for your review (Level 1 of 2: Tech Lead Review)", subject or "")
+		self.assertIn("is pending your review (Level 1 of 2: Tech Lead Review)", subject or "")
 		# the Team Lead cannot decide before the Tech Lead
 		frappe.set_user(u("pm"))
 		self.assertRaises(frappe.ValidationError, reviews.decide, rnd, "Approved", "")
@@ -2347,9 +2348,9 @@ class TestAuditPermissions(AnantTestCase):
 			checks.open_check(check, u("qi"))
 			check.reload()
 			frappe.set_user(u("owner"))
-			self.assertEqual(checks.anant_inspector_name(check), "Assigned inspector")
+			self.assertEqual(checks.anant_inspector_name(check), "Assigned Inspector")
 			frappe.set_user(u("pm"))
-			self.assertNotEqual(checks.anant_inspector_name(check), "Assigned inspector")
+			self.assertNotEqual(checks.anant_inspector_name(check), "Assigned Inspector")
 		finally:
 			frappe.set_user("Administrator")
 			_company_settings(company, hide_inspector_from_team=0)
@@ -2683,7 +2684,7 @@ class TestCustomWorkflows(AnantTestCase):
 		self.assertTrue(
 			frappe.db.exists(
 				"Notification Log",
-				{"for_user": u("owner"), "document_name": task.name, "subject": ["like", "%complete it now%"]},
+				{"for_user": u("owner"), "document_name": task.name, "subject": ["like", "%can now be completed%"]},
 			)
 		)
 
@@ -3487,7 +3488,7 @@ class TestShareGoesBack(AnantTestCase):
 		summary = frappe.get_all(
 			"Anant Activity", filters={"task": task.name, "activity_type": "Leave task"}, pluck="summary", order_by="creation desc"
 		)[0]
-		self.assertIn("went back to", summary)
+		self.assertIn("reverted to", summary)
 
 	def test_share_goes_to_whoever_took_over_from_a_giver_who_left(self):
 		task = self.make_task()
@@ -3698,7 +3699,7 @@ class TestPr3ListsReportsWording(AnantTestCase):
 		self.assertEqual(CHECK_DOCTYPES, {"Quality": "Anant Quality Inspection", "Safety": "Anant Safety Inspection"})
 		from anant.constants import ACCESS_LABELS
 
-		self.assertEqual((ACCESS_LABELS[CAN_QUALITY], ACCESS_LABELS[CAN_MANAGE_QUALITY]), ("Carry out quality inspections", "Manage quality inspections"))
+		self.assertEqual((ACCESS_LABELS[CAN_QUALITY], ACCESS_LABELS[CAN_MANAGE_QUALITY]), ("Conduct quality inspections", "Manage quality inspections"))
 		self.assertIn("Inspections", workflows.MEANINGS)
 		self.assertNotIn("Checks", workflows.MEANINGS)
 		for old in ("Anant Quality Check", "Anant Safety Check", "Anant Check Template"):
@@ -3919,7 +3920,7 @@ class TestPr5CorrectnessAndScale(AnantTestCase):
 		ext = self._extension(task)
 		self.assertNotIn(u("pm2"), requests.step_approvers(ext))
 		frappe.set_user(u("pm2"))
-		self.assertRaisesRegex(frappe.PermissionError, "were one of", requests.decide_extension, ext.name, True)
+		self.assertRaisesRegex(frappe.PermissionError, "were previously assigned", requests.decide_extension, ext.name, True)
 
 	# F-12 ---------------------------------------------------------------------------------------
 	def test_two_people_assigned_at_once_give_one_owner(self):
@@ -4387,7 +4388,7 @@ class TestConnectedAppsNoWorkflow(TestNoWorkflow):
 		self.assertEqual(task.status, "Pending Review")
 		self.assertEqual(task.description, "Kept")
 		logs = _connected_logs(task.name)
-		self.assertTrue(any("It stays at" in s for s in logs), logs)
+		self.assertTrue(any("remains at" in s for s in logs), logs)
 
 
 class TestSettingsReplaceSetup(AnantTestCase):
@@ -4492,7 +4493,7 @@ class TestRefinements(AnantTestCase):
 		self.assertTrue(all(r["days_late"] > 0 for r in rows))
 		# with Show set, the first card counts the rows shown, not every task
 		shown = late_run["report_summary"][0]
-		self.assertEqual((shown["label"], shown["value"]), ("Shown", len(rows)))
+		self.assertEqual((shown["label"], shown["value"]), ("Displayed", len(rows)))
 		# "View reports" (report on Anant Activity) decides who opens them
 		frappe.set_user(u("owner"))
 		self.assertRaises(frappe.PermissionError, run, "Anant Task Delivery", filters={})
@@ -5165,3 +5166,27 @@ class TestAnantV21Features(AnantTestCase):
 		with patch.object(sla, "agreement", return_value="SLA"), patch.object(frappe, "get_all", return_value=rows):
 			custom = quality_marks._working_hours("Company A")
 		self.assertEqual(quality_marks._working_seconds(start, end, set(), custom) / 3600, 2)
+
+	def test_stored_values_are_shown_in_professional_words(self):
+		"""Statuses and options keep their stored values; translations/en.csv holds the words people see."""
+		import csv
+		import re
+
+		app = frappe.get_app_path("anant")
+		with open(frappe.get_app_path("anant", "translations", "en.csv"), encoding="utf-8") as f:
+			words = {row[0]: row[1] for row in csv.reader(f) if row}
+		self.assertEqual(frappe._("Leave this task", lang="en"), "Task Exit")
+		self.assertEqual(frappe._("Sent back", lang="en"), "Returned for Amendment")
+		source = ""
+		for folder, _dirs, files in os.walk(app):
+			if any(part in folder for part in ("translations", "dist", "node_modules", "tests")):
+				continue
+			for name in files:
+				if name.endswith((".py", ".js", ".json")):
+					with open(os.path.join(folder, name), encoding="utf-8") as f:
+						source += f.read()
+		for old, new in words.items():
+			# a translation applies to the whole desk, so never one common word
+			self.assertIn(" ", old, "single words are shared with the rest of the desk")
+			self.assertIn(old, source, "nothing in Anant uses these words any more")
+			self.assertEqual(re.findall(r"\{\d\}", old), re.findall(r"\{\d\}", new), old)

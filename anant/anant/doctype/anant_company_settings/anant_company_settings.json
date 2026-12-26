@@ -29,7 +29,7 @@
    "fieldname": "enabled",
    "fieldtype": "Check",
    "in_list_view": 1,
-   "label": "Uses Anant"
+   "label": "Anant Enabled"
   },
   {
    "fieldname": "cb1",
@@ -39,7 +39,7 @@
    "default": "1",
    "fieldname": "handover_needs_approval",
    "fieldtype": "Check",
-   "label": "Hand overs and leaving a task need a manager's approval"
+   "label": "Require Manager Approval for Handover and Exit"
   },
   {
    "fieldname": "rules_section",
@@ -50,7 +50,7 @@
    "default": "0",
    "fieldname": "block_start_on_dependencies",
    "fieldtype": "Check",
-   "label": "Tasks cannot start until the tasks they depend on are done"
+   "label": "Enforce Task Dependencies"
   },
   {
    "fieldname": "cb_rules",
@@ -60,12 +60,12 @@
    "default": "0",
    "fieldname": "hide_inspector_from_team",
    "fieldtype": "Check",
-   "label": "Hide who carries out an inspection from the task's users (blind audit)"
+   "label": "Blind Audit (Hide Inspector from Assigned Users)"
   }
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-14 21:30:00.000000",
+ "modified": "2026-12-26 13:30:00.000000",
  "modified_by": "Administrator",
  "module": "Anant",
  "name": "Anant Company Settings",

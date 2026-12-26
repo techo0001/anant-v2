@@ -31,14 +31,14 @@ def columns():
 		{"fieldname": "project", "label": _("Project"), "fieldtype": "Link", "options": "Project", "width": 140},
 		{"fieldname": "owner_name", "label": _("Task Owner"), "fieldtype": "Data", "width": 140},
 		{"fieldname": "state", "label": _("State"), "fieldtype": "Data", "width": 130},
-		{"fieldname": "exp_end_date", "label": _("Due"), "fieldtype": "Date", "width": 100},
-		{"fieldname": "days_late", "label": _("Days late"), "fieldtype": "Int", "width": 90},
-		{"fieldname": "rounds", "label": _("Review rounds"), "fieldtype": "Int", "width": 110},
-		{"fieldname": "rework", "label": _("Sent back"), "fieldtype": "Int", "width": 90},
-		{"fieldname": "first_pass", "label": _("Approved first time"), "fieldtype": "Check", "width": 140},
-		{"fieldname": "first_inspections", "label": _("First inspections"), "fieldtype": "Int", "width": 120},
-		{"fieldname": "first_inspections_passed", "label": _("Passed first time"), "fieldtype": "Int", "width": 120},
-		{"fieldname": "done", "label": _("Done"), "fieldtype": "Check", "width": 70},
+		{"fieldname": "exp_end_date", "label": _("Due Date"), "fieldtype": "Date", "width": 100},
+		{"fieldname": "days_late", "label": _("Days Overdue"), "fieldtype": "Int", "width": 90},
+		{"fieldname": "rounds", "label": _("Review Rounds"), "fieldtype": "Int", "width": 110},
+		{"fieldname": "rework", "label": _("Returned for Amendment"), "fieldtype": "Int", "width": 90},
+		{"fieldname": "first_pass", "label": _("First-Pass Approved"), "fieldtype": "Check", "width": 140},
+		{"fieldname": "first_inspections", "label": _("First Inspections"), "fieldtype": "Int", "width": 120},
+		{"fieldname": "first_inspections_passed", "label": _("First-Pass Accepted"), "fieldtype": "Int", "width": 120},
+		{"fieldname": "done", "label": _("Completed"), "fieldtype": "Check", "width": 70},
 	]
 
 
@@ -79,15 +79,15 @@ def summary(data, shown=None):
 	late = sum(1 for r in rows if r["late"])
 	cards = []
 	if shown is not None:
-		cards.append({"value": len(shown), "label": _("Shown"), "datatype": "Int", "indicator": "Orange"})
+		cards.append({"value": len(shown), "label": _("Displayed"), "datatype": "Int", "indicator": "Orange"})
 	return cards + [
-		{"value": data["total"], "label": _("All tasks") if shown is not None else _("Tasks"), "datatype": "Int", "indicator": "Blue"},
-		{"value": sum(1 for r in rows if r["done"]), "label": _("Done"), "datatype": "Int", "indicator": "Green"},
-		{"value": late, "label": _("Late"), "datatype": "Int", "indicator": "Red" if late else "Green"},
-		{"value": percent(fp["percent"]), "label": _("First-pass yield (reviews)"), "datatype": "Percent", "indicator": "Blue"},
+		{"value": data["total"], "label": _("All Tasks") if shown is not None else _("Tasks"), "datatype": "Int", "indicator": "Blue"},
+		{"value": sum(1 for r in rows if r["done"]), "label": _("Completed"), "datatype": "Int", "indicator": "Green"},
+		{"value": late, "label": _("Overdue"), "datatype": "Int", "indicator": "Red" if late else "Green"},
+		{"value": percent(fp["percent"]), "label": _("First-Pass Yield (Reviews)"), "datatype": "Percent", "indicator": "Blue"},
 		{
 			"value": percent(fp["checks_percent"]),
-			"label": _("First-pass yield (inspections)"),
+			"label": _("First-Pass Yield (Inspections)"),
 			"datatype": "Percent",
 			"indicator": "Blue",
 		},

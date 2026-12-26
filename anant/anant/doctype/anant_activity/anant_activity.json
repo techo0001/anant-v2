@@ -57,14 +57,14 @@
    "fieldtype": "Select",
    "in_list_view": 1,
    "in_standard_filter": 1,
-   "label": "What happened",
+   "label": "Activity Type",
    "options": "Stage change\nTeam change\nReview\nQuality inspection\nSafety inspection\nStop work\nDeadline extension\nHand over\nLeave task\nCollaboration\nEscalation\nDigest\nDelegation\nSetup\nConnected app"
   },
   {
    "fieldname": "user",
    "fieldtype": "Link",
    "in_list_view": 1,
-   "label": "By",
+   "label": "User",
    "options": "User",
    "permlevel": 1
   },
@@ -73,7 +73,7 @@
    "fieldname": "on",
    "fieldtype": "Datetime",
    "in_list_view": 1,
-   "label": "When"
+   "label": "Date and Time"
   },
   {
    "fieldname": "detail_section",
@@ -82,24 +82,24 @@
   {
    "fieldname": "from_stage",
    "fieldtype": "Select",
-   "label": "From stage",
+   "label": "From Stage",
    "options": "\nNot started\nIn progress\nIn review\nChanges needed\nDone\nCancelled"
   },
   {
    "fieldname": "to_stage",
    "fieldtype": "Select",
-   "label": "To stage",
+   "label": "To Stage",
    "options": "\nNot started\nIn progress\nIn review\nChanges needed\nDone\nCancelled"
   },
   {
    "fieldname": "from_workflow_state",
    "fieldtype": "Data",
-   "label": "From workflow state"
+   "label": "From Workflow State"
   },
   {
    "fieldname": "workflow_state",
    "fieldtype": "Data",
-   "label": "Workflow state"
+   "label": "Workflow State"
   },
   {
    "fieldname": "cb2",
@@ -108,13 +108,13 @@
   {
    "fieldname": "reference_doctype",
    "fieldtype": "Link",
-   "label": "Record type",
+   "label": "Reference Type",
    "options": "DocType"
   },
   {
    "fieldname": "reference_name",
    "fieldtype": "Dynamic Link",
-   "label": "Record",
+   "label": "Reference",
    "options": "reference_doctype"
   },
   {
@@ -131,7 +131,7 @@
  "in_create": 1,
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-19 19:30:00.000000",
+ "modified": "2026-12-26 13:30:00.000000",
  "modified_by": "Administrator",
  "module": "Anant",
  "name": "Anant Activity",

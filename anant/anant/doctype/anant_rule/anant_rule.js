@@ -33,8 +33,8 @@ function apply_feature(frm) {
 	const limits = cat ? cat.limits.map((l) => l.limit) : [];
 	const actions = cat ? cat.actions : ["Block"];
 	frm.set_df_property("limits", "description", frm.doc.feature
-		? __("Numeric limits need a value. Yes/No limits (for example Evidence required) need no value.")
-		: __("Select the feature first."));
+		? __("Numeric limits require a value. Yes/No limits (for example, Evidence required) do not.")
+		: __("Select a feature first."));
 	// the table always shows; until the feature's limits are known it offers all of them, and the
 	// server refuses a limit that does not belong to the feature
 	if (cat) {
