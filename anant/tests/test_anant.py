@@ -5549,3 +5549,87 @@ class TestAnantQAPWorkflow(TestProjectTasks):
 		again = checks.create_recheck(check.doctype, check.name)
 		self.assertEqual({w.status for w in again.witnesses}, {"Pending"})
 		self.assertEqual(len(again.witnesses), 2)
+
+
+# ================================================================ the Quality and Safety menu
+
+
+class TestQualityMenu(AnantTestCase):
+	"""Quality Plans sit in the site's Quality menu, which is called Quality and Safety."""
+
+	def setUp(self):
+		super().setUp()
+		from frappe.desk.doctype.custom_sidebar.address import SidebarAddress
+
+		frappe.db.delete("Custom Sidebar", {"module": "Quality Management"})
+		frappe.db.delete("Dock", {"app": "erpnext", "standard": 0})
+		frappe.clear_cache()
+		self.address = SidebarAddress.of(module="Quality Management")
+
+	def arrange(self):
+		from anant.services import quality_menu
+
+		quality_menu.arrange()
+
+	def links(self, user=None):
+		from frappe.desk.doctype.custom_sidebar.custom_sidebar import arrangement_of
+
+		return [r["link_to"] for r in arrangement_of(self.address, user) if r.get("link_to") and not r["hidden"]]
+
+	def site_layer(self):
+		return frappe.get_doc("Custom Sidebar", {"sidebar": self.address.sidebar, "user": ["in", ["", None]]})
+
+	def dock_title(self):
+		from frappe.desk.doctype.dock.dock import resolve_app_dock
+
+		rows = resolve_app_dock("erpnext", upto="site", gated=False)
+		return next(r["title"] for r in rows if r["link_to"] == self.address.sidebar), len(rows)
+
+	def add_to_site_menu(self, *doctypes):
+		from frappe.desk.doctype.custom_sidebar.custom_sidebar import arrangement_of, write_layer
+
+		rows = [
+			{"type": "Link", "link_type": "DocType", "link_to": d, "label": d, "added": 1} for d in doctypes
+		]
+		write_layer(self.address, None, [*arrangement_of(self.address, None), *rows])
+
+	def test_menu_is_named_and_holds_quality_plans(self):
+		entries = self.dock_title()[1]
+		self.arrange()
+		links = self.links()
+		self.assertEqual(links.index("Anant Quality Plan"), links.index("Quality Inspection") + 1)
+		self.assertEqual(self.site_layer().label, "Quality and Safety")
+		self.assertEqual(self.dock_title(), ("Quality and Safety", entries))
+		# ERPNext's own menu is not edited, and Anant's no longer lists the plans
+		self.assertEqual(frappe.db.get_value("Sidebar", self.address.sidebar, "title"), "Quality")
+		self.assertFalse(
+			frappe.db.exists("Sidebar Item", {"parenttype": "Sidebar", "link_to": "Anant Quality Plan"})
+		)
+		self.arrange()  # nothing doubles
+		self.assertEqual(self.links(), links)
+
+	def test_retired_safety_records_leave_the_site_and_personal_menus(self):
+		self.add_to_site_menu("Safety Goal", "Safety Procedure", "Safety Feedback", "Safety Action")
+		personal = frappe.new_doc("Custom Sidebar")
+		personal.update({"sidebar": self.address.sidebar, "user": u("owner")})
+		for doctype in ("Safety Goal", "ToDo"):
+			personal.append(
+				"sidebar_items",
+				{"type": "Link", "link_type": "DocType", "link_to": doctype, "label": doctype, "added": 1},
+			)
+		personal.insert(ignore_permissions=True)
+		self.arrange()
+		links = self.links()
+		self.assertIn("Safety Action", links)
+		for doctype in ("Safety Goal", "Safety Procedure", "Safety Feedback"):
+			self.assertNotIn(doctype, links)
+		personal.reload()
+		self.assertEqual([r.link_to for r in personal.sidebar_items], ["ToDo"])
+
+	def test_a_name_the_site_chose_stays(self):
+		from frappe.desk.doctype.custom_sidebar.custom_sidebar import write_layer
+
+		write_layer(self.address, None, None, label="QHSE")
+		self.arrange()
+		self.assertEqual(self.site_layer().label, "QHSE")
+		self.assertIn("Anant Quality Plan", self.links())

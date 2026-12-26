@@ -171,7 +171,12 @@ in any order:
   and revised. Approval turns it into Quality Inspection Templates, which are planned only on tasks of
   the plan's own company, project (or project type) and stage, and retires the templates of earlier
   revisions. Hold and Witness points need the sign-off of each party named before an inspection can
-  pass. Status, approver and revision are set only by these actions.
+  pass. Status, approver and revision are set only by these actions. Quality Plans are in the site's
+  Quality menu, not Anant's (next point).
+- **One Quality and Safety menu.** On install (or once, by a patch) `services/quality_menu.py` names
+  ERPNext's Quality menu "Quality and Safety", adds Quality Plan to it and takes out the site's own Safety
+  Goal, Safety Procedure and Safety Feedback, whose records are kept. It is saved as the site's arrangement
+  (Custom Sidebar and Dock), so ERPNext is not changed and you can edit it from the desk afterwards.
 - **Service levels are Service Level Agreements.** How long reviews, requests and inspections may
   stay pending, on which days and hours, is set in each Service Level Agreement; the standard hourly
   job marks breached ones and a Notification tells the managers.
