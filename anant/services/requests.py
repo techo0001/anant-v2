@@ -12,7 +12,7 @@ import frappe
 from frappe import _
 from frappe.utils import cint, date_diff, flt, get_datetime, getdate, now_datetime
 
-from anant.constants import CAN_DECIDE, CAN_HANDOVER, CAN_SETUP, CAN_WORK
+from anant.constants import CAN_DECIDE, CAN_HANDOVER, CAN_SETUP, CAN_WORK, CLOSED_STAGES
 from anant.services import activity, extension_flow, extension_rules
 from anant.services.access import (
 	acting_for,
@@ -136,16 +136,26 @@ def _step_for(user, ext, task, approve: bool = True):
 
 	from anant.services.team import is_involved
 
+	task_ref = ext.task
 	if ext.get("needs_higher_approval"):
 		# decided alone by the rule's higher approver (or Administrator); the usual steps do not apply
-		return (HIGHER if extension_rules.is_higher_approver(user, ext) else None), None
+		if extension_rules.is_higher_approver(user, ext, own_only=True):
+			return HIGHER, None
+		for row in delegations_to(user):
+			if row.company and row.company != task.get("company"):
+				continue
+			if is_involved(task_ref, row.from_user):
+				continue
+			if extension_rules.is_higher_approver(row.from_user, ext, own_only=True):
+				return HIGHER, row.from_user
+		return None, None
 	step = extension_flow.pick(ext, list(own_roles(user)), approve)
 	if step or user == "Administrator":
 		return step, None
 	for row in delegations_to(user):
 		if row.company and row.company != task.get("company"):
 			continue
-		if is_involved(task, row.from_user):
+		if is_involved(task_ref, row.from_user):
 			continue
 		step = extension_flow.pick(ext, list(own_roles(row.from_user)), approve)
 		if step:
@@ -251,12 +261,16 @@ def withdraw(doctype: str, name: str):
 	if doctype not in ("Anant Deadline Extension", "Anant Collaboration Request", "Anant Handover"):
 		frappe.throw(_("Unknown request type."))
 	doc = _lock(doctype, name)
-	owner_field = {
-		"Anant Deadline Extension": "requested_by",
-		"Anant Collaboration Request": "requested_by",
-		"Anant Handover": "from_user",
-	}[doctype]
-	if doc.get(owner_field) != frappe.session.user:
+	if doctype == "Anant Handover" and doc.get("handover_type") == "Hand over":
+		initiator = doc.get("decided_by") or doc.get("owner")
+	else:
+		owner_field = {
+			"Anant Deadline Extension": "requested_by",
+			"Anant Collaboration Request": "requested_by",
+			"Anant Handover": "from_user",
+		}[doctype]
+		initiator = doc.get(owner_field)
+	if initiator != frappe.session.user:
 		frappe.throw(_("Only the person who asked can withdraw this."), frappe.PermissionError)
 	if doc.status in ("Approved", "Accepted", "Done", "Rejected", "Declined", "Withdrawn"):
 		frappe.throw(_("This request is already closed."))
@@ -803,16 +817,28 @@ def respond_help(name: str, accept: bool, notes: str | None = None):
 		frappe.throw(_("This request was sent to someone else."), frappe.PermissionError)
 	frappe.db.get_value("Task", req.task, "name", for_update=True)
 	task = frappe.get_doc("Task", req.task)
+	giver = None
+	if accept:
+		if task.get("anant_stage") in CLOSED_STAGES or task.get("status") in ("Completed", "Cancelled"):
+			frappe.throw(_("This task is already closed."))
+		if is_member(task, req.ask_user):
+			frappe.throw(_("{0} is already one of the task users.").format(full_name(req.ask_user)))
+		if flt(req.share_offered):
+			giver = req.get("share_giver") or (req.requested_by if is_member(task, req.requested_by) else None)
+			if not giver or not is_member(task, giver):
+				frappe.throw(
+					_("The person who offered this share is no longer on the task. Ask for a new collaboration request.")
+				)
+			giver_row = next((r for r in task.anant_team if r.user == giver), None)
+			if flt(giver_row.share if giver_row else 0) + 0.001 < flt(req.share_offered):
+				frappe.throw(
+					_("{0} no longer has enough share on this task to cover this request.").format(full_name(giver))
+				)
 	req.responded_on = now_datetime()
 	req.response_notes = notes
 	req.status = "Accepted" if accept else "Declined"
 	req.save(ignore_permissions=True)
 	if accept:
-		giver = req.get("share_giver") or (
-			req.requested_by if is_member(task, req.requested_by) else task_owner(task)
-		)
-		if giver and not is_member(task, giver):
-			giver = task_owner(task)
 		add_member(
 			task,
 			req.ask_user,
@@ -942,6 +968,7 @@ def approvals_for(user: str | None = None) -> list[dict]:
 				mine.add(t.name)
 	# every open request is read (a few fields), then filtered, so none is cut off before the
 	# filter (audit F-17); only the ones this person may see are loaded in full
+	dep_graph = None
 	for row in frappe.get_all(
 		"Anant Deadline Extension",
 		filters={"status": "Waiting for approval"},
@@ -955,6 +982,8 @@ def approvals_for(user: str | None = None) -> list[dict]:
 		task_row = frappe._dict(name=ext.task, company=ext.company)
 		step, boss = _step_for(user, ext, task_row)
 		if step or user == "Administrator":
+			if dep_graph is None:
+				dep_graph = extension_rules.load_open_dependency_graph()
 			out.append(
 				{
 					"kind": "extension",
@@ -982,6 +1011,7 @@ def approvals_for(user: str | None = None) -> list[dict]:
 					"rule": ext.get("extension_rule"),
 					"needs_higher_approval": cint(ext.get("needs_higher_approval")),
 					"rule_breaches": ext.get("rule_breaches"),
+					"cascade": extension_rules.cascade_impact(ext.task, cint(ext.extra_days), graph=dep_graph),
 					"status": ext.status,
 					"creation": ext.creation,
 				}

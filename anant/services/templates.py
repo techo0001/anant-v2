@@ -98,9 +98,9 @@ def range_criteria(low, high) -> dict:
 	acceptance formula, since the standard range needs both."""
 	low = None if low in (None, "") else flt(low)
 	high = None if high in (None, "") else flt(high)
-	if not low and not high:
+	if low is None and high is None:
 		return {"numeric": 0}
-	if low is not None and high is not None and high < low:
+	if low is not None and high is not None and high == 0 and low > 0:
 		high = None  # min 5 with max left empty (an empty number is stored as 0)
 	if low is not None and high is not None:
 		return {"numeric": 1, "min_value": low, "max_value": high}

@@ -43,6 +43,7 @@ BASE_TASK_FIELDS = [
 	"creation",
 	"company",
 	"anant_rework_count",
+	"is_milestone",
 ]
 
 
@@ -290,6 +291,8 @@ def my_work(open_limit: int | None = None):
 	for h in mine["help"]:
 		h.to_name = full_name(h.ask_user)
 	open_count = len([t for t in tasks if not t.is_closed])
+	from anant.services import focus as focus_service
+
 	return {
 		"more": more,  # open tasks beyond this page: the screen offers "Show more"
 		"open_limit": _page_size(open_limit),
@@ -299,6 +302,8 @@ def my_work(open_limit: int | None = None):
 		"states": states,
 		"by_state": by_state,
 		"by_stage": by_stage,
+		"focus_today": focus_service.focus_today(tasks),
+		"my_load": focus_service.cross_project_load([user]).get(user),
 		"waiting": waiting,
 		"mine": mine,
 		"counts": {
@@ -341,7 +346,11 @@ def _team_tasks(
 		filters["project"] = project
 	elif projects is not None:
 		filters["project"] = ["in", projects]
-	if companies is not None:
+	requested_company = filters.get("company")
+	if isinstance(requested_company, str):
+		if companies is not None and requested_company not in companies:
+			frappe.throw(_("You cannot see company {0}.").format(requested_company), frappe.PermissionError)
+	elif companies is not None:
 		filters["company"] = ["in", companies]
 	if person:
 		names = frappe.get_all(
@@ -399,6 +408,15 @@ def team_board(project: str | None = None, person: str | None = None, open_limit
 			w["open"] += 1
 			if t.overdue:
 				w["overdue"] += 1
+	from anant.services import focus as focus_service
+
+	global_loads = focus_service.cross_project_load(list(workload), companies=_visible_companies(frappe.session.user))
+	for u, w in workload.items():
+		g = global_loads.get(u) or {}
+		w["global_open"] = g.get("global_open", w["open"])
+		w["global_overdue"] = g.get("global_overdue", w["overdue"])
+		w["active_projects"] = g.get("active_projects", 0)
+		w["load_level"] = g.get("load_level", focus_service.load_level(w["open"]))
 	from anant.services.reviews import queue
 
 	decisions = [r for r in queue() if r.status == "Recommended"]
@@ -506,7 +524,7 @@ def reports(
 				mine[0] += 1
 				mine[1] += 1 if r.status == "Passed" else 0
 		checks[kind] = counts
-		check_names[doctype] = [r.name for r in rows]
+		check_names[doctype] = [r.name for r in rows if r.status != "Postponed"]
 	for doctype, parents in check_names.items():
 		if not parents:
 			continue
@@ -678,3 +696,30 @@ def _state_cycle_time(task_names: list[str], states: list[dict]) -> dict:
 		for name in wanted
 		if name in totals
 	}
+
+
+
+@frappe.whitelist(methods=["GET"])
+def focus(limit: int = 7):
+	"""Top open tasks for the signed-in user ranked by urgency, blocking impact, and readiness."""
+	from anant.services import focus as focus_service
+
+	require_any_access(CAN_WORK)
+	user = frappe.session.user
+	tasks, _more = _my_tasks(user)
+	return {
+		"focus_today": focus_service.focus_today(tasks, limit=cint(limit) or 7),
+		"my_load": focus_service.cross_project_load([user]).get(user),
+	}
+
+
+@frappe.whitelist(methods=["GET"])
+def member_load(users: str | list):
+	"""Global open task load across all active projects for one or more users (project managers)."""
+	from anant.services import focus as focus_service
+
+	require_any_access(CAN_DECIDE)
+	parsed = frappe.parse_json(users) if isinstance(users, str) else users
+	if isinstance(parsed, str):
+		parsed = [parsed]
+	return focus_service.cross_project_load(parsed or [], companies=_visible_companies(frappe.session.user))

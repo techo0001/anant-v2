@@ -272,16 +272,31 @@ def _via(task) -> list[int]:
 	return [cint(x) for x in (task.get("anant_review_via") or "").split(",") if cint(x)]
 
 
-def check_one_level(rnd, row, user: str):
+def check_one_level(rnd, row, user: str, boss: str | None = None):
 	"""Nobody acts at two levels of one review round: the person who recommended at the first
-	level cannot also approve at the next."""
+	level cannot also approve at the next (directly or through Out of office)."""
 	if user == "Administrator" or rnd is None or row is None:
 		return
-	earlier = [s for s in rnd.steps if s.by_user == user and s.outcome != "Skipped" and s.level != cint(row.review_level)]
+	actors = {user} | ({boss} if boss else set())
+	earlier = [
+		s
+		for s in rnd.steps
+		if s.outcome != "Skipped"
+		and s.level != cint(row.review_level)
+		and (s.by_user in actors or (s.get("acting_for") and s.acting_for in actors))
+	]
 	if earlier:
+		last = earlier[-1]
+		if boss and last.by_user != user and last.get("acting_for") != user:
+			frappe.throw(
+				_("{0} already acted on this round at {1}, so you cannot act for them at {2}.").format(
+					full_name(boss), last.level_label, label_of(row)
+				),
+				frappe.PermissionError,
+			)
 		frappe.throw(
 			_("You already acted on this round at {0}, so someone else has to act at {1}.").format(
-				earlier[-1].level_label, label_of(row)
+				last.level_label, label_of(row)
 			),
 			frappe.PermissionError,
 		)
@@ -561,7 +576,7 @@ def act(round_name: str, action: str, notes: str | None = None):
 		)
 	frappe.flags.anant_acting_for = boss
 	try:
-		check_one_level(rnd, row, me)
+		check_one_level(rnd, row, me, boss)
 	except frappe.PermissionError:
 		frappe.flags.anant_acting_for = None
 		raise

@@ -4578,3 +4578,325 @@ class TestConnectedAppsRccAndEps(AnantTestCase):
 		with self._linked("techo_eps"), patch.object(frappe, "enqueue") as enqueue:
 			settings.save()  # no switch changed
 		enqueue.assert_not_called()
+
+
+class TestReviewFixes(AnantTestCase):
+	"""End-to-end tests for the 12 edge-case fixes across workflows, reviews, inspections, requests, reports and connected apps."""
+
+	def test_delegate_cannot_act_at_second_level_for_same_boss(self):
+		from anant.services.access import clear_delegation_cache
+
+		# A delegate covering for someone who already acted at level 1 cannot act for them at level 2
+		row_l1 = frappe._dict(workflow_state="Tech Lead review", review_level=1, level_label="Tech Lead review")
+		row_l2 = frappe._dict(workflow_state="PM approval", review_level=2, level_label="PM approval")
+		rnd = frappe._dict(
+			steps=[
+				frappe._dict(
+					level=1,
+					level_label="Tech Lead review",
+					outcome="Recommended approval",
+					by_user=u("pm"),
+					acting_for=None,
+				)
+			]
+		)
+		self.assertRaises(frappe.PermissionError, levels.check_one_level, rnd, row_l2, u("reviewer"), u("pm"))
+		# And if the delegate acted at level 1 for the boss, the boss cannot act at level 2 either
+		rnd_delegated = frappe._dict(
+			steps=[
+				frappe._dict(
+					level=1,
+					level_label="Tech Lead review",
+					outcome="Recommended approval",
+					by_user=u("reviewer"),
+					acting_for=u("pm"),
+				)
+			]
+		)
+		self.assertRaises(frappe.PermissionError, levels.check_one_level, rnd_delegated, row_l2, u("pm"), None)
+		# Same level is still allowed (not a second level)
+		levels.check_one_level(rnd, row_l1, u("reviewer"), u("pm"))
+		clear_delegation_cache()
+
+	def test_direct_workflow_state_save_cannot_bypass_transition_roles(self):
+		task = self.make_task()
+		self.act("owner", task, "Start")
+		self.act("owner", task, "Submit for Review")
+		# Move directly to a state with no valid transition from Pending Review (e.g. Open) as PM
+		frappe.set_user(u("pm"))
+		doc = frappe.get_doc("Task", task.name)
+		doc.workflow_state = "Open"
+		self.assertRaises(frappe.PermissionError, doc.save)
+		frappe.set_user("Administrator")
+
+	def test_connected_apps_two_way_link_and_per_app_job_id(self):
+		from anant.services import connected_apps
+
+		# When the other app switches its link off, save_task and site_alerts both stop
+		with (
+			techo_solar_sync(on=1) as ca,
+			patch.object(ca, "_other", lambda app, name: (lambda me: False) if name == "sync_on" else None),
+		):
+			self.assertIsNone(ca.save_task("techo_solar", {"subject": "Blocked"}, owner=u("owner")))
+			task = frappe._dict(name="T-1", techo_site="SITE-1")
+			self.assertEqual(ca.site_alerts(task), [])
+
+		# Switching on two apps in separate saves uses distinct job IDs so neither is deduplicated away
+		settings = frappe.get_single("Anant Settings")
+		settings.sync_techo_eps = 0
+		settings.sync_rcc = 0
+		settings.save()
+		settings.sync_techo_eps = 1
+		settings.sync_rcc = 1
+		with (
+			patch.object(connected_apps, "linked", lambda app: app in ("techo_eps", "resource_control_centre")),
+			patch.object(frappe, "enqueue") as enqueue,
+		):
+			settings.save()
+		job_ids = {call.kwargs["job_id"] for call in enqueue.call_args_list}
+		self.assertEqual(
+			job_ids,
+			{"anant_catch_up_switched_on_techo_eps", "anant_catch_up_switched_on_resource_control_centre"},
+		)
+
+	def test_postponed_check_blocks_duplicates_and_planned_blocks_stop_work(self):
+		task = self.make_task()
+		qc = checks.plan_check(task, "Test welding check")
+		checks.open_check(qc)
+		frappe.set_user(u("qi"))
+		checks.postpone(qc.doctype, qc.name, add_days(today(), 2), "Waiting for gauge")
+		frappe.set_user("Administrator")
+		# Duplicate planned check is blocked while an existing check is Postponed
+		self.assertRaises(frappe.ValidationError, checks.plan_check, task, "Test welding check")
+
+		# Planned safety inspection cannot stop work before it is opened
+		sc = checks.plan_check(task, "Test height check")
+		frappe.set_user(u("so"))
+		self.assertRaises(frappe.ValidationError, checks.stop_work, sc.name, "Not open yet")
+		frappe.set_user("Administrator")
+
+	def test_zero_bounds_keep_numeric_inspection_criteria(self):
+		from anant.services import templates
+
+		zero_range = templates.range_criteria(0, 0)
+		self.assertEqual(zero_range["numeric"], 1)
+		self.assertEqual((zero_range["min_value"], zero_range["max_value"]), (0.0, 0.0))
+
+		zero_min = templates.range_criteria(0, None)
+		self.assertEqual(zero_min["numeric"], 1)
+		self.assertEqual(zero_min["formula_based_criteria"], 1)
+		self.assertIn("reading_1 >= 0", zero_min["acceptance_formula"])
+
+		# Empty max stored as 0 with positive min still becomes a lower-bound formula
+		pos_min = templates.range_criteria(5, 0)
+		self.assertEqual(pos_min["formula_based_criteria"], 1)
+		self.assertIn("reading_1 >= 5", pos_min["acceptance_formula"])
+
+	def test_manager_handover_withdraw_belongs_to_nominator(self):
+		task = self.make_task()
+		frappe.set_user(u("pm"))
+		ho = requests.start_handover(task.name, "Hand over", "Reassigning", u("helper"))
+		# The outgoing owner cannot cancel a manager-nominated handover
+		frappe.set_user(u("owner"))
+		self.assertRaises(frappe.PermissionError, requests.withdraw, "Anant Handover", ho.name)
+		# The nominating manager can withdraw it
+		frappe.set_user(u("pm"))
+		doc = requests.withdraw("Anant Handover", ho.name)
+		self.assertEqual(doc.status, "Withdrawn")
+		frappe.set_user("Administrator")
+
+	def test_collaboration_cannot_be_accepted_on_closed_task(self):
+		task = self.make_task()
+		frappe.set_user(u("owner"))
+		req = requests.ask_for_help(task.name, u("helper"), "Need wiring help", share_offered=20)
+		frappe.set_user("Administrator")
+		frappe.db.set_value("Task", task.name, {"anant_stage": "Done", "status": "Completed"}, update_modified=False)
+		frappe.set_user(u("helper"))
+		self.assertRaises(frappe.ValidationError, requests.respond_help, req.name, True)
+		frappe.set_user("Administrator")
+		req.reload()
+		self.assertEqual(req.status, "Waiting for answer")
+
+	def test_extension_flow_named_user_respects_company_condition(self):
+		from anant.services import extension_flow
+
+		wf = frappe._dict(
+			transitions=[
+				frappe._dict(
+					state="Waiting for approval",
+					action="Approve",
+					allowed="Desk User",
+					condition=f"doc.company == \"Company A\" and frappe.session.user == {u('pm')!r}",
+				)
+			]
+		)
+		with patch.object(extension_flow, "workflow", return_value=wf):
+			for_a = extension_flow.users_who_can_act(frappe._dict(workflow_state="Waiting for approval", company="Company A"))
+			for_b = extension_flow.users_who_can_act(frappe._dict(workflow_state="Waiting for approval", company="Company B"))
+		self.assertIn(u("pm"), for_a)
+		self.assertNotIn(u("pm"), for_b)
+
+	def test_reports_keep_company_filter_for_multi_company_users(self):
+		from anant.api import home
+
+		with (
+			patch.object(home, "_visible_companies", return_value=["Company A", "Company B"]),
+			patch.object(home, "_visible_projects", return_value=None),
+			patch.object(frappe, "get_all", return_value=[]) as get_all,
+		):
+			home._team_tasks(extra_filters={"company": "Company A"}, whole_period=True)
+			self.assertEqual(get_all.call_args_list[0].kwargs["filters"]["company"], "Company A")
+			self.assertRaises(
+				frappe.PermissionError,
+				home._team_tasks,
+				extra_filters={"company": "Company C"},
+				whole_period=True,
+			)
+
+
+class TestAnantV21Features(AnantTestCase):
+	"""Phase 1 performance telemetry, cascade impact, Smart Focus ranking, and cross-project load."""
+
+	def test_baseline_freezes_and_survives_extension(self):
+		from frappe.utils import add_days, today
+
+		orig = add_days(today(), 5)
+		new_due = add_days(today(), 10)
+		frappe.set_user(u("pm"))
+		task = make_task(self.project, u("owner"), exp_end_date=orig)
+		self.assertEqual(str(task.anant_original_end_date), str(orig))
+
+		frappe.set_user(u("owner"))
+		from anant.services import requests
+
+		ext = requests.request_extension(task.name, new_due, "Vendor delivery delay")
+		frappe.set_user(u("pm"))
+		requests.decide_extension(ext.name, True, "Approved")
+		task.reload()
+		self.assertEqual(str(task.exp_end_date), str(new_due))
+		self.assertEqual(str(task.anant_original_end_date), str(orig))
+
+	def test_quality_marks_stamps_phase1_metrics_on_done(self):
+		from frappe.utils import add_days, today
+
+		from anant.services import quality_marks
+
+		due = add_days(today(), 4)
+		frappe.set_user(u("pm"))
+		task = make_task(self.project, u("owner"), exp_end_date=due)
+		frappe.db.set_value("Task", task.name, {"expected_time": 8.0, "actual_time": 6.0}, update_modified=False)
+		vals = quality_marks.marks(
+			task.name,
+			rework_count=0,
+			due=due,
+			completed_on=today(),
+			expected_time=8.0,
+			actual_time=6.0,
+		)
+		self.assertEqual(vals["anant_days_early"], 4)
+		self.assertEqual(vals["anant_days_late"], 0)
+		self.assertEqual(vals["anant_effort_ratio"], 0.75)
+		self.assertEqual(vals["anant_extension_days_total"], 0)
+
+	def test_cascade_impact_propagates_slack_and_handles_cycles(self):
+		from frappe.utils import add_days, today
+
+		from anant.services import extension_rules
+
+		frappe.set_user(u("pm"))
+		t1 = make_task(self.project, u("owner"), exp_end_date=add_days(today(), 3))
+		t2 = make_task(self.project, u("owner"), exp_end_date=add_days(today(), 6))
+		t2.exp_start_date = add_days(today(), 4)
+		t2.is_milestone = 1
+		t2.append("depends_on", {"task": t1.name})
+		t2.save()
+		# Add a cycle back-edge (t1 -> t2 -> t1) to confirm BFS never loops
+		t1.append("depends_on", {"task": t2.name})
+		t1.save()
+
+		impact = extension_rules.cascade_impact(t1.name, 4)
+		self.assertEqual(impact["affected_count"], 1)
+		self.assertEqual(impact["max_slip_days"], 3)
+		self.assertEqual(len(impact["milestones_affected"]), 1)
+		self.assertEqual(impact["milestones_affected"][0]["name"], t2.name)
+
+	def test_focus_today_ranks_unblocked_overdue_and_blocking_first(self):
+		from frappe.utils import add_days, today
+
+		from anant.services import focus
+
+		items = [
+			frappe._dict(
+				name="T-BLOCKED",
+				subject="Blocked overdue",
+				project="P1",
+				anant_stage="Not started",
+				exp_end_date=add_days(today(), -5),
+				priority="Urgent",
+				blocked_by=[{"task": "T-PRED"}],
+				needed_by=[],
+				is_closed=False,
+			),
+			frappe._dict(
+				name="T-URGENT",
+				subject="Overdue blocker",
+				project="P1",
+				anant_stage="In progress",
+				exp_end_date=add_days(today(), -2),
+				priority="High",
+				blocked_by=[],
+				needed_by=[{"task": "T-NEXT"}],
+				is_closed=False,
+			),
+			frappe._dict(
+				name="T-LATER",
+				subject="Future task",
+				project="P2",
+				anant_stage="Not started",
+				exp_end_date=add_days(today(), 15),
+				priority="Low",
+				blocked_by=[],
+				needed_by=[],
+				is_closed=False,
+			),
+		]
+		ranked = focus.focus_today(items, limit=5)
+		self.assertEqual([r["name"] for r in ranked], ["T-URGENT", "T-LATER", "T-BLOCKED"])
+
+	def test_cross_project_load_counts_across_projects(self):
+		from anant.services import focus
+
+		frappe.set_user(u("pm"))
+		p2 = frappe.get_doc({"doctype": "Project", "project_name": f"Load Proj {frappe.generate_hash(length=5)}", "company": self.company}).insert(ignore_permissions=True)
+		make_task(self.project, u("owner"))
+		make_task(p2.name, u("owner"))
+		loads = focus.cross_project_load([u("owner")])
+		self.assertGreaterEqual(loads[u("owner")]["global_open"], 2)
+		self.assertGreaterEqual(loads[u("owner")]["active_projects"], 2)
+		self.assertIn(loads[u("owner")]["load_level"], ("Light", "Balanced", "Heavy", "Overloaded"))
+
+	def test_universal_connected_apps_hook_registry_and_alerts(self):
+		from anant.services import connected_apps
+
+		custom_hooks = {"my_custom_erp": {"label": "Custom Industry App"}}
+		with (
+			patch.object(frappe, "get_hooks", side_effect=lambda k: custom_hooks if k == "anant_connected_apps" else []),
+			patch.object(connected_apps, "_installed", lambda app: app == "my_custom_erp"),
+			patch.object(connected_apps, "_other", lambda app, name: None),
+		):
+			reg = connected_apps.registry()
+			self.assertIn("my_custom_erp", reg)
+			self.assertIn("techo_solar", reg)
+			self.assertIn("resource_control_centre", reg)
+			self.assertTrue(connected_apps.linked("my_custom_erp"))
+			self.assertEqual(connected_apps.app_label("my_custom_erp"), "Custom Industry App")
+
+	def test_allow_unassigned_flag_permits_insert_but_blocks_start(self):
+		frappe.set_user("Administrator")
+		t = frappe.new_doc("Task")
+		t.project = self.project
+		t.subject = "Planned unassigned task"
+		t.flags.anant_allow_unassigned = True
+		t.insert(ignore_permissions=True)
+		self.assertEqual(t.anant_stage, "Not started")
+		self.assertEqual(len(t.get("anant_team") or []), 0)

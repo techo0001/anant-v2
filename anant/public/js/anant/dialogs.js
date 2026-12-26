@@ -48,12 +48,32 @@ anant.dialogs.ask_for_time = (task, current_end) =>
 		const rule_note = rule && limits.length
 			? `<p class="text-muted small">${anant.esc(__("Limits: {0}.", [limits.join(" · ")]))} ${anant.esc(after)}</p>`
 			: "";
+		const update_impact = (dialog) => {
+			const val = dialog.get_value("new_end_date");
+			const $box = dialog.get_field("impact_note").$wrapper;
+			if (!val || !current_end || val <= current_end) {
+				$box.empty();
+				return;
+			}
+			anant.get("task.extension_impact", { task, new_end_date: val }).then((res) => {
+				if (!res || !res.affected_count) {
+					$box.empty();
+					return;
+				}
+				const ms = (res.milestones_affected || []).length;
+				const msg = ms
+					? __("Cascade impact: delays {0} downstream task(s) by up to {1} day(s), including {2} milestone(s).", [res.affected_count, res.max_slip_days, ms])
+					: __("Cascade impact: delays {0} downstream task(s) by up to {1} day(s).", [res.affected_count, res.max_slip_days]);
+				$box.html(`<div class="alert alert-warning small" style="margin:6px 0 10px;">${anant.esc(msg)}</div>`);
+			});
+		};
 		return anant.dialogs._run(
 			__("Deadline Extension"),
 			[
 				...(rule_note ? [{ fieldtype: "HTML", fieldname: "rule_note", options: rule_note }] : []),
 				{ fieldtype: "Date", fieldname: "new_end_date", label: __("New due date"), reqd: 1,
 					description: current_end ? __("Now due {0}", [anant.ui.date(current_end)]) : "" },
+				{ fieldtype: "HTML", fieldname: "impact_note", options: "" },
 				{ fieldtype: "Small Text", fieldname: "reason", label: __("Why do you need more time?"), reqd: 1 },
 				{ fieldtype: "Attach", fieldname: "evidence", label: __("Evidence"), reqd: rule && rule.evidence_required ? 1 : 0,
 					description: __("Add evidence such as delivery notes or photos") },
@@ -62,7 +82,12 @@ anant.dialogs.ask_for_time = (task, current_end) =>
 			"task.ask_for_time",
 			(v) => ({ task, new_end_date: v.new_end_date, reason: v.reason, evidence: v.evidence }),
 			{ done: __("Request sent"),
-				intro: __("Your project manager decides, and says how many days you get. Some companies add a second step.") }
+				intro: __("Your project manager decides, and says how many days you get. Some companies add a second step."),
+				on_show(d) {
+					const f = d.get_field("new_end_date");
+					if (f && f.$input) f.$input.on("change", () => update_impact(d));
+					if (f && f.df) f.df.onchange = () => update_impact(d);
+				} }
 		);
 	});
 

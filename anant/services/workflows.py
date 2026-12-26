@@ -1343,7 +1343,19 @@ def enable_workflow(workflow: str, state_mapping: dict | None = None, company: s
 				"Setup",
 				_("{0} open tasks with no workflow state were put in '{1}'.").format(len(empty), target_states[0]),
 			)
-	_reconcile_rounds(moved_names, wf_map, workflow)
+	reconcile_names = set(moved_names)
+	# tasks that kept the same state name can still enter or leave review when the state's meaning changed
+	from anant.services.reviews import OPEN as OPEN_ROUNDS
+
+	reconcile_names.update(
+		frappe.get_all("Anant Review Round", filters={"status": ["in", OPEN_ROUNDS]}, pluck="task")
+	)
+	review_states = [r.workflow_state for r in wf_map.states if r.open_review]
+	if review_states:
+		reconcile_names.update(
+			frappe.get_all("Task", filters={**OPEN_TASK_FILTERS, new_field: ["in", review_states]}, pluck="name")
+		)
+	_reconcile_rounds(list(reconcile_names), wf_map, workflow)
 	sync_kanban_board(workflow)
 	from anant.services import backfill
 

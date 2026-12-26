@@ -14,7 +14,9 @@ most days (a higher approver may give more).
 
 import frappe
 from frappe import _
-from frappe.utils import cint, date_diff, getdate, today
+from collections import deque
+
+from frappe.utils import add_days, cint, date_diff, getdate, today
 
 DOCTYPE = "Anant Deadline Extension Rule"
 BLOCK = "Block"
@@ -128,11 +130,17 @@ def higher_approvers(ext, task) -> list[str]:
 	]
 
 
-def is_higher_approver(user: str, ext) -> bool:
+def is_higher_approver(user: str, ext, own_only: bool = False) -> bool:
 	if user == "Administrator":
 		return True
 	role = ext.get("higher_approver_role")
-	return bool(role) and role in frappe.get_roles(user)
+	if not role:
+		return False
+	if own_only:
+		from anant.services.access import own_roles
+
+		return role in own_roles(user)
+	return role in frappe.get_roles(user)
 
 
 def decide_alone(ext, approve: bool):
@@ -153,3 +161,137 @@ def decide_alone(ext, approve: bool):
 		with lent_roles({step.allowed}):
 			extension_flow.run(ext, step)
 	return ext
+
+
+MAX_CASCADE_DEPTH = 20
+MAX_CASCADE_TASKS = 20
+
+
+def load_open_dependency_graph() -> dict:
+	"""Pre-load Task Depends On edges and open task metadata once for batch cascade checks."""
+	from anant.constants import CLOSED_STAGES
+
+	adj: dict[str, list[str]] = {}
+	for r in frappe.get_all("Task Depends On", filters={"parenttype": "Task"}, fields=["parent", "task"]):
+		if r.task and r.parent:
+			adj.setdefault(r.task, []).append(r.parent)
+	task_names = list({n for k, vals in adj.items() for n in (k, *vals)})
+	info = {}
+	if task_names:
+		for t in frappe.get_all(
+			"Task",
+			filters={"name": ["in", task_names]},
+			fields=[
+				"name",
+				"subject",
+				"project",
+				"status",
+				"anant_stage",
+				"exp_start_date",
+				"exp_end_date",
+				"is_milestone",
+			],
+		):
+			if t.anant_stage not in CLOSED_STAGES and t.status not in ("Completed", "Cancelled"):
+				info[t.name] = t
+	return {"adj": adj, "info": info}
+
+
+def cascade_impact(task_name: str, extra_days: int, graph: dict | None = None) -> dict:
+	"""Slack-aware, cycle-safe BFS over Task Depends On showing how many open downstream tasks
+	and milestones slip if `task_name` is extended by `extra_days`."""
+	extra = cint(extra_days)
+	empty = {"affected_count": 0, "max_slip_days": 0, "milestones_affected": [], "tasks": []}
+	if not task_name or extra <= 0:
+		return empty
+	from anant.constants import CLOSED_STAGES
+
+	root = (graph["info"].get(task_name) if graph else None) or frappe.db.get_value(
+		"Task", task_name, ["name", "exp_start_date", "exp_end_date"], as_dict=True
+	)
+	if not root or not root.exp_end_date:
+		return empty
+
+	root_new_end = getdate(add_days(root.exp_end_date, extra))
+	queue = deque([(task_name, root_new_end, 0)])
+	best_slip: dict[str, int] = {}
+	info_cache: dict[str, dict] = dict(graph["info"]) if graph else {}
+	visited_edges: set[tuple[str, str]] = set()
+
+	while queue:
+		current, pred_new_end, depth = queue.popleft()
+		if depth >= MAX_CASCADE_DEPTH:
+			continue
+		if graph is not None:
+			dep_names = graph["adj"].get(current) or []
+		else:
+			dep_names = frappe.get_all(
+				"Task Depends On",
+				filters={"parenttype": "Task", "task": current},
+				pluck="parent",
+				distinct=True,
+			)
+		if not dep_names:
+			continue
+		if graph is None:
+			to_fetch = [n for n in dep_names if n != task_name and n not in info_cache]
+			if to_fetch:
+				for t in frappe.get_all(
+					"Task",
+					filters={"name": ["in", to_fetch]},
+					fields=[
+						"name",
+						"subject",
+						"project",
+						"status",
+						"anant_stage",
+						"exp_start_date",
+						"exp_end_date",
+						"is_milestone",
+					],
+				):
+					info_cache[t.name] = t
+		for dep_name in dep_names:
+			if dep_name == task_name or (current, dep_name) in visited_edges:
+				continue
+			visited_edges.add((current, dep_name))
+			dep = info_cache.get(dep_name)
+			if not dep:
+				continue
+			if dep.anant_stage in CLOSED_STAGES or dep.status in ("Completed", "Cancelled"):
+				continue
+			anchor = dep.exp_start_date or dep.exp_end_date
+			if not anchor:
+				continue
+			slip = date_diff(pred_new_end, getdate(anchor))
+			if slip <= 0:
+				continue
+			if slip > best_slip.get(dep_name, 0):
+				best_slip[dep_name] = slip
+				dep_new_end = getdate(add_days(dep.exp_end_date or anchor, slip))
+				queue.append((dep_name, dep_new_end, depth + 1))
+
+	if not best_slip:
+		return empty
+
+	affected = []
+	for name, slip in best_slip.items():
+		d = info_cache[name]
+		affected.append(
+			{
+				"name": d.name,
+				"subject": d.subject,
+				"project": d.project,
+				"is_milestone": cint(d.is_milestone),
+				"slip_days": slip,
+				"exp_end_date": str(d.exp_end_date) if d.exp_end_date else None,
+			}
+		)
+	affected.sort(key=lambda r: (-r["is_milestone"], -r["slip_days"], r["name"]))
+	milestones = [r for r in affected if r["is_milestone"]]
+	return {
+		"affected_count": len(affected),
+		"max_slip_days": max(r["slip_days"] for r in affected),
+		"milestones_affected": milestones[:MAX_CASCADE_TASKS],
+		"tasks": affected[:MAX_CASCADE_TASKS],
+	}

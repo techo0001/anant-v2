@@ -173,12 +173,9 @@ def validate_stage_move(task, old_stage: str, new_stage: str, old_row):
 		wf = frappe.get_cached_doc("Workflow", wf_map.workflow)
 		roles = {t.allowed for t in wf.transitions if t.state == old_row.workflow_state and t.next_state == new_state}
 		me = frappe.session.user
-		allowed = (
-			me == "Administrator"
-			or bool(roles & own_roles(me))
-			or bool(acting_for_workflow_roles(roles, task.get("company"), me))
-			or can_act_on(task, CAN_DECIDE)
-		)
+		own_match = bool(roles & own_roles(me))
+		boss = None if (me == "Administrator" or own_match) else acting_for_workflow_roles(roles, task.get("company"), me)
+		allowed = me == "Administrator" or (bool(roles) and (own_match or bool(boss)))
 		if not allowed:
 			frappe.throw(
 				_("Only {0} can take this task out of {1}.").format(", ".join(sorted(roles)) or _("the approver"), old_row.workflow_state),
@@ -186,18 +183,7 @@ def validate_stage_move(task, old_stage: str, new_stage: str, old_row):
 			)
 		rnd_name = open_round(task.name)
 		if rnd_name and me != "Administrator" and cint(old_row.get("review_level")):
-			earlier = frappe.get_all(
-				"Anant Review Step",
-				filters={"parent": rnd_name, "by_user": me, "outcome": ["!=", "Skipped"], "level": ["!=", cint(old_row.review_level)]},
-				pluck="level_label",
-			)
-			if earlier:
-				frappe.throw(
-					_("You already acted on this round at {0}, so someone else has to act at {1}.").format(
-						earlier[-1], levels.label_of(old_row)
-					),
-					frappe.PermissionError,
-				)
+			levels.check_one_level(frappe.get_doc("Anant Review Round", rnd_name), old_row, me, boss)
 		return
 	if not can_act_on(task, CAN_DECIDE):
 		frappe.throw(_("Only a project manager can decide on a submitted task."), frappe.PermissionError)
@@ -584,8 +570,12 @@ def queue(user: str | None = None) -> list[dict]:
 		if has_workflow and wf_map:
 			with acting_roles(boss):  # a delegate sees the steps of the person they act for
 				actions = levels.actions_for(task_doc, wf_map, boss) if row is not None else []
+			actors = {user} | ({boss} if boss else set())
 			acted_earlier = user != "Administrator" and any(
-				st.by_user == user and st.outcome != "Skipped" and row is not None and cint(st.level) != cint(row.review_level)
+				st.outcome != "Skipped"
+				and row is not None
+				and cint(st.level) != cint(row.review_level)
+				and (st.by_user in actors or (st.get("acting_for") and st.acting_for in actors))
 				for st in steps
 			)
 			needs = bool(actions) and not acted_earlier
