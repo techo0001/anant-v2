@@ -291,13 +291,18 @@ def check_collaboration(task, user: str, share_offered: float) -> Outcome | None
 	if not rule:
 		return None
 	from anant.services.requests import HELP_PENDING
+	from anant.services.team import is_member
 
 	breaches = []
 	most = _number(rule, "Maximum collaborators per task")
 	if most:
-		used = frappe.db.count(
-			"Anant Collaboration Request", {"task": task.name, "status": ["in", [*HELP_PENDING, "Accepted"]]}
+		# open requests, and people who joined through one and are still on the task
+		asked = frappe.get_all(
+			"Anant Collaboration Request",
+			filters={"task": task.name, "status": ["in", [*HELP_PENDING, "Accepted"]]},
+			fields=["ask_user", "status"],
 		)
+		used = len({r.ask_user for r in asked if r.status != "Accepted" or is_member(task, r.ask_user)})
 		if used >= most:
 			breaches.append(("Maximum collaborators per task", _("{0} collaborators already assigned, maximum {1}").format(used, most)))
 	most = value(rule, "Maximum share offered per request (%)")
@@ -321,6 +326,10 @@ def check_collaboration(task, user: str, share_offered: float) -> Outcome | None
 # ---------------------------------------------------------------- out of office
 
 
+def _days_in_year(year: int, start, end) -> int:
+	return max(date_diff(min(end, getdate(f"{year}-12-31")), max(start, getdate(f"{year}-01-01"))) + 1, 0)
+
+
 def check_out_of_office(doc):
 	rule = rule_for(OUT_OF_OFFICE, doc=doc)
 	if not rule:
@@ -339,22 +348,31 @@ def check_out_of_office(doc):
 			)
 	most = _number(rule, "Maximum days per calendar year")
 	if most:
-		year = getdate(doc.from_date).year
-		used = 0
-		for row in frappe.get_all(
+		first, last = getdate(doc.from_date), getdate(doc.to_date)
+		taken = frappe.get_all(
 			"Anant Delegation",
 			filters={
 				"from_user": doc.from_user,
 				"name": ["!=", doc.name or ""],
 				"status": ["!=", "Declined"],
-				"from_date": ["between", [f"{year}-01-01", f"{year}-12-31"]],
+				"from_date": ["<=", f"{last.year}-12-31"],
+				"to_date": [">=", f"{first.year}-01-01"],
 			},
-			fields=["from_date", "to_date"],
-		):
-			used += date_diff(getdate(row.to_date), getdate(row.from_date)) + 1
-		if used + days > most:
+			fields=["from_date", "to_date", "active", "modified"],
+		)
+		# a period over New Year counts in each year for the days that fall in it
+		totals = []
+		for year in range(first.year, last.year + 1):
+			total = _days_in_year(year, first, last)
+			for row in taken:
+				end = getdate(row.to_date)
+				if not row.active:  # ended early: the days after that were not taken
+					end = min(end, getdate(row.modified))
+				total += _days_in_year(year, getdate(row.from_date), end)
+			totals.append(total)
+		if max(totals) > most:
 			breaches.append(
-				("Maximum days per calendar year", _("{0} days this calendar year including this period, maximum {1}").format(used + days, most))
+				("Maximum days per calendar year", _("{0} days this calendar year including this period, maximum {1}").format(max(totals), most))
 			)
 	if has(rule, "Reason required") and not (doc.get("reason") or "").strip():
 		breaches.append(("Reason required", _("a reason is required")))

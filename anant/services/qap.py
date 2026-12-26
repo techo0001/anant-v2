@@ -535,6 +535,14 @@ def _template_name_for(plan, stage_task_type: str | None) -> str:
 	return re.sub(r"[<>]", "", title)[:140].strip()  # a record's name cannot hold < or >
 
 
+def _point_name(text: str) -> str:
+	"""An inspection point becomes the name of a Quality Inspection Parameter, and Frappe refuses < and
+	> in names: "Gap < 5 mm" is written "Gap less than 5 mm"."""
+	text = (text or "").replace("<=", "≤").replace(">=", "≥")
+	text = re.sub(r"\s*<\s*", " less than ", text)
+	return re.sub(r"\s*>\s*", " more than ", text).strip()[:140].strip()
+
+
 def convert_to_templates(plan_name: str, plan_open_tasks: bool = False) -> list[str]:
 	"""Convert an Approved Anant Quality Plan into standard ERPNext Quality Inspection Templates."""
 	plan = _load_plan(plan_name, lock=True)
@@ -558,7 +566,7 @@ def convert_to_templates(plan_name: str, plan_open_tasks: bool = False) -> list[
 	for stage, pts in grouped.items():
 		tpl_points = [
 			{
-				"check_point": pt.check_point,
+				"check_point": _point_name(pt.check_point),
 				"answer_type": pt.answer_type or "Reading",
 				"expected_value": pt.expected_value,
 				"min_value": pt.min_value,

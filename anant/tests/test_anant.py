@@ -730,6 +730,23 @@ class TestRules(AnantTestCase):
 		self.assertEqual(second.status, "Waiting for approval")
 		self.assertTrue(second.applied_rule and second.rule_breaches)
 
+	def test_a_collaborator_who_left_frees_the_place(self):
+		self.rule("Collaboration", [("Maximum collaborators per task", 1, "Block")])
+		task = self.make_task()
+		frappe.set_user(u("owner"))
+		first = requests.ask_for_help(task.name, u("helper"), "Need a hand", 10)
+		frappe.set_user(u("helper"))
+		requests.respond_help(first.name, True)
+		frappe.set_user(u("owner"))
+		self.assertRaises(frappe.ValidationError, requests.ask_for_help, task.name, u("so"), "Need another", 0)
+		frappe.set_user("Administrator")
+		task.reload()
+		team.remove_member(task, u("helper"))
+		task.flags.anant_internal = True
+		task.save(ignore_permissions=True)
+		frappe.set_user(u("owner"))
+		self.assertTrue(requests.ask_for_help(task.name, u("so"), "Need another", 0))
+
 	# ------------------------------------------------------------ out of office
 
 	def test_out_of_office_limits(self):
@@ -744,6 +761,20 @@ class TestRules(AnantTestCase):
 		self.assertRaises(frappe.ValidationError, set_delegation, u("so"), add_days(today(), 1), add_days(today(), 5), "Leave")
 		self.assertRaises(frappe.ValidationError, set_delegation, u("so"), add_days(today(), 1), add_days(today(), 2))
 		self.assertTrue(set_delegation(u("so"), add_days(today(), 1), add_days(today(), 2), "Leave"))
+
+	def test_days_per_year_count_only_days_taken(self):
+		from anant.api.task import end_delegation, set_delegation
+
+		self.rule("Out of Office", [("Maximum days per calendar year", 10, "Block")])
+		year = getdate(today()).year + 1
+		frappe.set_user(u("pm"))
+		doc = set_delegation(u("so"), f"{year}-03-01", f"{year}-03-08", "Leave")
+		self.assertRaises(frappe.ValidationError, set_delegation, u("so"), f"{year}-05-01", f"{year}-05-05", "Leave")
+		end_delegation(doc["name"])  # cancelled before it began: no days were taken
+		self.assertTrue(set_delegation(u("so"), f"{year}-05-01", f"{year}-05-05", "Leave"))
+		# over New Year, each year counts its own days: 4 in this one, 8 in the next
+		self.assertTrue(set_delegation(u("so"), f"{year}-12-28", f"{year + 1}-01-08", "Leave"))
+		self.assertRaises(frappe.ValidationError, set_delegation, u("so"), f"{year + 1}-02-01", f"{year + 1}-02-03", "Leave")
 
 	# ------------------------------------------------------------ reviews
 
@@ -5020,8 +5051,8 @@ class TestAnantV21Features(TestProjectTasks):
 
 		impact = extension_rules.cascade_impact(t1.name, 4)
 		self.assertEqual(impact["affected_count"], 1)
-		self.assertEqual(impact["max_slip_days"], 3)
-		self.assertEqual(len(impact["milestones_affected"]), 1)
+		self.assertEqual(impact["max_slip_days"], 4)
+		self.assertEqual((impact["milestone_count"], len(impact["milestones_affected"])), (1, 1))
 		self.assertEqual(impact["milestones_affected"][0]["name"], t2.name)
 
 	def test_focus_today_ranks_unblocked_overdue_and_blocking_first(self):
@@ -5136,10 +5167,51 @@ class TestAnantV21Features(TestProjectTasks):
 		# B is reached early with a short delay, then through C with a longer one that D must get too
 		tasks = [task("A", 0, 10), task("B", 18, 20), task("C", 11, 18), task("D", 21, 30)]
 		adj = {"A": ["B", "C"], "C": ["B"], "B": ["D"]}
-		self.assertEqual(slips(tasks, adj, 10), {"B": 9, "C": 9, "D": 8})
+		self.assertEqual(slips(tasks, adj, 10), {"B": 10, "C": 10, "D": 10})
 		# tasks that depend on each other in a circle still end
 		adj["D"] = ["C", "A"]
-		self.assertEqual(slips(tasks, adj, 10)["D"], 8)
+		self.assertEqual(slips(tasks, adj, 10)["D"], 10)
+		# the free day between A and B is used up first
+		self.assertEqual(slips([task("A", 0, 10), task("B", 12, 14)], {"A": ["B"]}, 3), {"B": 2})
+
+	def test_schedule_impact_matches_what_approval_does(self):
+		"""Even one day more delays a task that starts the day after this one ends, and the number
+		shown is the number of days ERPNext moves it by when the extension is approved."""
+		from anant.services import extension_rules
+
+		for days in (1, 3):
+			frappe.set_user("Administrator")
+			first = self.task_in(self.project, exp_start_date=today(), exp_end_date=add_days(today(), 5))
+			follower = self.task_in(
+				self.project,
+				exp_start_date=add_days(today(), 6),
+				exp_end_date=add_days(today(), 8),
+				depends_on=[{"task": first.name}],
+			)
+			impact = extension_rules.cascade_impact(first.name, days)
+			self.assertEqual((impact["affected_count"], impact["max_slip_days"]), (1, days))
+			frappe.set_user(u("owner"))
+			ext = requests.request_extension(first.name, add_days(today(), 5 + days), "Late delivery")
+			frappe.set_user(u("pm"))
+			requests.decide_extension(ext.name, True)
+			start = getdate(frappe.db.get_value("Task", follower.name, "exp_start_date"))
+			self.assertEqual(start, getdate(add_days(today(), 6 + days)))
+
+	def test_schedule_impact_names_only_tasks_the_user_may_see(self):
+		from anant.services import extension_rules
+
+		first = self.task_in(self.project, exp_end_date=add_days(today(), 5))
+		self.task_in(
+			self.project,
+			exp_start_date=add_days(today(), 6),
+			exp_end_date=add_days(today(), 8),
+			is_milestone=1,
+			depends_on=[{"task": first.name}],
+		)
+		with patch("anant.services.access.user_can_access_project", return_value=False):
+			impact = extension_rules.cascade_impact(first.name, 2)
+		self.assertEqual((impact["affected_count"], impact["milestone_count"]), (1, 1))
+		self.assertEqual((impact["tasks"], impact["milestones_affected"]), ([], []))
 
 	def test_blank_stored_limits_are_not_a_range(self):
 		from anant.services import templates
@@ -5316,7 +5388,8 @@ class TestAnantQAPWorkflow(TestProjectTasks):
 		tpl_name = res["templates"][0]
 
 		task = self.task_in(self.project)
-		check = checks.plan_check(task, tpl_name)
+		# approving the plan was enough: a new task in its project has the inspection planned
+		check = frappe.get_doc("Anant Quality Inspection", {"task": task.name, "template": tpl_name})
 		checks.open_check(check, inspector=u("qi"))
 		check.reload()
 		self.assertEqual(check.qap_reference, plan.name)
@@ -5390,6 +5463,11 @@ class TestAnantQAPWorkflow(TestProjectTasks):
 		self.assertEqual(self.inspections(task.name, status="Planned"), [last])
 		status = {n: frappe.db.get_value("Anant Quality Plan", n, "status") for n in (plan.name, a.name, b.name)}
 		self.assertEqual(status, {plan.name: "Superseded", a.name: "Superseded", b.name: "Approved"})
+
+	def test_limits_written_in_a_point_do_not_stop_the_approval(self):
+		template = self.approve(self.plan(plan_title="Gaps <5 mm", point={"check_point": "Panel gap < 5 mm, torque >= 40 Nm"}))
+		names = frappe.get_all("Item Quality Inspection Parameter", filters={"parent": template}, pluck="specification")
+		self.assertEqual(names, ["Panel gap less than 5 mm, torque ≥ 40 Nm"])
 
 	# ------------------------------------------------------------ who may do what
 

@@ -22,6 +22,8 @@ frappe.ui.form.on("Anant Quality Plan", {
 		);
 
 		if (frm.is_new()) return;
+		// a plan under approval, approved or superseded is changed only through its buttons
+		if (!["Draft", "Revision Requested"].includes(frm.doc.status)) frm.disable_form();
 
 		if (["Draft", "Revision Requested"].includes(frm.doc.status)) {
 			frm.add_custom_button(__("Import Points (Excel / CSV)"), async () => {
@@ -66,7 +68,6 @@ frappe.ui.form.on("Anant Quality Plan", {
 		}
 
 		if (frm.doc.status === "Submitted for Approval") {
-			frm.disable_save();
 			frm.add_custom_button(__("Approve QAP"), () => {
 				frappe.prompt(
 					[{ fieldname: "remarks", fieldtype: "Small Text", label: __("Approval Remarks") }],
