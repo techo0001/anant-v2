@@ -16,6 +16,8 @@ What Anant does with each:
   task status for its planning screens (`open_tasks_by_user`, `task_summary`).
 - Techo EPS builds a Share component from Anant's task team (`eps_presets`), asks who earns from
   a task (`team_members`), and its points show on the Task form and My Work (`eps_points`).
+- All three send their alerts to `receive_exception_card`, which makes a ToDo and tells the people
+  concerned.
 
 Tasks written by a connected app keep Anant's rules:
 - a new task always gets a Task Owner: the person who made the record, else the user the app acts as;
@@ -26,12 +28,15 @@ Tasks written by a connected app keep Anant's rules:
   stays where it is and the reason is written to the Activity log.
 """
 
+from html import unescape
+
 import frappe
 from frappe import _
-from frappe.utils import getdate, today
+from frappe.utils import escape_html, getdate, strip_html, today
 
 from anant.constants import CLOSED_STAGES, STAGE_TASK_STATUS, STAGES
 from anant.services import activity, team
+from anant.services.access import user_can_access_project
 from anant.services.settings import feature_on
 from anant.services.stage_map import state_field
 
@@ -622,3 +627,134 @@ def eps_points(task=None, users: list[str] | None = None, from_date=None, to_dat
 	except Exception:
 		frappe.log_error(title="Anant: reading points from Techo EPS failed")
 		return None
+
+
+# ---------------------------------------------------------------- alerts from connected apps
+
+# severity of a card -> priority of its ToDo
+CARD_PRIORITY = {"RED": "High", "CRITICAL": "High", "HIGH": "High", "INFO": "Low", "LOW": "Low"}
+PRIORITIES = ("Low", "Medium", "High")
+
+
+def receive_exception_card(card: dict | str) -> dict:
+	"""An alert from a connected app ("exception card", schema 1.0), about one of its records.
+
+	A record has one open ToDo for each category of alert. The same alert again changes nothing; one
+	with other words is added to that ToDo, so nothing the app reports is lost. Everyone concerned is
+	notified and the Activity log says so. With the link to the app off, only the ToDo is made: the
+	apps count a card as delivered once Anant has it, so refusing it would lose the alert.
+
+	Not whitelisted: only other apps on the site call it."""
+	return _all_or_nothing(_receive_card, frappe._dict(frappe.parse_json(card) or {}))
+
+
+def _receive_card(card) -> dict:
+	app = _text(card.source_app)
+	doctype, name = _text(card.source_doctype), _text(card.source_name)
+	exists = bool(
+		doctype and name and frappe.db.exists("DocType", doctype) and frappe.db.exists(doctype, name)
+	)
+	project, company = _text(card.project) or None, _text(card.company) or None
+	category = _text(card.category, 140) or _("Alert")
+	headline = _text(card.headline, 300) or category
+	details = _text(card.details, 2000)
+	priority = CARD_PRIORITY.get(_text(card.severity).upper(), "Medium")
+	label = app_label(app) if app else _("Connected app")
+
+	people = _card_people(card, doctype if exists else None, name, project, company)
+	# Assigned To on a task puts people on its team, and nobody reviews a task they are on. So an
+	# alert about a task names the task in its text and is not assigned on it.
+	on_record = exists and doctype != "Task"
+	source = "" if on_record else " ".join(filter(None, (label, _(doctype) if doctype else "", name)))
+	todo, change = _card_todo(
+		(doctype, name) if on_record else None, people[0], priority, f"[{category}]", source, headline, details
+	)
+
+	told = []
+	if change and (app not in registry() or linked(app)):
+		told = people
+		task = name if exists and doctype == "Task" else frappe._dict(name=None, project=project, company=company)
+		activity.log(
+			task,
+			ACTIVITY_TYPE,
+			_("{0}: {1}").format(label, headline)[:1000],
+			reference=frappe._dict(doctype=doctype, name=name) if exists else None,
+		)
+		activity.notify(
+			people,
+			escape_html(_("{0}: {1}").format(label, headline)[:140]),
+			doctype=doctype if exists else "ToDo",
+			name=name if exists else todo,
+			message=_card_html(f"[{category}]", source, headline, details),
+		)
+	return {"accepted": True, "todo": todo, "deduped": not change, "notified": told, "reference_linked": exists}
+
+
+def _text(value, limit: int = 140) -> str:
+	return str(value or "").strip()[:limit]
+
+
+def _card_html(*lines) -> str:
+	"""The words can come from a supplier's or customer's login, so they are always escaped."""
+	return "".join(f"<p>{escape_html(line)}</p>" for line in lines if line)
+
+
+def _plain(text: str) -> str:
+	return " ".join(unescape(strip_html(text or "")).split())
+
+
+def _card_people(card, doctype: str | None, name: str, project: str | None, company: str | None) -> list[str]:
+	"""Who an alert is for: the person the app names, else everyone with one of its roles who has access
+	to the project and company. The ToDo goes to the first, so those who may open the record come first.
+	Never the person whose action raised it by default: that can be a supplier's login."""
+	named = _text(card.assigned_user)
+	roles = [r for r in card.assigned_roles or [] if r]
+	names = (
+		frappe.get_all("Has Role", {"role": ["in", roles], "parenttype": "User"}, pluck="parent", distinct=True)
+		if roles
+		else []
+	)
+	users = frappe.get_all(
+		"User",
+		{"name": ["in", [named, *names]], "enabled": 1, "user_type": "System User"},
+		pluck="name",
+		order_by="name asc",
+	)
+	if named in users:
+		return [named]
+	users = [u for u in users if u != "Administrator" and user_can_access_project(u, project, company)]
+	if doctype:
+		users.sort(key=lambda u: not frappe.has_permission(doctype, "read", doc=name, user=u))
+	return users or ["Administrator"]
+
+
+def _card_todo(record, user: str, priority: str, *lines) -> tuple[str, bool]:
+	"""The open ToDo of this record and category, made or added to: its name, and whether anything in it
+	is new."""
+	tag, source, *news = lines
+	filters = {"status": "Open"}
+	if record:
+		filters.update(reference_type=record[0], reference_name=record[1])
+	else:
+		filters.update(reference_type=["is", "not set"], allocated_to=user)
+	for row in frappe.get_all("ToDo", filters, ["name", "description", "priority"], order_by="creation asc"):
+		text = _plain(row.description)
+		if not text.startswith(_plain(escape_html(tag))) or _plain(escape_html(source)) not in text:
+			continue
+		higher = PRIORITIES.index(priority) > PRIORITIES.index(row.priority or "Medium")
+		known = _plain(_card_html(*news)) in text
+		if known and not higher:
+			return row.name, False
+		todo = frappe.get_doc("ToDo", row.name)
+		if not known:
+			todo.description += _card_html(*news)
+		if higher:
+			todo.priority = priority
+		todo.save(ignore_permissions=True)
+		return todo.name, True
+	todo = frappe.new_doc("ToDo")
+	todo.update({"allocated_to": user, "priority": priority, "description": _card_html(*lines)})
+	if record:
+		todo.reference_type, todo.reference_name = record
+	todo.insert(ignore_permissions=True)
+	return todo.name, True

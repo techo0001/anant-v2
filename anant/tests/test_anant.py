@@ -4637,6 +4637,105 @@ class TestConnectedAppsRccAndEps(AnantTestCase):
 		self.assertEqual(enqueue.call_count, 1)
 		self.assertEqual(enqueue.call_args.kwargs["apps"], ["resource_control_centre"])
 
+	def _card(self, **values):
+		from anant.services import connected_apps
+
+		user = self.make_supplier_login()
+		card = {
+			"source_app": "techo_solar",
+			"source_doctype": "Project",
+			"source_name": self.project_for_cards(),
+			"severity": "INFO",
+			"category": "100%_Pack",
+			"headline": "Flash test uploaded",
+			"details": "<img src=x onerror=alert(1)>",
+			"assigned_roles": ["Anant Quality Manager"],
+			**values,
+		}
+		frappe.set_user(user)
+		try:
+			return connected_apps.receive_exception_card(card)
+		finally:
+			frappe.set_user("Administrator")
+
+	def make_supplier_login(self):
+		email = "anant.supplier@example.com"
+		if not frappe.db.exists("User", email):
+			frappe.get_doc(
+				{"doctype": "User", "email": email, "first_name": "Supplier", "send_welcome_email": 0, "user_type": "Website User"}
+			).insert(ignore_permissions=True)
+		return email
+
+	def project_for_cards(self):
+		name = frappe.db.get_value("Project", {"project_name": "_Anant Cards"})
+		return name or frappe.get_doc(
+			{"doctype": "Project", "project_name": "_Anant Cards", "company": frappe.db.get_value("Company", {})}
+		).insert(ignore_permissions=True).name
+
+	def test_alerts_on_one_record_are_all_kept(self):
+		with self._linked("techo_solar"):
+			first = self._card()
+			again = self._card()
+			second = self._card(headline="Drum sheet uploaded", severity="RED")
+			other = self._card(category="100% Pack")
+		self.assertEqual((first["deduped"], again["deduped"], second["deduped"]), (False, True, False))
+		self.assertEqual(first["todo"], second["todo"])
+		self.assertNotEqual(first["todo"], other["todo"])
+		todo = frappe.get_doc("ToDo", first["todo"])
+		self.assertIn("Flash test uploaded", todo.description)
+		self.assertIn("Drum sheet uploaded", todo.description)
+		self.assertNotIn("<img", todo.description)
+		self.assertEqual(todo.priority, "High")
+		self.assertIn(u("qm"), first["notified"])
+		self.assertTrue(frappe.db.exists("Anant Activity", {"reference_name": todo.reference_name}))
+
+	def test_an_alert_nobody_holds_the_role_for_goes_to_administrator(self):
+		with self._linked("techo_solar"):
+			made = self._card(category="Nobody", assigned_roles=["No Such Role"])
+		self.assertEqual(frappe.db.get_value("ToDo", made["todo"], "allocated_to"), "Administrator")
+
+	def test_an_alert_is_kept_when_the_link_is_off(self):
+		with self._linked():
+			made = self._card()
+		self.assertTrue(frappe.db.exists("ToDo", made["todo"]))
+		self.assertEqual(made["notified"], [])
+
+	def test_an_alert_about_a_task_adds_nobody_to_its_team(self):
+		from anant.services import connected_apps
+
+		task = self.make_task()
+		other = self.make_task()
+		card = {"source_app": "techo_solar", "source_doctype": "Task", "category": "Delay", "assigned_user": u("pm")}
+		with self._linked("techo_solar"):
+			made = connected_apps.receive_exception_card({**card, "source_name": task.name})
+			again = connected_apps.receive_exception_card({**card, "source_name": task.name})
+			another = connected_apps.receive_exception_card({**card, "source_name": other.name})
+		self.assertEqual(connected_apps.team_members(task.name), [u("owner")])
+		self.assertEqual(made["todo"], again["todo"])
+		self.assertNotEqual(made["todo"], another["todo"])
+		self.assertIn(task.name, frappe.db.get_value("ToDo", made["todo"], "description"))
+
+	def test_alerts_stay_within_the_project(self):
+		project = self.project_for_cards()
+		elsewhere = frappe.get_doc(
+			{"doctype": "Project", "project_name": "_Anant Elsewhere", "company": frappe.db.get_value("Company", {})}
+		).insert(ignore_permissions=True)
+		frappe.get_doc(
+			{"doctype": "User Permission", "user": u("qm"), "allow": "Project", "for_value": elsewhere.name}
+		).insert(ignore_permissions=True)
+		clear_cache()
+		with self._linked("techo_solar"):
+			made = self._card(project=project)
+		self.assertNotIn(u("qm"), made["notified"])
+
+	def test_rule_catalogue_needs_access_to_rules(self):
+		from anant.anant.doctype.anant_rule.anant_rule import get_catalogue
+
+		frappe.set_user(self.make_supplier_login())
+		self.assertRaises(frappe.PermissionError, get_catalogue)
+		frappe.set_user(u("owner"))
+		self.assertTrue(get_catalogue())
+
 	def test_planned_people_join_the_team(self):
 		from anant.services import connected_apps
 
