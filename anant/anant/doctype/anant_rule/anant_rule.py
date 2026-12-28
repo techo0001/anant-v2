@@ -47,4 +47,5 @@ class AnantRule(Document):
 
 @frappe.whitelist()
 def get_catalogue():
+	frappe.has_permission("Anant Rule", "read", throw=True)
 	return rules.catalogue()

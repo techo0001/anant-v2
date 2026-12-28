@@ -97,6 +97,12 @@ in any order:
   that made something records it and tells the System Managers. The status table shows the last
   catch-up of each link. A write another app asks Anant for lands whole or not at all.
 
+**Alerts from all three** (`receive_exception_card`): a price above the limit, a returned drawing, a
+snag or a perk to approve becomes one open ToDo for each record and kind of alert. The same alert
+again changes nothing, other words are added to that ToDo. The people with the roles the app names,
+who have access to the project and company, are notified. An alert about a task never puts anyone on
+its team. With the link off the ToDo is still made, without a notification or an Activity log line.
+
 **Techo Solar** makes and moves tasks for its field records (`save_task`):
 - a new task is owned by the user Techo Solar names, else whoever made the record, else the user
   Techo Solar acts as;
