@@ -204,6 +204,8 @@ anant.ui.register("anant-review-queue", __("Review Queue"), (page) => {
 			${chain(r)}
 			${block(__("Submission Remarks"), r.submission_notes ? `<div class="anant-quote">${anant.esc(r.submission_notes)}</div>`
 				: `<div class="text-muted">${__("No remarks provided.")}</div>`)}
+			${block(__("Attachments"), (r.attachments || []).length ? anant.ui.file_list(r.attachments)
+				: `<div class="text-muted">${__("No attachments.")}</div>`)}
 			${block(__("Actions in This Round"), anant.ui.review_steps(r.steps) || legacy)}
 			${block(__("Previous Rounds"), earlier ? `<ul class="anant-plain-list">${earlier}</ul>` : "")}</div>`;
 	};

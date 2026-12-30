@@ -22,6 +22,8 @@
   "exit_checklist",
   "protected_task_fields",
   "max_delegation_days",
+  "task_reminders_section",
+  "task_reminders_html",
   "connected_apps_section",
   "sync_techo_solar",
   "sync_rcc",
@@ -138,6 +140,17 @@
    "non_negative": 1
   },
   {
+   "description": "Reminders shown in the notification bell of every user assigned to the task.",
+   "fieldname": "task_reminders_section",
+   "fieldtype": "Section Break",
+   "label": "Task Reminders"
+  },
+  {
+   "fieldname": "task_reminders_html",
+   "fieldtype": "HTML",
+   "label": "Task Reminders Status"
+  },
+  {
    "fieldname": "connected_apps_section",
    "fieldtype": "Section Break",
    "label": "Connected Applications",
@@ -193,7 +206,7 @@
  "index_web_pages_for_search": 0,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-26 13:30:00.000000",
+ "modified": "2026-12-30 17:30:00.000000",
  "modified_by": "Administrator",
  "module": "Anant",
  "name": "Anant Settings",

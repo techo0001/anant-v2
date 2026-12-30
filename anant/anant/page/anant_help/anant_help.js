@@ -15,6 +15,7 @@ anant.ui.register("anant-help", __("Help"), (page) => {
 			steps: () => [
 				__("Open {0}. It lists your assigned tasks, items requiring your action, and your open requests.", [link("anant-my-work", __("My Work"))]),
 				__("Select a task to open its details. The buttons show the workflow steps available to you, for example Start, and Submit for Review once the work is complete."),
+				__("In the task details you can attach files and add comments. Type @ in a comment to mention a user who has access to the task; they are notified."),
 				__("If the task is returned, the reason is shown as Amendment Remarks. Complete the amendments and resubmit the task."),
 				__("Use Request Collaboration to involve another user. You may offer part of your work share; Anant asks for confirmation before it is transferred."),
 				__("Use Deadline Extension to propose a revised due date with a justification. Your project manager approves the request."),
@@ -29,6 +30,7 @@ anant.ui.register("anant-help", __("Help"), (page) => {
 			lead: __("For reviewers who evaluate submitted work at a review level of the workflow."),
 			steps: () => [
 				__("Open {0}. It lists the tasks pending at the review levels assigned to your role.", [link("anant-review-queue", __("Review Queue"))]),
+				__("Open a row to see the submission remarks and the files attached to the task."),
 				__("Examine the task, its attachments and the submission remarks, then recommend, approve or return it for amendment with specific remarks."),
 				__("Separation of duties applies: you cannot review a task you are assigned to, and you can act at only one level of a review round."),
 				__("Before an absence, use Out of Office to nominate a delegate for your reviews and approvals."),
@@ -43,6 +45,8 @@ anant.ui.register("anant-help", __("Help"), (page) => {
 				__("Create a task and assign a Task Owner. The Task Owner is notified automatically."),
 				__("Monitor progress on the {0}: tasks by status, workload by user, and bulk actions.", [link("anant-team-board", __("Team Board"))]),
 				__("Decide requests in {0}: deadline extensions, task handovers, task exits and collaboration with users outside the project.", [link("anant-approvals", __("Approvals"))]),
+				__("To approve several requests together, select them in Approvals and choose Approve Selected. Requests that need a new Task Owner or exceed a rule limit are decided individually."),
+				__("Gantt View and Calendar View, in the menu of the Team Board, show the tasks of the selected project on the standard schedule."),
 				__("Use Task Handover to transfer a task to a new Task Owner. The transfer takes effect when the new owner accepts."),
 				__("Only assigned users can start or submit a task. Project managers who are not assigned to it cannot do so on their behalf."),
 				__("Analyse performance in the reports: {0}, {1}, {2} and {3}. Reports can be exported, printed or scheduled by email.", [link("query-report/Anant Task Delivery", __("Task Delivery")), link("query-report/Anant Project Summary", __("Project Summary")), link("query-report/Anant Inspection Results", __("Inspection Results")), link("query-report/Anant Time in State", __("Time in State"))]),
@@ -72,6 +76,7 @@ anant.ui.register("anant-help", __("Help"), (page) => {
 				__("Activate the workflow in {0} under Workflows. The page lists states without a category and transitions that cannot run on this site.", [link("anant-settings", __("Anant Settings"))]),
 				__("Assign Anant permissions to your roles in Role Permission Manager, for example Decide on Anant Review Round. Anant checks permissions rather than role names, so custom roles are supported."),
 				__("Inspection templates are Quality Inspection Templates classified as Quality or Safety for Anant. Service levels are defined in Service Level Agreement."),
+				__("Under Features, Task Reminders enables a reminder on the due date and another on the day after it."),
 				__("Anant Settings also contains the feature switches, the exit checklist, company-specific settings (Companies tab) and links to the standard screens (Connections tab)."),
 			],
 		},

@@ -539,6 +539,41 @@ anant.ui.bind_task_actions = ($el, refresh) => {
 	});
 };
 
+// What a bulk action did: an alert when all went through, otherwise the ones that did not and why.
+anant.ui.bulk_result = (r, done) => {
+	const ok = (r && r.succeeded) || [];
+	const failed = (r && r.failed) || [];
+	if (!failed.length) return frappe.show_alert({ message: done(ok.length), indicator: "green" });
+	frappe.msgprint({
+		title: __("{0} updated, {1} not updated", [ok.length, failed.length]),
+		indicator: "orange",
+		message: `<ul>${failed.map((f) => `<li><b>${anant.esc(f.task)}</b>: ${anant.esc(f.error)}</li>`).join("")}</ul>`,
+	});
+};
+
+// The standard Gantt and Calendar of Task in the page's menu, for the project picked on the screen.
+anant.ui.schedule_views = (page, project = () => null) => {
+	const open = (view, extra = []) => {
+		// the Task list opens on status Open alone; a schedule needs every unfinished task
+		frappe.route_options = { status: ["not in", ["Completed", "Cancelled", "Template"]] };
+		const p = project();
+		if (p) frappe.route_options.project = p;
+		frappe.set_route("List", "Task", view, ...extra);
+	};
+	page.add_menu_item(__("Gantt View"), () => open("Gantt"));
+	page.add_menu_item(__("Calendar View"), () => open("Calendar", ["default"]));
+};
+
+// Attached files as links.
+anant.ui.file_list = (files) =>
+	`<ul class="anant-plain-list">${(files || [])
+		.map((f) => {
+			const url = anant.ui.safe_url(f.file_url);
+			const name = anant.esc(f.file_name || f.file_url);
+			return `<li>${url ? `<a href="${anant.esc(url)}" target="_blank" rel="noopener">${name}</a>` : name}</li>`;
+		})
+		.join("")}</ul>`;
+
 // Refresh whichever Anant screen is showing (after the drawer changed something).
 anant.ui.refresh_current = () => {
 	const wrapper = frappe.container && frappe.container.page;

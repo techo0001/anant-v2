@@ -12,6 +12,7 @@ anant.ui.register("anant-team-board", __("Team Board"), (page) => {
 	});
 	page.set_primary_action(__("New Task"), () => quick_create(), "add");
 	page.add_menu_item(__("Kanban View"), () => frappe.set_route("List", "Task", "Kanban", "Anant Stages"));
+	anant.ui.schedule_views(page, () => filters.project);
 
 	// Selected task names for the bulk bar. Kept across stage tabs and searches, cleared on reload.
 	const selected = new Set();
@@ -160,17 +161,7 @@ anant.ui.register("anant-team-board", __("Team Board"), (page) => {
 		});
 	};
 	const bulk_done = (r) => {
-		const ok = (r && r.succeeded) || [];
-		const failed = (r && r.failed) || [];
-		if (failed.length) {
-			frappe.msgprint({
-				title: __("{0} updated, {1} not updated", [ok.length, failed.length]),
-				indicator: "orange",
-				message: `<ul>${failed.map((f) => `<li><b>${anant.esc(f.task)}</b>: ${anant.esc(f.error)}</li>`).join("")}</ul>`,
-			});
-		} else {
-			frappe.show_alert({ message: __("{0} tasks updated", [ok.length]), indicator: "green" });
-		}
+		anant.ui.bulk_result(r, (n) => __("{0} tasks updated", [n]));
 		render();
 	};
 	$(document).on("page-change", () => {

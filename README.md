@@ -275,7 +275,15 @@ Also in this version:
   through the inspection's Assigned To, its "last changed by", version history or the activity log.
 - **Service levels.** A Service Level Agreement per kind of pending record (add one per company
   with a condition for different hours); breached items show red on every screen and a Notification
-  tells the managers once. Task reminders (due today, overdue) are Notifications too.
+  tells the managers once. Task reminders (due today, overdue) are Notifications too; Anant Settings >
+  Features > Task Reminders switches them on and off (it is the Notification's own Enabled).
+- **Approving together.** On Approvals, tick several requests and approve them as they were asked for. A
+  request that needs a new Task Owner, exceeds a rule limit, goes to a higher approver or has an open exit
+  checklist item has no box and is decided on its own.
+- **Comments and files in the drawer.** The drawer uses the standard comment editor and upload. Typing @
+  offers only users who can open the task, and they are notified.
+- **Gantt and Calendar.** The menus of Team Board and My Work open the standard Task views, for the project
+  picked on the Team Board.
 - **Inspections.** Postpone, waive (never an inspection that stopped work), certificates (PDF), photos,
   re-inspections and corrective actions (Quality Action). Sign-offs by Own Team, Customer, TPI and Vendor
   on the points a QAP marks Hold or Witness.
