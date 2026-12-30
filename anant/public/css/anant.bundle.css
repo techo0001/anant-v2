@@ -312,7 +312,14 @@
 }
 .anant-bulk-count { font-weight: 600; margin-right: 4px; }
 .anant-delegation { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
-.anant-comment-box textarea.form-control { min-height: 60px; height: 60px; resize: vertical; }
+.anant-comment-input { width: 100%; border: 1px solid var(--border-color); border-radius: var(--border-radius); background: var(--control-bg, var(--bg-color)); }
+.anant-comment-input .ql-editor { min-height: 60px; max-height: 240px; padding: 8px 10px; }
+.anant-comment-text p { margin: 0; }
+.anant-comment-text .ql-editor { padding: 0; min-height: 0; }
+.anant-comment-text img { max-width: 100%; }
+.anant-drawer-hrow { display: flex; align-items: flex-end; justify-content: space-between; gap: 8px; }
+.anant-select-all { display: flex; gap: 8px; align-items: center; margin: 0; padding: 8px 12px; font-weight: 400; color: var(--text-muted); cursor: pointer; }
+.anant-select-all input { margin: 0; }
 
 /* review levels */
 .anant-badge-level { background: var(--bg-purple); color: var(--text-on-purple); }

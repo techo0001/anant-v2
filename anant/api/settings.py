@@ -74,6 +74,25 @@ def enable_workflow(workflow: str, state_mapping: str | dict | None = None):
 
 
 @frappe.whitelist(methods=["GET"])
+def task_reminders():
+	"""The due today and overdue reminders, and whether each is on."""
+	_guard()
+	from anant.services import sla
+
+	return sla.reminder_status()
+
+
+@frappe.whitelist(methods=["POST"])
+def set_task_reminder(name: str, enabled: int):
+	"""Switch one of the two task reminders on or off (its Notification's own Enabled)."""
+	_guard()
+	from anant.services import sla
+
+	sla.switch_reminder(name, bool(int(enabled)))
+	return sla.reminder_status()
+
+
+@frappe.whitelist(methods=["GET"])
 def connected_apps():
 	"""Each connected Techo app: installed or not, and whether both sides allow the link."""
 	_guard()

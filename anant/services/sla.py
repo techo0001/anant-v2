@@ -218,31 +218,59 @@ REMINDERS = {
 }
 
 
+def reminder_status() -> list[dict]:
+	"""The two task reminders as they are set in Notification, for Anant Settings."""
+	rows = {
+		n.name: n.enabled
+		for n in frappe.get_all("Notification", filters={"name": ["in", list(REMINDERS)]}, fields=["name", "enabled"])
+	}
+	return [{"name": name, "enabled": rows.get(name, 0), "exists": name in rows} for name in REMINDERS]
+
+
+def switch_reminder(name: str, enabled: bool):
+	"""Switch one of the task reminders on or off: the switch is the Notification's own Enabled. One
+	that was deleted is made again when it is switched on."""
+	if name not in REMINDERS:
+		frappe.throw(_("Unknown reminder {0}.").format(name))
+	if not frappe.db.exists("Notification", name):
+		if not enabled:
+			return
+		_make_reminder(name, enabled=True)
+		return
+	doc = frappe.get_doc("Notification", name)
+	doc.enabled = 1 if enabled else 0
+	doc.save(ignore_permissions=True)
+
+
 def setup_task_reminders(companies=None, enabled: bool = False):
 	"""Two standard Notifications to each task's users: on the day a task is due, and the day after
 	when it is not finished. Made once, switched off unless asked (companies: only tasks of these
 	companies). Change or switch them on in Notification."""
+	for name in REMINDERS:
+		if not frappe.db.exists("Notification", name):
+			_make_reminder(name, companies, enabled)
+
+
+def _make_reminder(name: str, companies=None, enabled: bool = False):
+	event, days, words = REMINDERS[name]
 	condition = "doc.status not in ('Completed', 'Cancelled', 'Template')"
 	if companies:
 		condition += f" and doc.company in {tuple(sorted(companies))!r}"
-	for name, (event, days, words) in REMINDERS.items():
-		if frappe.db.exists("Notification", name):
-			continue
-		subject = words.format("{{ doc.subject }}")
-		frappe.get_doc(
-			{
-				"doctype": "Notification",
-				"name": name,
-				"subject": subject,
-				"document_type": "Task",
-				"event": event,
-				"days_in_advance": days,
-				"date_changed": "exp_end_date",
-				"condition_type": "Python",
-				"condition": condition,
-				"channel": "System Notification",
-				"enabled": 1 if enabled else 0,
-				"message": subject,
-				"recipients": [{"receiver_by_document_field": "user,anant_team"}],
-			}
-		).insert(ignore_permissions=True)
+	subject = words.format("{{ doc.subject }}")
+	frappe.get_doc(
+		{
+			"doctype": "Notification",
+			"name": name,
+			"subject": subject,
+			"document_type": "Task",
+			"event": event,
+			"days_in_advance": days,
+			"date_changed": "exp_end_date",
+			"condition_type": "Python",
+			"condition": condition,
+			"channel": "System Notification",
+			"enabled": 1 if enabled else 0,
+			"message": subject,
+			"recipients": [{"receiver_by_document_field": "user,anant_team"}],
+		}
+	).insert(ignore_permissions=True)

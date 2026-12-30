@@ -4,6 +4,7 @@ anant.ui.register("anant-my-work", __("My Work"), (page) => {
 	// waiting rows the person answers here (Accept or Decline)
 	const ANSWERABLE = ["help", "handover", "delegation"];
 	anant.ui.out_of_office_button(page, () => render());
+	anant.ui.schedule_views(page);
 	let open_limit = null;
 	const render = () =>
 		anant.ui.load(page, "home.my_work", open_limit ? { open_limit } : {}, (d) => {

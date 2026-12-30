@@ -86,17 +86,14 @@ anant.drawer.render = (d, $root, changed) => {
 		</dl>
 		${(d.waits_for || []).length || (d.needed_by || []).length
 			? `<h4 class="anant-drawer-h">${__("Dependencies")}</h4>${anant.ui.dependency_list(d)}` : ""}
-		${(d.attachments || []).length ? `<h4 class="anant-drawer-h">${__("Attachments")}</h4><ul class="anant-plain-list">${d.attachments
-			.map((a) => {
-				const url = anant.ui.safe_url(a.file_url);
-				return `<li>${url ? `<a href="${anant.esc(url)}" target="_blank" rel="noopener">${anant.esc(a.file_name || a.name)}</a>` : anant.esc(a.file_name || a.name)}</li>`;
-			})
-			.join("")}</ul>` : ""}
+		<div class="anant-drawer-hrow"><h4 class="anant-drawer-h">${__("Attachments")}</h4>
+			${d.can_attach ? `<button type="button" class="btn btn-xs btn-default" data-attach>${__("Attach File")}</button>` : ""}</div>
+		${(d.attachments || []).length ? anant.ui.file_list(d.attachments) : `<p class="text-muted">${__("No attachments.")}</p>`}
 		<h4 class="anant-drawer-h">${__("Comments")}</h4>
-		<div class="anant-comment-box"><textarea class="form-control" rows="2" data-comment placeholder="${__("Add a comment")}" aria-label="${__("Add a comment")}"></textarea>
-			<button class="btn btn-xs btn-default" data-add-comment>${__("Add Comment")}</button></div>
+		<div class="anant-comment-box"><div class="anant-comment-input" data-comment></div>
+			<button type="button" class="btn btn-xs btn-default" data-add-comment>${__("Add Comment")}</button></div>
 		${(d.comments || []).map((c) => `<div class="anant-comment">${anant.ui.avatar(c.by, "small", c.by_name)}<div><div class="anant-item-meta">
-			<b>${anant.esc(c.by_name)}</b> · ${anant.ui.ago(c.on)}</div><div class="anant-comment-text">${anant.esc(c.text)}</div></div></div>`).join("")
+			<b>${anant.esc(c.by_name)}</b> · ${anant.ui.ago(c.on)}</div><div class="anant-comment-text">${c.html}</div></div></div>`).join("")
 			|| `<p class="text-muted">${__("No comments.")}</p>`}`;
 
 	const users = d.team.length
@@ -166,6 +163,29 @@ anant.drawer.render = (d, $root, changed) => {
 		${tabs.map(([k, , html], i) => `<div class="anant-drawer-tab" data-dpanel="${k}" ${i ? "hidden" : ""}>${html}</div>`).join("")}
 	`);
 
+	// The standard comment editor: @ mentions someone who can open this task, and they are notified.
+	// What is typed stays when the drawer reloads after another action.
+	const editor = frappe.ui.form.make_control({
+		parent: $root.find("[data-comment]"),
+		df: { fieldtype: "Comment", fieldname: "comment" },
+		render_input: true,
+		only_input: true,
+		no_wrapper: true,
+		enable_mentions: true,
+		get_mention_options() {
+			const options = Object.getPrototypeOf(this).get_mention_options.call(this);
+			options.source = frappe.utils.debounce((search_term, show) => {
+				anant.get("task.mention_users", { task, search_term }).then((users) => show(users || [], search_term));
+			}, 300);
+			return options;
+		},
+	});
+	const draft = $root.data("anant-draft");
+	if (draft) editor.set_value(draft);
+	editor.quill.root.dataset.placeholder = __("Add a comment. Type @ to mention a user.");
+	editor.quill.root.setAttribute("aria-label", __("Add a comment"));
+	editor.quill.on("text-change", () => $root.data("anant-draft", editor.quill.getText().trim() ? editor.quill.root.innerHTML : ""));
+
 	// the body stays across reloads, so drop the last render's handlers first
 	const $b = $root.find(".anant-drawer-body").off(".anant-drawer-body");
 	$b.on("click.anant-drawer-body", "[data-dtab]", function () {
@@ -207,8 +227,16 @@ anant.drawer.render = (d, $root, changed) => {
 		if (act === "stop") return anant.dialogs.stop_work(name).then(changed);
 	});
 	$b.on("click.anant-drawer-body", "[data-add-comment]", function () {
-		const text = $b.find("[data-comment]").val();
-		if (!(text || "").trim()) return;
-		anant.call("task.add_comment", { task, content: text }, $(this)).then(() => anant.drawer.load(task, $root, changed));
+		const content = editor.get_value() || "";
+		if (!strip_html(content).trim() && !content.includes("<img")) return;
+		anant.call("task.add_comment", { task, content, rich: 1 }, $(this)).then(() => {
+			$root.removeData("anant-draft");
+			anant.drawer.load(task, $root, changed);
+		});
+	});
+	$b.on("click.anant-drawer-body", "[data-attach]", () => {
+		// several files report one by one: reload once after the last
+		const reload = frappe.utils.debounce(() => anant.drawer.load(task, $root, changed), 400);
+		new frappe.ui.FileUploader({ doctype: "Task", docname: task, folder: "Home/Attachments", on_success: reload });
 	});
 };

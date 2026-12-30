@@ -990,6 +990,19 @@ def _can_see(user, row) -> bool:
 	return user_can_access_project(user, row.get("project"), row.get("company"))
 
 
+def _can_bulk(row) -> bool:
+	"""Whether a request may be approved with others: nothing to choose, no rule limit exceeded and
+	no exit checklist item open. The rest are decided one at a time."""
+	return bool(
+		row["actionable"]
+		and not row.get("rule_breaches")
+		and not row.get("needs_higher_approval")
+		and not row.get("needs_new_owner")
+		and all(i["done"] for i in row.get("checklist") or [])
+		and (row["kind"] != "extension" or cint(row.get("extra_days")) > 0)
+	)
+
+
 def approvals_for(user: str | None = None) -> list[dict]:
 	"""Requests waiting on a decision from this user (Approvals screen), with what they need to
 	decide: dates, people, checklist, share and evidence. Limited to projects and companies the
@@ -1157,6 +1170,8 @@ def approvals_for(user: str | None = None) -> list[dict]:
 				acting_for_name=full_name(boss),
 			)
 			out.append(req)
+	for row in out:
+		row["can_bulk"] = 1 if _can_bulk(row) else 0
 	from anant.services import sla
 
 	sla.annotate(out, None, "creation")

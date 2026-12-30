@@ -15,6 +15,7 @@ frappe.ui.form.on("Anant Settings", {
 		anant_company_settings(frm);
 		anant_standard_screens(frm);
 		anant_connected_apps(frm);
+		anant_task_reminders(frm);
 	},
 	after_save(frm) {
 		// Show or hide the Review Queue and inspection screens in the sidebar straight away, without a reload.
@@ -24,6 +25,36 @@ frappe.ui.form.on("Anant Settings", {
 		if (window.anant && anant.ui && anant.ui.hide_switched_off) anant.ui.hide_switched_off();
 	},
 });
+
+// ---------------------------------------------------------------- Task reminders
+
+// The switches are the Enabled box of two standard Notifications, so nothing is kept twice. Their
+// wording, recipients and conditions are changed in the Notification itself.
+const ANANT_REMINDERS = {
+	"Anant task due today": [__("Due Today"), __("Sent on the day an open task is due.")],
+	"Anant task late": [__("Overdue"), __("Sent once, on the day after the due date, if the task is still open.")],
+};
+const anant_task_reminders = (frm) => {
+	const field = frm.get_field("task_reminders_html");
+	if (!field || !window.anant || !anant.call) return;
+	const draw = (rows) => {
+		field.$wrapper.html(`<div class="table-responsive"><table class="table table-sm">
+			<thead><tr><th>${__("Reminder")}</th><th>${__("Status")}</th><th></th></tr></thead>
+			<tbody>${rows.map((r) => {
+				const [label, note] = ANANT_REMINDERS[r.name] || [r.name, ""];
+				return `<tr><td>${anant_esc(label)}<div class="small text-muted">${anant_esc(note)}</div></td>
+					<td><span class="indicator-pill ${r.enabled ? "green" : "gray"}">${r.enabled ? __("Enabled") : __("Disabled")}</span></td>
+					<td class="text-right"><button type="button" class="btn btn-xs btn-default" data-reminder="${anant_esc(r.name)}" data-enabled="${r.enabled ? 0 : 1}">${
+						r.enabled ? __("Disable") : __("Enable")}</button>
+						${r.exists ? `<a class="btn btn-xs btn-link" href="/desk/notification/${encodeURIComponent(r.name)}">${__("Edit")}</a>` : ""}</td></tr>`;
+			}).join("")}</tbody></table></div>`);
+		field.$wrapper.find("[data-reminder]").on("click", function () {
+			const $b = $(this);
+			anant.call("settings.set_task_reminder", { name: $b.data("reminder"), enabled: $b.data("enabled") }, this).then(draw);
+		});
+	};
+	anant.get("settings.task_reminders").then(draw);
+};
 
 // ---------------------------------------------------------------- Connected apps
 

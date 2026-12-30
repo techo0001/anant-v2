@@ -553,6 +553,14 @@ def queue(user: str | None = None) -> list[dict]:
 		order_by="idx asc",
 	):
 		steps_by_round.setdefault(st.parent, []).append(st)
+	files = {}
+	for f in frappe.get_all(
+		"File",
+		filters={"attached_to_doctype": "Task", "attached_to_name": ["in", tasks], "is_folder": 0},
+		fields=["attached_to_name", "file_name", "file_url", "creation"],
+		order_by="creation desc",
+	):
+		files.setdefault(f.pop("attached_to_name"), []).append(f)
 	maps = {}
 	has_workflow = bool(workflows.state_field())
 	out = []
@@ -613,6 +621,7 @@ def queue(user: str | None = None) -> list[dict]:
 			for e in earlier_by_task.get(r.task, [])
 			if e.round_no < r.round_no
 		]
+		r.attachments = files.get(r.task, [])
 		out.append(r)
 	from anant.services import sla
 

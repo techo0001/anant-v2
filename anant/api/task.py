@@ -615,6 +615,7 @@ def drawer_detail(task: str):
 			"by": c.owner,
 			"by_name": full_name(c.owner),
 			"text": html.unescape(strip_html((c.content or "").replace("<br>", "\n"))),
+			"html": sanitize_html(c.content or "", always_sanitize=True),
 			"on": c.creation,
 		}
 		for c in frappe.get_all(
@@ -630,8 +631,9 @@ def drawer_detail(task: str):
 		filters={"attached_to_doctype": "Task", "attached_to_name": doc.name, "is_folder": 0},
 		fields=["name", "file_name", "file_url", "creation"],
 		order_by="creation desc",
-		limit=10,
+		limit=50,
 	)
+	out["can_attach"] = bool(doc.has_permission("write"))  # what the standard upload asks for
 	out["activity"] = frappe.get_all(
 		"Anant Activity",
 		filters={"task": doc.name},
@@ -658,16 +660,68 @@ def drawer_detail(task: str):
 
 @frappe.whitelist(methods=["POST"])
 @per_user_limit(60, 60)
-def add_comment(task: str, content: str):
-	"""A plain comment on the task, the same as one written on the standard form."""
+def add_comment(task: str, content: str, rich: int = 0):
+	"""A comment on the task, the same as one written on the standard form. rich: content is HTML
+	from the comment editor, where @ mentions a user; Frappe notifies them when it is saved."""
 	doc = get_task(task)
 	require_access(doc)
-	text = (content or "").strip()
-	if not text:
-		frappe.throw(_("Enter a comment."))
-	html = frappe.utils.escape_html(text).replace("\n", "<br>")
+	if int(rich or 0):
+		html = _rich_comment(doc, content or "")
+	else:
+		text = (content or "").strip()
+		if not text:
+			frappe.throw(_("Enter a comment."))
+		html = frappe.utils.escape_html(text).replace("\n", "<br>")
 	comment = doc.add_comment("Comment", html, comment_email=frappe.session.user, comment_by=frappe.session.user)
 	return {"name": comment.name}
+
+
+def _rich_comment(doc, content: str) -> str:
+	from frappe.core.doctype.file.utils import extract_images_from_html
+	from frappe.desk.notifications import extract_mentions
+	from frappe.utils.html_utils import sanitize_html
+
+	if not frappe.utils.strip_html(content).strip() and "<img" not in content:
+		frappe.throw(_("Enter a comment."))
+	content = sanitize_html(content, always_sanitize=True)
+	# the notification carries the comment, so it only goes to people who may open the task
+	for user in set(extract_mentions(content)):
+		if not _may_open(doc, user):
+			frappe.throw(_("{0} does not have access to this task and cannot be mentioned.").format(full_name(user)))
+	return extract_images_from_html(doc, content, is_private=True)
+
+
+def _may_open(doc, user: str) -> bool:
+	return bool(frappe.db.exists("User", user)) and bool(doc.has_permission("read", user=user))
+
+
+@frappe.whitelist(methods=["GET"])
+def mention_users(task: str, search_term: str = ""):
+	"""Users who can be mentioned in a comment on the task: those who may open it."""
+	doc = get_task(task)
+	require_access(doc)
+	term = (search_term or "").strip()
+	if not term:
+		return []
+	out = []
+	for row in frappe.get_all(
+		"User",
+		filters={
+			"name": ["not in", ("Administrator", "Guest")],
+			"allowed_in_mentions": 1,
+			"user_type": "System User",
+			"enabled": 1,
+		},
+		or_filters={"full_name": ["like", f"%{term}%"], "name": ["like", f"%{term}%"]},
+		fields=["name as id", "full_name as value"],
+		order_by="full_name asc",
+		limit=50,
+	):
+		if _may_open(doc, row.id):
+			out.append(row)
+		if len(out) == 10:
+			break
+	return out
 
 
 # ---------------------------------------------------------------- check outcomes
@@ -687,7 +741,7 @@ def waive_check(doctype: str, name: str, reason: str):
 
 
 def _bulk(tasks, fn, key: str = CAN_DECIDE) -> dict:
-	"""Run fn on each task on its own: one task failing never undoes or stops the others."""
+	"""Run fn on each task on its own (see _each)."""
 	from anant.services.access import check_delegation
 
 	require_any_access(key)
@@ -696,15 +750,24 @@ def _bulk(tasks, fn, key: str = CAN_DECIDE) -> dict:
 		frappe.throw(_("Select at least one task."))
 	if len(names) > 200:
 		frappe.throw(_("A maximum of 200 tasks can be selected at a time."))
+
+	def run(name):
+		doc = get_task(name)
+		require_access(doc)
+		check_delegation(doc, key)  # a delegation must cover this task's company
+		fn(doc)
+
+	return _each(names, run)
+
+
+def _each(names: list, fn) -> dict:
+	"""Run fn on each name on its own: one failing never undoes or stops the others."""
 	out = {"succeeded": [], "failed": []}
 	for name in names:
 		sp = f"anant_bulk_{frappe.generate_hash(length=8)}"
 		frappe.db.savepoint(sp)
 		try:
-			doc = get_task(name)
-			require_access(doc)
-			check_delegation(doc, key)  # a delegation must cover this task's company
-			fn(doc)
+			fn(name)
 			out["succeeded"].append(name)
 		except Exception as e:
 			frappe.db.rollback(save_point=sp)
@@ -803,6 +866,42 @@ def bulk_move(tasks: str | list, stage: str | None = None, notes: str | None = N
 		workflows.apply_to_stage(doc, stage)
 
 	return _bulk(tasks, run)
+
+
+# ---------------------------------------------------------------- several approvals at once
+
+
+@frappe.whitelist(methods=["POST"])
+@per_user_limit(20, 60)
+def bulk_approve(names: str | list):
+	"""Approve several requests on the Approvals screen as they were asked for. Each goes through its
+	own decision, with every check that has. A request that needs a closer look (approvals_for marks
+	it can_bulk = 0) is left for its own dialog."""
+	names = frappe.parse_json(names) if isinstance(names, str) else (names or [])
+	names = list(dict.fromkeys(names))
+	if not names:
+		frappe.throw(_("Select at least one request."))
+	if len(names) > 200:
+		frappe.throw(_("A maximum of 200 requests can be selected at a time."))
+	pending = {r["name"]: r for r in requests.approvals_for() if r["actionable"]}
+
+	def run(name):
+		row = pending.get(name)
+		if not row:
+			frappe.throw(_("This request is no longer pending your decision."))
+		if not row["can_bulk"]:
+			frappe.throw(_("This request must be reviewed and decided individually."))
+		if row["kind"] == "extension":
+			requests.decide_extension(name, True, days=row["extra_days"])
+		elif row["kind"] == "help":
+			requests.decide_help(name, True)
+		else:
+			requests.decide_handover(name, True)
+
+	out = _each(names, run)
+	for f in out["failed"]:
+		f["task"] = (pending.get(f["task"]) or {}).get("task_subject") or f["task"]
+	return out
 
 
 # ---------------------------------------------------------------- out of office

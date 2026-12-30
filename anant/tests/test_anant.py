@@ -1889,6 +1889,30 @@ class TestSla(AnantTestCase):
 		recipients = note.get_list_of_recipients(frappe.get_doc("Task", task.name), {})[0]
 		self.assertEqual(set(recipients), {u("owner"), u("helper")})
 
+	def test_reminders_are_switched_in_settings(self):
+		from anant.api import settings as settings_api
+		from anant.services import sla
+
+		sla.setup_task_reminders()
+		name = "Anant task late"
+		frappe.db.set_value("Notification", name, "enabled", 0)
+		frappe.set_user(u("pm"))
+		self.assertRaises(frappe.PermissionError, settings_api.set_task_reminder, name, 1)
+		frappe.set_user("Administrator")
+		rows = {r["name"]: r for r in settings_api.set_task_reminder(name, 1)}
+		self.assertEqual(rows[name]["enabled"], 1)
+		self.assertEqual(frappe.db.get_value("Notification", name, "enabled"), 1)
+		settings_api.set_task_reminder(name, 0)
+		self.assertEqual(frappe.db.get_value("Notification", name, "enabled"), 0)
+		# only Anant's two reminders; one that was deleted is made again when it is switched on
+		self.assertRaises(frappe.ValidationError, settings_api.set_task_reminder, "Some other notification", 1)
+		frappe.delete_doc("Notification", name, force=True)
+		rows = {r["name"]: r for r in settings_api.task_reminders()}
+		self.assertFalse(rows[name]["exists"])
+		settings_api.set_task_reminder(name, 1)
+		self.assertEqual(frappe.db.get_value("Notification", name, "enabled"), 1)
+		settings_api.set_task_reminder(name, 0)
+
 class TestDependencies(AnantTestCase):
 	def test_blocked_until_predecessor_done(self):
 		from anant.api import home
@@ -1971,6 +1995,105 @@ class TestDrawer(AnantTestCase):
 		self.assertFalse(d["can_handover"])
 		frappe.set_user(u("pm"))
 		self.assertTrue(task_api.drawer_detail(task.name)["can_handover"])
+
+	def _mention(self, user):
+		return (
+			f'<p>Please check <span class="mention" data-id="{user}" data-value="Someone" data-denotation-char="@">'
+			f"<span>@Someone</span></span></p>"
+		)
+
+	def test_a_comment_mentions_people_who_can_open_the_task(self):
+		from anant.api import task as task_api
+
+		task = self.make_task(helpers=("helper",))
+		outsider = "anant.nomention@example.com"
+		if not frappe.db.exists("User", outsider):
+			frappe.get_doc(
+				{"doctype": "User", "email": outsider, "first_name": "Nomention", "send_welcome_email": 0, "user_type": "System User"}
+			).insert()
+			frappe.get_doc("User", outsider).add_roles("Employee")
+		frappe.set_user(u("owner"))
+		found = [r.id for r in task_api.mention_users(task.name, u("helper"))]
+		self.assertEqual(found, [u("helper")])
+		self.assertEqual(task_api.mention_users(task.name, outsider), [])
+		self.assertRaises(frappe.ValidationError, task_api.add_comment, task.name, self._mention(outsider), 1)
+		self.assertRaises(frappe.ValidationError, task_api.add_comment, task.name, "<p><br></p>", 1)
+		task_api.add_comment(task.name, self._mention(u("helper")) + "<script>alert(1)</script>", 1)
+		told = {"document_type": "Task", "document_name": task.name, "for_user": u("helper"), "type": "Mention"}
+		self.assertEqual(frappe.db.count("Notification Log", told), 1)
+		comment = task_api.drawer_detail(task.name)["comments"][0]
+		self.assertIn("mention", comment["html"])
+		self.assertNotIn("<script", comment["html"])
+
+	def test_drawer_says_who_may_attach_files(self):
+		from anant.api import task as task_api
+
+		task = self.make_task()
+		frappe.set_user(u("owner"))
+		self.assertEqual(
+			task_api.drawer_detail(task.name)["can_attach"], bool(frappe.has_permission("Task", "write", task.name))
+		)
+
+	def test_review_queue_lists_the_task_files(self):
+		task = self.make_task()
+		task = self.act("owner", task, "Start")
+		frappe.get_doc(
+			{
+				"doctype": "File", "file_name": "layout.txt", "content": "layout", "is_private": 1,
+				"attached_to_doctype": "Task", "attached_to_name": task.name,
+			}
+		).insert()
+		task = self.act("owner", task, "Submit for Review")
+		frappe.set_user(u("pm"))
+		row = next(r for r in reviews.queue() if r.task == task.name)
+		self.assertEqual(len(row.attachments), 1)
+		self.assertTrue(row.attachments[0].file_url)
+
+
+class TestBulkApprove(AnantTestCase):
+	def _extension(self, days=3):
+		task = self.make_task()
+		frappe.set_user(u("owner"))
+		return task, requests.request_extension(task.name, add_days(today(), 5 + days), "Material is late")
+
+	def test_approves_each_request_as_asked(self):
+		from anant.api import task as task_api
+
+		first, one = self._extension(3)
+		second, two = self._extension(4)
+		frappe.set_user(u("owner"))
+		out = task_api.bulk_approve([one.name])  # nobody approves a request on their own task
+		self.assertEqual((out["succeeded"], len(out["failed"])), ([], 1))
+		self.assertEqual(frappe.db.get_value(one.doctype, one.name, "status"), "Waiting for approval")
+		frappe.set_user(u("pm"))
+		out = task_api.bulk_approve([one.name, "NO-SUCH-REQUEST", two.name])
+		self.assertEqual(out["succeeded"], [one.name, two.name])
+		self.assertEqual([f["task"] for f in out["failed"]], ["NO-SUCH-REQUEST"])
+		for task, ext, days in ((first, one, 8), (second, two, 9)):
+			self.assertEqual(frappe.db.get_value(ext.doctype, ext.name, "status"), "Approved")
+			self.assertEqual(str(frappe.db.get_value("Task", task.name, "exp_end_date"))[:10], str(add_days(today(), days))[:10])
+		out = task_api.bulk_approve([one.name])
+		self.assertEqual(len(out["failed"]), 1)
+
+	def test_a_request_that_needs_a_choice_is_left_alone(self):
+		from anant.api import task as task_api
+
+		task = self.make_task(helpers=("helper",))
+		frappe.set_user(u("owner"))  # the owner leaves: the manager has to pick who takes over
+		ho = requests.start_handover(task.name, "Leave this task", "Moving to another site", None, _exit_list())
+		frappe.set_user(u("pm"))
+		row = next(r for r in requests.approvals_for() if r["name"] == ho.name)
+		self.assertEqual((row["needs_new_owner"], row["can_bulk"]), (1, 0))
+		out = task_api.bulk_approve([ho.name])
+		self.assertEqual((out["succeeded"], len(out["failed"])), ([], 1))
+		self.assertEqual(frappe.db.get_value(ho.doctype, ho.name, "status"), "Waiting for approval")
+
+	def test_a_request_past_a_rule_limit_is_left_alone(self):
+		row = {"kind": "extension", "actionable": 1, "extra_days": 3}
+		self.assertTrue(requests._can_bulk(row))
+		self.assertFalse(requests._can_bulk({**row, "rule_breaches": "Maximum days per request"}))
+		self.assertFalse(requests._can_bulk({**row, "needs_higher_approval": 1}))
+		self.assertFalse(requests._can_bulk({"kind": "leave", "actionable": 1, "checklist": [{"item": "a", "done": 0}]}))
 
 
 LEVELS_WF = "Anant Test Two Level Review"
@@ -4581,7 +4704,7 @@ class TestRefinements(AnantTestCase):
 				yield f
 				f = getattr(f, "__wrapped__", None)
 
-		for fn in ("bulk_assign_owner", "bulk_add_check", "bulk_move", "check_certificate", "add_comment"):
+		for fn in ("bulk_assign_owner", "bulk_add_check", "bulk_move", "bulk_approve", "check_certificate", "add_comment"):
 			files = [f.__code__.co_filename for f in layers(getattr(task_api, fn)) if hasattr(f, "__code__")]
 			self.assertTrue(any(f.endswith("rate_limiter.py") for f in files), (fn, files))
 
