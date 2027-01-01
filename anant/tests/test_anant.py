@@ -4519,6 +4519,136 @@ class TestConnectedApps(AnantTestCase):
 		self.assertEqual(connected_apps.site_alerts(task), [])  # sync off: nothing shown
 
 
+@contextmanager
+def field_sync(on=0):
+	"""Techo Solar "installed", and the viewer's login is its field app's sync user. The link is off by default."""
+	from unittest.mock import patch
+
+	def other(app, name):
+		if name == "is_field_sync":
+			return lambda task: frappe.session.user == u("viewer") and task.get("description") == "From the field"
+		return None
+
+	with techo_solar_sync(on=on) as ca, patch.object(ca, "_other", other):
+		yield ca
+
+
+class FieldTaskMixin:
+	def field_task(self, **kw):
+		task = self.make_task(**kw)
+		frappe.db.set_value("Task", task.name, "description", "From the field")
+		return task
+
+	def send(self, ca, task, stage, **values):
+		frappe.set_user(u("viewer"))
+		try:
+			return ca.save_field_task("techo_solar", values, task=task.name, stage=stage)
+		finally:
+			frappe.set_user("Administrator")
+
+	def refused(self, ca, task, stage, words):
+		with self.assertRaises(frappe.ValidationError) as e:
+			self.send(ca, task, stage)
+		self.assertIn(words, str(e.exception))
+
+
+class TestFieldTasks(FieldTaskMixin, AnantTestCase):
+	"""Tasks the field app syncs (a Task workflow is active here)."""
+
+	def at(self, task):
+		return tuple(frappe.db.get_value("Task", task.name, ["status", "anant_stage", "workflow_state"]))
+
+	def test_status_stage_and_step_move_together(self):
+		for on in (0, 1):
+			task = self.field_task()
+			with field_sync(on) as ca:
+				self.send(ca, task, "In progress", status="Working")
+				self.assertEqual(self.at(task), ("Working", "In progress", "Working"))
+				self.send(ca, task, "Done", status="Completed")
+				self.assertEqual(self.at(task), ("Completed", "Done", "Completed"))
+				# sent again: nothing changes, and a closed task is not opened again
+				self.send(ca, task, "Done", status="Completed")
+				self.refused(ca, task, "In progress", "already Done")
+
+	def test_new_task_that_is_already_finished(self):
+		with field_sync() as ca:
+			frappe.set_user(u("viewer"))
+			values = {"subject": "Grid approval", "description": "From the field", "status": "Completed"}
+			name = ca.save_field_task("techo_solar", values, stage="Done")
+			frappe.set_user("Administrator")
+		self.assertEqual(self.at(frappe._dict(name=name)), ("Completed", "Done", "Completed"))
+
+	def test_everybody_else_keeps_the_rule(self):
+		task, office = self.field_task(), self.make_task()
+		with field_sync() as ca:
+			# another login, and a task that is not the field app's
+			frappe.set_user(u("helper"))
+			self.assertRaises(
+				frappe.PermissionError, ca.save_field_task, "techo_solar", {}, task=task.name, stage="Done"
+			)
+			frappe.set_user(u("viewer"))
+			self.assertRaises(
+				frappe.PermissionError, ca.save_field_task, "techo_solar", {}, task=office.name, stage="Done"
+			)
+			# a save that only claims to be the sync, by another login or making the task look like a field one
+			for user, name in (("helper", task.name), ("viewer", office.name)):
+				frappe.set_user(u(user))
+				doc = frappe.get_doc("Task", name)
+				doc.flags.anant_field_sync = doc.flags.from_connected_app = "techo_solar"
+				doc.description, doc.status = "From the field", "Completed"
+				self.assertRaises(frappe.PermissionError, doc.save, ignore_permissions=True)
+			# the sync user's own ordinary save
+			frappe.set_user(u("viewer"))
+			doc = frappe.get_doc("Task", task.name)
+			doc.status = "Completed"
+			self.assertRaises(frappe.PermissionError, doc.save, ignore_permissions=True)
+
+	def test_an_open_review_blocks(self):
+		task = self.field_task()
+		self.act("owner", task, "Start")
+		self.act("owner", task, "Submit for Review")
+		before = self.at(task)
+		with field_sync() as ca:
+			self.refused(ca, task, "Done", "in review")
+			self.refused(ca, task, "Cancelled", "in review")
+			self.send(ca, task, "In progress", status="Working", priority="High")
+		self.assertEqual(self.at(task), before)
+		self.assertEqual(frappe.db.get_value("Task", task.name, "priority"), "High")
+
+	def test_inspections_and_stop_work_block_and_nothing_is_saved(self):
+		for doctype, values, words in (
+			("Anant Quality Inspection", {"status": "Open"}, "inspections must be passed"),
+			("Anant Safety Inspection", {"status": "Failed", "stop_work": 1}, "Stop Work Order"),
+		):
+			task = self.field_task()
+			check = frappe.get_doc({"doctype": doctype, "task": task.name, **values})
+			check.name = frappe.generate_hash(length=10)
+			check.db_insert()
+			with field_sync() as ca:
+				with self.assertRaises(frappe.ValidationError) as e:
+					self.send(ca, task, "Done", priority="Urgent")
+				self.assertIn(words, str(e.exception))
+			self.assertEqual(self.at(task)[1], "Not started")
+			self.assertNotEqual(frappe.db.get_value("Task", task.name, "priority"), "Urgent")
+
+
+class TestFieldTasksNoWorkflow(FieldTaskMixin, TestNoWorkflow):
+	def test_field_task_is_completed(self):
+		task = self.field_task()
+		with field_sync() as ca:
+			self.send(ca, task, "In progress", status="Overdue", exp_end_date=add_days(today(), -2))
+			self.assertEqual(frappe.db.get_value("Task", task.name, ["status", "anant_stage"]), ("Overdue", "In progress"))
+			self.send(ca, task, "Done", status="Completed")
+		self.assertEqual(frappe.db.get_value("Task", task.name, ["status", "anant_stage"]), ("Completed", "Done"))
+
+	def test_field_task_with_no_owner(self):
+		task = self.legacy_task(description="From the field")
+		frappe.db.delete("Anant Task Member", {"parent": task.name})
+		with field_sync() as ca:
+			self.send(ca, task, "Done", status="Completed")
+		self.assertEqual(frappe.db.get_value("Task", task.name, "anant_stage"), "Done")
+
+
 class TestConnectedAppsNoWorkflow(TestNoWorkflow):
 	"""With no Task workflow the stage the app reports moves the task, through Anant's checks."""
 

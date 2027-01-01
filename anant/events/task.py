@@ -67,8 +67,9 @@ def validate(doc, method=None):
 		# the Stage was set directly, e.g. a card dragged on the Kanban board
 		workflows.apply_requested_stage(doc, before, doc.anant_stage)
 	new_state = workflows.task_state(doc)
-	if before is not None and new_state and new_state != old_state:
+	if before is not None and new_state and new_state != old_state and not doc.flags.get("anant_field_sync"):
 		# a state set straight on the field (the Kanban board) gets the state's own Task status too
+		# (a field sync has set both: an overdue task keeps its Overdue status)
 		workflows._apply_state_update(doc, new_state)
 	new_stage = workflows.stage_for(doc, wf_map)
 	moved = before is not None and (
@@ -304,16 +305,19 @@ def _check_one_level(doc, before, wf_map):
 
 
 def _gate(doc, before, old_stage, new_stage, wf_map):
-	from anant.services import step_rules
+	from anant.services import connected_apps, step_rules
 
-	step_rules.check_move(doc, before, old_stage, new_stage)
+	# a field record a connected app syncs: who may move the task doesn't apply, what blocks it does
+	from_field = connected_apps.is_field_save(doc, before)
+	if not from_field:
+		step_rules.check_move(doc, before, old_stage, new_stage)
 	leaving_start = (old_stage or STAGE_NOT_STARTED) == STAGE_NOT_STARTED and new_stage not in (
 		STAGE_NOT_STARTED,
 		STAGE_CANCELLED,
 	)
 	if leaving_start and not doc.get("is_template"):
 		owner = team.task_owner(doc)
-		if not owner or not frappe.db.get_value("User", owner, "enabled"):
+		if not from_field and (not owner or not frappe.db.get_value("User", owner, "enabled")):
 			frappe.throw(
 				_("Assign a Task Owner before starting work on this task."), title=_("Task Owner Required")
 			)

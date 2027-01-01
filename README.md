@@ -111,6 +111,10 @@ its team. With the link off the ToDo is still made, without a notification or an
   move keeps the stage, saves the other values and says why in the Activity log;
 - it may write Task fields such as subject, project, dates and its own `techo_*` fields; never Anant's
   fields, the status, the workflow state, the team, templates or dependencies;
+- tasks that come from the Techo EPC field app are saved with `save_field_task`, with the sync switch on or
+  off: only for a user with the role Solar Integration and a task with `custom_tracker_ref` set, which Techo
+  Solar confirms (`is_field_sync`). The Task status, stage and workflow step move together. An open review,
+  inspection, stop-work order or unfinished dependency still stops the move and the app gets the reason;
 - the Task form shows a Stop Work Order in force, an approved or active grid shutdown, and open
   condition (CBM) alerts at the task's plant site, read with the person's own permissions.
 

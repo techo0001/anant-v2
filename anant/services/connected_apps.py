@@ -26,6 +26,9 @@ Tasks written by a connected app keep Anant's rules:
 - with no workflow, the stage moves only if Anant's own checks allow it (inspections, safety stops,
   dependencies, amendment remarks). When they don't, the other values are still saved, the stage
   stays where it is and the reason is written to the Activity log.
+
+The one exception is an app that syncs its own records from the field (`save_field_task`, used by Techo
+Solar for the Techo EPC app): see there.
 """
 
 from html import unescape
@@ -34,11 +37,19 @@ import frappe
 from frappe import _
 from frappe.utils import escape_html, getdate, strip_html, today
 
-from anant.constants import CLOSED_STAGES, STAGE_TASK_STATUS, STAGES
+from anant.constants import (
+	CLOSED_STAGES,
+	STAGE_CHANGES,
+	STAGE_IN_REVIEW,
+	STAGE_NOT_STARTED,
+	STAGE_TASK_STATUS,
+	STAGES,
+	TASK_STATUS_STAGE,
+)
 from anant.services import activity, team
 from anant.services.access import user_can_access_project
 from anant.services.settings import feature_on
-from anant.services.stage_map import state_field
+from anant.services.stage_map import active_workflow, get_map, stage_for, state_field, state_row
 
 APP = "anant"
 
@@ -382,6 +393,154 @@ def _prepare(app: str, values: dict, task: str | None, owner: str | None, refere
 			},
 		)
 	return doc
+
+
+# ---------------------------------------------------------------- tasks that come from the field
+
+
+def is_field_save(doc, before) -> bool:
+	"""Whether this save is a connected app syncing its own field record. The save says which app it is
+	(`save_field_task`); that app confirms it from the signed-in user and the task as it is stored, so nobody
+	else gets past the step rules, whatever their save sends."""
+	app = doc.flags.get("anant_field_sync")
+	return bool(app and before is not None and _is_field_sync(app, before))
+
+
+def _is_field_sync(app: str, task) -> bool:
+	confirm = _other(app, "is_field_sync") if app in registry() else None
+	return bool(confirm and confirm(task))
+
+
+def save_field_task(
+	app: str, values: dict, *, task: str | None = None, stage: str | None = None, note: str | None = None
+) -> str:
+	"""Save a task that lives in a connected app's own field system, and take it to the stage reached there.
+
+	It works with the sync switch off too: that switch is about the office's work, while these tasks are on
+	the site either way. Unlike `save_task`:
+	- the sync user need not be on the task and the task needs no Task Owner;
+	- the Task status, the Anant stage and the step of the active Task workflow move together;
+	- what stops the move (an open review, inspections, a stop-work order, dependencies) is raised and nothing
+	  is saved, so the field system hears the reason.
+	A task in review or sent back stays there until it is done, and a closed task is not opened again."""
+	return _all_or_nothing(_save_field_task, app, values, task=task, stage=stage, note=note)
+
+
+def _save_field_task(app, values, *, task=None, stage=None, note=None) -> str:
+	if stage and stage not in STAGES:
+		frappe.throw(_("Unknown stage {0}.").format(stage))
+	doc = frappe.get_doc("Task", task) if task else frappe._dict(values)
+	if not _is_field_sync(app, doc):
+		frappe.throw(
+			_("Only the sync user of {0} can save its field tasks.").format(app_label(app)),
+			frappe.PermissionError,
+			title=_("Not Permitted"),
+		)
+	status = (values or {}).get("status")
+	values = _writable(values)
+	if not task:
+		# a workflow lets a new task start at its first step only, so it is made first and moved after
+		if linked(app):
+			doc = _prepare(app, values, None, None, None)
+		else:
+			doc = frappe.new_doc("Task")
+			doc.update(values)
+			doc.flags.from_connected_app = app
+			doc.flags.anant_allow_unassigned = True
+		doc.insert(ignore_permissions=True)
+		if stage in (None, STAGE_NOT_STARTED):
+			return doc.name
+		doc, values = frappe.get_doc("Task", doc.name), {}
+
+	old_stage = stage_for(doc, get_map(doc.company))
+	doc.update(values)
+	doc.flags.from_connected_app = app
+	doc.flags.anant_field_sync = app
+	if stage:
+		_set_field_stage(doc, old_stage, stage, status)
+	try:
+		doc.save(ignore_permissions=True)
+	finally:
+		doc.__dict__.pop("validate_workflow", None)
+	if note and doc.anant_stage != old_stage:
+		activity.log(doc, ACTIVITY_TYPE, _("{0}: {1}").format(app_label(app), note)[:1000])
+	return doc.name
+
+
+def _set_field_stage(doc, old_stage: str, stage: str, status: str | None):
+	"""Set the status and the workflow step for `stage`; Anant's own stage follows from them on save."""
+	late = doc.get("exp_end_date") and getdate(doc.exp_end_date) < getdate(today())
+	# ERPNext turns an Overdue task that is not past its end date back to Open
+	if TASK_STATUS_STAGE.get(status) != stage or (status == "Overdue" and not late):
+		status = STAGE_TASK_STATUS[stage]
+	if old_stage in CLOSED_STAGES and stage != old_stage:
+		frappe.throw(
+			_("Task {0} is already {1} in ERPNext. A project manager has to reopen it there.").format(
+				doc.name, _(old_stage)
+			),
+			title=_("Task Closed"),
+		)
+	in_review = _waits_for_review(doc, old_stage)
+	if stage not in CLOSED_STAGES and (in_review or old_stage in (STAGE_IN_REVIEW, STAGE_CHANGES)):
+		return
+	if in_review:
+		frappe.throw(
+			_("Task {0} is in review in ERPNext. The review must be decided before the task can be closed.").format(doc.name),
+			title=_("Review Pending"),
+		)
+	field = state_field()
+	if field:
+		workflow = frappe.get_cached_doc("Workflow", active_workflow())
+		rows = {r.workflow_state: r.stage for r in getattr(get_map(doc.company), "states", None) or []}
+		stands_for = {
+			s.state: rows.get(s.state) or (None if rows else _status_stage(s)) for s in workflow.states
+		}
+		if stands_for.get(doc.get(field)) != stage:
+			doc.set(field, _step_for(doc, workflow, stands_for, stage))
+			from anant.services.workflows import state_update_values
+
+			doc.update(state_update_values(doc.get(field), doc))
+			# the workflow gives its steps to people's roles; this one was taken in the field
+			doc.validate_workflow = _step_taken_in_field
+	doc.status = status
+
+
+def _step_taken_in_field():
+	"""Stands in for Frappe's check of the workflow step during one save (see `_set_field_stage`)."""
+
+
+def _status_stage(state) -> str | None:
+	return TASK_STATUS_STAGE.get(state.update_value) if state.update_field == "status" else None
+
+
+def _step_for(doc, workflow, stands_for: dict, stage: str) -> str:
+	"""The workflow step for a stage: the one named like the Task status, else the first."""
+	steps = [s.state for s in workflow.states if stands_for.get(s.state) == stage]
+	if not steps:
+		frappe.throw(
+			_("The Task workflow {0} has no step for {1}, so task {2} cannot be moved.").format(
+				workflow.name, _(stage), doc.name
+			),
+			title=_("Task Cannot Be Moved"),
+		)
+	return STAGE_TASK_STATUS[stage] if STAGE_TASK_STATUS[stage] in steps else steps[0]
+
+
+def _waits_for_review(doc, old_stage: str) -> bool:
+	"""An undecided review: an open review round, or a workflow step that is one. A workflow with no
+	meanings set is read by the names of its steps, so that "Approved" does not count as a review."""
+	from anant.services import reviews, workflows
+
+	if reviews.open_round(doc.name):
+		return True
+	if not state_field():
+		return old_stage == STAGE_IN_REVIEW
+	wf_map = get_map(doc.company)
+	if not wf_map:
+		workflow = active_workflow()
+		wf_map = workflows.build_map(workflow, workflows.suggested_rows(workflow))
+	row = state_row(doc, wf_map)
+	return bool(row and row.open_review)
 
 
 # ---------------------------------------------------------------- site alerts on the Task form
