@@ -217,6 +217,10 @@ def decide_extension(name: str, approve: bool, notes: str | None = None, days: i
 		new_end = get_datetime(ext.new_end_date)
 		if old_end:
 			new_end = new_end.replace(hour=old_end.hour, minute=old_end.minute, second=old_end.second)
+			# the due date may have moved past the requested one since the request was made (a manager,
+			# or Techo RCC's own time extension): more time never brings it back
+			new_end = max(old_end, new_end)
+		kept = bool(old_end and new_end == old_end)
 		task.exp_end_date = new_end
 		task.flags.anant_internal = True
 		# saving the task moves the dates of tasks that depend on this one in the same save; those saves
@@ -227,7 +231,14 @@ def decide_extension(name: str, approve: bool, notes: str | None = None, days: i
 		finally:
 			frappe.flags.anant_extension_in_progress = False
 		activity.log(
-			task, "Deadline extension", _("New due date {0}").format(ext.new_end_date), reference=ext
+			task,
+			"Deadline extension",
+			_("Approved until {0}; the due date had already moved to {1} and stays there").format(
+				ext.new_end_date, getdate(new_end)
+			)
+			if kept
+			else _("New due date {0}").format(ext.new_end_date),
+			reference=ext,
 		)
 		activity.notify(team_users(task), _("More time approved on {0}").format(task.subject), doc=ext)
 	elif ext.status == "Rejected":
